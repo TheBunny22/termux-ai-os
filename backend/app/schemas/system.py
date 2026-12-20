@@ -1,0 +1,103 @@
+"""Pydantic schemas for logs, audit trail, system status, and settings."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.domain.enums import AuditOutcome, LogLevel, RestartPolicy
+
+
+class ReadinessResponse(BaseModel):
+    status: str
+    database_ok: bool
+    migrations_applied: int
+    runtime_supervisor_status: str
+
+
+class LogEntryResponse(BaseModel):
+    id: int
+    level: LogLevel
+    category: str
+    agent_id: str | None = None
+    run_id: str | None = None
+    source: str
+    message: str
+    payload: dict[str, Any]
+    created_at: str
+
+
+class AuditEntryResponse(BaseModel):
+    id: int
+    actor_type: str
+    actor_id: str | None = None
+    action: str
+    target_type: str
+    target_id: str | None = None
+    outcome: AuditOutcome
+    request_id: str | None = None
+    ip_address: str | None = None
+    metadata: dict[str, Any]
+    created_at: str
+
+
+class SystemOverviewResponse(BaseModel):
+    agents_total: int
+    agents_running: int
+    agents_error: int
+    providers_total: int
+    providers_configured: int
+    plugins_total: int
+    plugins_enabled: int
+    mcp_servers_total: int
+    mcp_servers_connected: int
+    tools_total: int
+    recent_logs: list[LogEntryResponse]
+
+
+class SystemInfoResponse(BaseModel):
+    service: str
+    environment: str
+    platform: str
+    python_version: str
+    termux_detected: bool
+    sqlite_size_bytes: int
+    bind_host: str
+    bind_port: int
+    runtime_execution_implemented: bool
+
+
+class SystemMetricsResponse(BaseModel):
+    sqlite_size_bytes: int
+    agents_total: int
+    agents_running: int
+    active_runs: int
+    memory_total_bytes: int | None = None
+    memory_used_bytes: int | None = None
+    disk_total_bytes: int | None = None
+    disk_used_bytes: int | None = None
+    collected_at: str
+
+
+class SystemSettingsResponse(BaseModel):
+    max_running_agents: int = Field(default=4, ge=1, le=20)
+    log_retention_days: int = Field(default=14, ge=1, le=365)
+    metrics_interval_sec: int = Field(default=15, ge=5, le=300)
+    default_restart_policy: RestartPolicy = RestartPolicy.ON_FAILURE
+    session_idle_minutes: int = Field(default=120, ge=5, le=1440)
+
+
+class SystemSettingsUpdateRequest(BaseModel):
+    max_running_agents: int | None = Field(default=None, ge=1, le=20)
+    log_retention_days: int | None = Field(default=None, ge=1, le=365)
+    metrics_interval_sec: int | None = Field(default=None, ge=5, le=300)
+    default_restart_policy: RestartPolicy | None = None
+    session_idle_minutes: int | None = Field(default=None, ge=5, le=1440)
+
+
+class BackupResponse(BaseModel):
+    filename: str
+    size_bytes: int
+    integrity_ok: bool
+    created_at: str

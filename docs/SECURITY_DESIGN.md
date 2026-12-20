@@ -1,0 +1,179 @@
+# Termux AI OS — Security Design & Threat Model
+
+> **Status:** Milestone M0 (Security Baseline)  
+> **Alignment:** Enforces `AGENTS.md` Section 3 and the audit checklist in `.opencode/agents/security-reviewer.md`.
+
+---
+
+## 1. Security Posture & Trust Boundaries
+
+```text
+[ Untrusted Client Input / Mobile Browser / Network ]
+          │  (Auth + RBAC + CSRF + Origin + Input Validation + Rate Limits)
+          ▼
+[ FastAPI Control Plane — Trusted Core ]
+   ├── Encrypted Secret Vault (only place API keys are decrypted)
+   ├── Policy Engine (RBAC, tool permissions, SSRF guard, path guard)
+   ├── Audit Logger (immutable security trail + secret redaction)
+   └──► [ Outbound HTTPS Providers / Approved MCP Servers ] (SSRF-guarded)
+   └──► [ Isolated Agent Workers ] (no keys, no DB, restricted cwd, NDJSON IPC)
+   └──► [ Registered Tools / Plugins ] (default-deny, timeout, output caps)
+```
+
+### Assets to Protect
+1. Cloud provider API keys (`OpenAI`, `Gemini`, `OpenRouter`, `DeepSeek`).
+2. User passwords, session tokens, Bearer API tokens, and vault master key.
+3. Android device / Termux `$HOME` filesystem and host OS commands.
+4. Control-plane availability, memory, and storage on a resource-constrained phone.
+5. Integrity of agent configs, permissions, audit logs, and backups.
+
+---
+
+## 2. Authentication & Session Security
+
+1. **First-Run Bootstrap (No Open Registration):**
+   - When `users` is empty, the backend generates a one-time cryptographically random **bootstrap token** printed once to stdout (or accepted via `TERMUX_AI_OS_BOOTSTRAP_TOKEN`).
+   - `POST /api/v1/auth/setup` requires that token and immediately disables setup once the initial `admin` user is created.
+2. **Password Hashing:**
+   - Preferred: `hashlib.scrypt` (Python stdlib, OpenSSL-backed on both Windows and Termux — zero native pip build failures) or `argon2id` if `argon2-cffi` is available cleanly.
+   - Constant-time comparison via `hmac.compare_digest`.
+   - Minimum password policy: 10+ characters (no arbitrary legacy ceiling).
+3. **Brute-Force Protection:**
+   - Per-account progressive lockout after 5 consecutive failed logins (e.g., 60 s -> 5 min -> 15 min) + IP-based rate limit on `/auth/login`.
+   - Generic failure message (`Invalid credentials`) to prevent username enumeration.
+4. **Browser Sessions:**
+   - 256-bit CSPRNG opaque token stored in `HttpOnly; SameSite=Strict` cookie (`Secure` enabled whenever served over HTTPS / configured TLS proxy).
+   - Database stores **only SHA-256 hash** of the session token.
+   - Default TTL: 24 h absolute, 2 h idle timeout (configurable in settings).
+   - Password change revokes all other active sessions.
+5. **CSRF Protection:**
+   - Every session pairs with a CSPRNG CSRF token returned via `/auth/login` and `/auth/me` (kept in JS memory only, never `localStorage`).
+   - All state-changing cookie-authenticated requests (`POST`/`PUT`/`PATCH`/`DELETE`) **must** present a matching `X-CSRF-Token` header verified via constant-time compare against stored hash.
+6. **Scoped API Tokens:**
+   - Generated with prefix `tao_` + 256-bit random secret; **shown once** on creation; stored hashed in `api_tokens`.
+   - Restricted by explicit scopes (e.g., `agents:read`, `agents:control`, `runs:execute`, `logs:read`) and optional expiry.
+7. **WebSocket Authentication:**
+   - Authenticated prior to accepting subscriptions via `tao_session` cookie (strict `Origin` check) OR single-use 30 s ticket from `POST /api/v1/auth/ws-ticket`.
+   - Long-lived Bearer tokens are **never** accepted in URL query parameters.
+   - Revoking a session or token forcefully closes active WebSocket connections.
+
+---
+
+## 3. Authorization (RBAC Matrix)
+
+| Capability | `viewer` | `operator` | `admin` |
+|------------|:--------:|:----------:|:-------:|
+| View overview, metrics, agents, runs, messages, logs, tool catalog | Yes | Yes | Yes |
+| View provider/plugin/MCP metadata (no secrets) | Yes | Yes | Yes |
+| Create/edit agent config, start/stop/restart agent | No | Yes | Yes |
+| Execute/cancel runs in Interactive Console | No | Yes | Yes |
+| Test provider connectivity / sync MCP tools | No | Yes | Yes |
+| Manage provider API keys (write/rotate/delete) | No | No | Yes |
+| Delete/disable/enable agents & edit agent permissions | No | No | Yes |
+| Discover/enable/disable/reload plugins & manage MCP servers | No | No | Yes |
+| Create/revoke API tokens, change settings, read audit logs, backups | No | No | Yes |
+
+All permission checks run inside **internal services** (defense in depth), never solely inside route decorators or frontend UI visibility.
+
+---
+
+## 4. Credential & Secret Management
+
+- **Never in frontend:** Zero API keys, tokens, or secrets in TypeScript code, `localStorage`, `sessionStorage`, IndexedDB, JS-accessible cookies, or `VITE_*` env vars.
+- **Vault Encryption:**
+  - Algorithm: **AES-256-GCM** (via `cryptography` — Termux ships prebuilt `python-cryptography` package) or Fernet fallback if configured.
+  - Unique random nonce per encryption operation; AAD binds ciphertext to `provider_id` to prevent ciphertext swapping across providers.
+  - Master key source priority:
+    1. `TERMUX_AI_OS_MASTER_KEY` environment variable (recommended).
+    2. Key file at `$TERMUX_AI_OS_DATA_DIR/secrets/master.key` with strict POSIX mode `0600` (auto-generated on first run inside private Termux `$HOME`, never inside repo or `/sdcard`).
+  - Supports `key_version` for future non-destructive master key rotation.
+- **Storage separation:** Ciphertext lives in `provider_secrets`, separate from `provider_configs`.
+- **Worker isolation:** Agent subprocesses **never** receive decrypted keys; all provider calls are brokered by the control plane.
+- **Log & Error Redaction:** Centralized `security/redaction.py` scrubs known key prefixes (`sk-`, `AIza`, `sk-or-`, `tao_`, `Bearer ...`), Authorization headers, cookie values, and exact active secret strings before writing to DB logs, rotating JSONL files, WebSocket events, or API error payloads.
+
+---
+
+## 5. No Unrestricted Terminal & Execution Controls
+
+- **Hard prohibition:** No endpoint, JSON-RPC method, WebSocket event, or built-in tool accepts arbitrary shell commands (`bash -c`, `sh -c`, `os.system`, `subprocess(..., shell=True)`).
+- **Registered Tools Only:** Every tool call executes through `ToolRegistry` + `ToolExecutor`:
+  - Strict JSON Schema validation of arguments before execution.
+  - Global `enabled` check **and** explicit per-agent `agent_permissions` grant check (default-deny).
+  - Enforced execution timeout (`timeout_sec`, default 30 s, max 300 s).
+  - Output byte limit (`max_output_bytes`, default 64 KB) with clean truncation.
+  - Cooperative cancellation tied to parent `run_id`.
+- **Built-in Tools Allowlist (M7):** Safe read/write scoped strictly to the agent's own workspace directory (`workspace.list_files`, `workspace.read_file`, `workspace.write_file`, `workspace.search_text`, `time.now`), never arbitrary OS files or shell.
+
+---
+
+## 6. Path Traversal & File Access Restrictions
+
+`security/path_guard.py` protects workspace files, plugin loading, and SPA static serving:
+1. Resolve target path with `Path.resolve(strict=False)`.
+2. Reject null bytes, Windows drive/UNC prefixes, and `..` escape attempts.
+3. Verify `target.is_relative_to(allowed_root.resolve())`.
+4. Reject symlinks whose resolved target escapes `allowed_root`.
+5. Enforce max file read/write size (e.g., 1 MB default for workspace tools).
+6. For SPA fallback serving, verify resolved file resides strictly inside `frontend/dist/` and never intercept `/api/*`.
+
+---
+
+## 7. SSRF & Unsafe URL Protection
+
+`security/url_guard.py` validates every provider `base_url` and HTTP MCP server URL before persistence **and** again before opening a socket (to prevent DNS rebinding):
+1. Permit only `https://` for remote hosts (explicit allowlist exception: `http://127.0.0.1` / `http://[::1]` **only** when configuring future local `llamacpp` in M10 or an explicitly admin-approved loopback MCP server).
+2. Block link-local (`169.254.0.0/16`, `fe80::/10`), cloud metadata IPs, multicast, unspecified (`0.0.0.0`), and RFC1918 private LAN ranges by default unless explicitly permitted by an admin allowlist setting.
+3. Disable HTTP redirects (or re-validate every redirect hop through `url_guard`).
+4. Enforce connect/read timeouts and max response size caps.
+
+---
+
+## 8. SQL Injection Prevention
+
+- 100% parameterized queries (`?` placeholders) inside `db/repositories/`.
+- Dynamic `ORDER BY` / filter columns validated against strict Python `Literal` / allowlist dictionaries—never string-interpolated from user input.
+- No multi-statement execution from dynamic inputs (`executescript` used only on static checked-in migration files).
+
+---
+
+## 9. MCP & Python Plugin Security Model
+
+- **Default-disabled:** Discovered Python plugins and newly added MCP servers start with `enabled = 0`.
+- **Integrity verification (plugins):** On discovery, SHA-256 hash of plugin files is recorded. Enabling requires explicit `admin` approval. Reload/load fails closed if files change without re-approval.
+- **Explicit trust warning:** In-process Python plugins execute with control-plane Python privileges (true Python sandboxing is not feasible inside CPython). The Plugin Manager UI must display this clearly and only allow `admin` users to enable trusted local plugins.
+- **MCP `stdio` hardening:**
+  - Command must come from an explicit executable allowlist (e.g., `python`, `node`, `npx` if enabled — configurable; no raw shell strings).
+  - Executed with `shell=False`, explicit `args_json` array, restricted `working_dir`, and scrubbed environment passing only explicitly referenced env keys.
+- **MCP `http` hardening:** Protected by `url_guard` SSRF checks, timeouts, and response caps.
+- **Per-agent gating:** Even globally enabled plugin/MCP tools cannot be invoked by an agent unless explicitly granted in `agent_permissions`.
+
+---
+
+## 10. HTTP Security Headers & Transport Defaults
+
+- **Default bind:** `127.0.0.1:8000` (loopback only). Binding to `0.0.0.0` requires explicit opt-in flag (`TERMUX_AI_OS_ALLOW_NON_LOOPBACK=true`) and emits a prominent startup security warning.
+- **Security headers middleware:**
+  - `X-Content-Type-Options: nosniff`
+  - `X-Frame-Options: DENY`
+  - `Referrer-Policy: no-referrer`
+  - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+  - `Content-Security-Policy`: strict `default-src 'self'`; `script-src 'self'`; `connect-src 'self' ws: wss:` (no `unsafe-eval`, no external CDNs)
+  - `Strict-Transport-Security`: enabled automatically when served behind HTTPS config.
+- **CORS:** Disabled by default (same-origin serving via FastAPI). Explicit dev-only allowlist for Vite dev server (`http://127.0.0.1:5173`, `http://localhost:5173`).
+- **Remote access guidance:** Recommend private mesh VPN (e.g., Tailscale/WireGuard) or TLS reverse proxy rather than exposing raw HTTP to public Wi-Fi/cellular networks.
+
+---
+
+## 11. Threat Summary Table
+
+| Threat | Mitigation | Verification |
+|--------|-----------|--------------|
+| Credential theft via browser/XSS/logs | Backend-only vault, `HttpOnly` cookie, CSP, redaction filter, worker isolation | Security tests checking responses/logs/DOM storage |
+| Arbitrary command execution | No shell APIs, registered tools only, `shell=False`, strict `argv` allowlist | Negative tests attempting shell payloads |
+| Path traversal (`../../etc/passwd`) | `path_guard` canonical resolution + symlink escape check | Unit + integration traversal tests |
+| SSRF against metadata/LAN services | `url_guard` scheme/IP/redirect validation | SSRF unit tests with blocked IP matrix |
+| SQL injection | Parameterized queries + column allowlists | Static review + fuzz tests on query params |
+| Unauthorized WebSocket eavesdropping | Cookie+Origin or single-use ticket, close code `4401`, RBAC channels | WS auth & revoked-session tests |
+| Plugin tampering | SHA-256 hash check & fail-closed load | Tampered-plugin test case |
+| DoS / OOM on Android phone | Body caps, batch cap (20 RPC), WS queue caps, agent cap, log rotation | Load/limit integration tests |
+| Secret exposure in repo/Git | `.env` protected, keys outside repo in `$DATA_DIR`, secret scanning rule | `.gitignore` + reviewer check |
