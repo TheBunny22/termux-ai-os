@@ -106,10 +106,23 @@ class AuthRepository:
         assert row is not None
         return row
 
+    def get_session_by_id(self, session_id: str) -> sqlite3.Row | None:
+        return self._db.fetch_one(
+            """
+            SELECT s.*, u.is_active
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.id = ?;
+            """,
+            (session_id,),
+        )
+
     def get_session_by_token_hash(self, token_hash: str) -> sqlite3.Row | None:
         return self._db.fetch_one(
             """
-            SELECT s.*, u.username, u.role, u.is_active, u.last_login_at, u.created_at AS user_created_at
+            SELECT
+                s.*, u.username, u.role, u.is_active,
+                u.last_login_at, u.created_at AS user_created_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ?;
@@ -176,16 +189,38 @@ class AuthRepository:
                 expires_at, last_used_at, revoked_at, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?);
             """,
-            (token_id, user_id, name, token_prefix, token_hash, json.dumps(scopes), expires_at, now),
+            (
+                token_id,
+                user_id,
+                name,
+                token_prefix,
+                token_hash,
+                json.dumps(scopes),
+                expires_at,
+                now,
+            ),
         )
         row = self._db.fetch_one("SELECT * FROM api_tokens WHERE id = ?;", (token_id,))
         assert row is not None
         return row
 
+    def get_api_token_by_id(self, token_id: str) -> sqlite3.Row | None:
+        return self._db.fetch_one(
+            """
+            SELECT t.*, u.is_active
+            FROM api_tokens t
+            JOIN users u ON u.id = t.user_id
+            WHERE t.id = ?;
+            """,
+            (token_id,),
+        )
+
     def get_api_token_by_hash(self, token_hash: str) -> sqlite3.Row | None:
         return self._db.fetch_one(
             """
-            SELECT t.*, u.username, u.role, u.is_active, u.last_login_at, u.created_at AS user_created_at
+            SELECT
+                t.*, u.username, u.role, u.is_active,
+                u.last_login_at, u.created_at AS user_created_at
             FROM api_tokens t
             JOIN users u ON u.id = t.user_id
             WHERE t.token_hash = ?;

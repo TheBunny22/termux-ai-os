@@ -1,164 +1,129 @@
 import { useCallback } from "react";
+import { systemApi } from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { RefreshIcon } from "../../components/ui/Icons";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
-import { Sparkline } from "../../components/ui/Sparkline";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
-import { formatBytes, formatDuration } from "../../utils/format";
+import { formatBytes } from "../../utils/format";
 
 export function SystemPage() {
-  const sysLoader = useCallback(() => mockApi.getSystemOverview(), []);
-  const agentsLoader = useCallback(() => mockApi.listAgents(), []);
+  const loader = useCallback(async () => {
+    const [info, metrics] = await Promise.all([systemApi.getInfo(), systemApi.getMetrics()]);
+    return { info, metrics };
+  }, []);
 
-  const sysRes = useAsyncResource(sysLoader);
-  const agentsRes = useAsyncResource(agentsLoader);
+  const res = useAsyncResource(loader);
 
-  if (sysRes.state.status === "loading") {
+  if (res.state.status === "loading") {
     return (
       <div className="grouped-card">
-        <LoadingState label="Sampling system metrics…" />
+        <LoadingState label="Loading live system status…" />
       </div>
     );
   }
 
-  if (sysRes.state.status === "error" || sysRes.state.status === "empty") {
+  if (res.state.status === "error" || res.state.status === "empty") {
     return (
       <div className="grouped-card">
         <ErrorState
-          message={
-            sysRes.state.status === "error" ? sysRes.state.message : "No metrics available."
-          }
-          onRetry={sysRes.reload}
+          message={res.state.status === "error" ? res.state.message : "No metrics available."}
+          onRetry={res.reload}
         />
       </div>
     );
   }
 
-  const data = sysRes.state.data;
-  const memPercent = Math.round(
-    (data.latest.memoryUsedMb / Math.max(data.latest.memoryTotalMb, 1)) * 100,
-  );
-  const diskPercent = Math.round(
-    (data.latest.diskUsedGb / Math.max(data.latest.diskTotalGb, 1)) * 100,
-  );
-  const activeProcesses =
-    agentsRes.state.status === "success"
-      ? agentsRes.state.data.filter((a) => a.activeProcess !== null)
-      : [];
+  const { info, metrics } = res.state.data;
 
   return (
     <div className="page-stack">
-      <PreviewBanner text="Preview Mode — Metrics and sparklines are simulated locally. Real /proc & SQLite stats land in Milestone M8." />
-
       <div className="toolbar-row">
-        <p className="text-muted-sm">{data.environmentLabel}</p>
-        <button
-          type="button"
-          className="btn btn-secondary btn-compact"
-          onClick={() => {
-            sysRes.reload();
-            agentsRes.reload();
-          }}
-        >
+        <p className="text-muted-sm">Live FastAPI & SQLite telemetry (no simulated charts).</p>
+        <button type="button" className="btn btn-secondary btn-compact" onClick={res.reload}>
           <RefreshIcon />
-          <span>Refresh Metrics</span>
+          <span>Refresh</span>
         </button>
       </div>
 
-      <div className="kpi-grid kpi-grid-2">
+      <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">CPU Utilization</span>
-            <span className="kpi-value">{data.latest.cpuPercent}%</span>
-          </div>
-          <Sparkline values={data.cpuHistory} label="CPU utilization history" tone="accent" />
-          <span className="kpi-meta">Rolling 12-sample preview</span>
+          <span className="kpi-label">SQLite DB Size</span>
+          <span className="kpi-value">{formatBytes(metrics.sqlite_size_bytes)}</span>
+          <span className="kpi-meta">WAL mode enabled</span>
         </div>
-
         <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">Memory Usage</span>
-            <span className="kpi-value">{memPercent}%</span>
-          </div>
-          <Sparkline values={data.memoryHistory} label="Memory usage history" tone="ok" />
+          <span className="kpi-label">Registered Agents</span>
+          <span className="kpi-value">{metrics.agents_total}</span>
+          <span className="kpi-meta">{metrics.agents_running} running</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Active Runs</span>
+          <span className="kpi-value">{metrics.active_runs}</span>
+          <span className="kpi-meta">Execution lands in M5/M6</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Disk Used</span>
+          <span className="kpi-value">
+            {metrics.disk_used_bytes !== null && metrics.disk_total_bytes
+              ? `${Math.round((metrics.disk_used_bytes / metrics.disk_total_bytes) * 100)}%`
+              : "N/A"}
+          </span>
           <span className="kpi-meta">
-            {data.latest.memoryUsedMb} MB / {data.latest.memoryTotalMb} MB
+            {metrics.disk_used_bytes !== null && metrics.disk_total_bytes !== null
+              ? `${formatBytes(metrics.disk_used_bytes)} / ${formatBytes(metrics.disk_total_bytes)}`
+              : "Unavailable on host"}
           </span>
         </div>
       </div>
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Host & Storage</h2>
+          <h2>Runtime Environment</h2>
         </div>
         <div className="grouped-card">
           <dl className="grouped-list">
             <div className="grouped-row">
-              <dt className="row-label">Disk Usage</dt>
-              <dd className="row-value">
-                {data.latest.diskUsedGb} GB / {data.latest.diskTotalGb} GB ({diskPercent}%)
-              </dd>
+              <dt className="row-label">Service</dt>
+              <dd className="row-value">{info.service}</dd>
             </div>
             <div className="grouped-row">
-              <dt className="row-label">SQLite Database Size</dt>
-              <dd className="row-value">{data.sqliteSizeMb} MB</dd>
+              <dt className="row-label">Environment</dt>
+              <dd className="row-value">{info.environment}</dd>
             </div>
             <div className="grouped-row">
-              <dt className="row-label">Uptime</dt>
-              <dd className="row-value">{formatDuration(data.uptimeSeconds)}</dd>
+              <dt className="row-label">Python Version</dt>
+              <dd className="row-value row-value-mono">{info.python_version}</dd>
+            </div>
+            <div className="grouped-row">
+              <dt className="row-label">Platform</dt>
+              <dd className="row-value">{info.platform}</dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Bind Address</dt>
-              <dd className="row-value row-value-mono">{data.bindAddress}</dd>
+              <dd className="row-value row-value-mono">
+                {info.bind_host}:{info.bind_port}
+              </dd>
             </div>
             <div className="grouped-row">
-              <dt className="row-label">Termux Environment</dt>
+              <dt className="row-label">Termux Detected</dt>
               <dd className="row-value">
                 <StatusBadge
-                  label={data.termuxDetected ? "Detected" : "Desktop / Dev"}
-                  tone="muted"
+                  label={info.termux_detected ? "Yes" : "No (Dev/Host)"}
+                  tone={info.termux_detected ? "ok" : "muted"}
+                />
+              </dd>
+            </div>
+            <div className="grouped-row">
+              <dt className="row-label">Process Supervisor</dt>
+              <dd className="row-value">
+                <StatusBadge
+                  label={info.runtime_execution_implemented ? "Active" : "Planned (M5)"}
+                  tone={info.runtime_execution_implemented ? "ok" : "muted"}
                 />
               </dd>
             </div>
           </dl>
-        </div>
-      </section>
-
-      <section className="section-block">
-        <div className="section-header">
-          <h2>Supervised Agent Processes</h2>
-        </div>
-        <div className="grouped-card">
-          {activeProcesses.length === 0 ? (
-            <div className="state-card">
-              <h3>No running workers</h3>
-              <p>Start an agent from Agent Manager to observe live PID metrics.</p>
-            </div>
-          ) : (
-            <ul className="grouped-list">
-              {activeProcesses.map((agent) => (
-                <li key={agent.id} className="grouped-row grouped-row-inline">
-                  <div className="row-main">
-                    <span className="row-title">{agent.name}</span>
-                    <span className="row-sub mono">
-                      PID {agent.activeProcess?.pid} · Restarts:{" "}
-                      {agent.activeProcess?.restartAttempt ?? 0}
-                    </span>
-                  </div>
-                  <div className="row-end">
-                    <span className="mono text-muted-sm">
-                      {agent.activeProcess ? formatBytes(agent.activeProcess.rssBytes) : "—"} ·{" "}
-                      {agent.activeProcess?.cpuPercent ?? 0}% CPU
-                    </span>
-                    <StatusBadge label="Running" tone="ok" />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </section>
     </div>

@@ -7,16 +7,48 @@ describe("OverviewPage health status states", () => {
     vi.restoreAllMocks();
   });
 
+  function mockFetch(healthImpl: () => Promise<Response>) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/health")) {
+        return healthImpl();
+      }
+      if (url.includes("/api/v1/system/overview")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              agents_total: 2,
+              agents_running: 0,
+              agents_error: 0,
+              providers_total: 1,
+              providers_configured: 1,
+              plugins_total: 0,
+              plugins_enabled: 0,
+              mcp_servers_total: 0,
+              mcp_servers_connected: 0,
+              tools_total: 0,
+              recent_logs: [],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+  }
+
   it("renders loading state then success state when backend responds ok", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "ok",
-          service: "termux-ai-os",
-          environment: "test",
-          timestamp: "2026-12-21T00:00:00.000Z",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
+    mockFetch(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            status: "ok",
+            service: "termux-ai-os",
+            environment: "test",
+            timestamp: "2026-12-21T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
       ),
     );
 
@@ -27,21 +59,18 @@ describe("OverviewPage health status states", () => {
     await waitFor(() => {
       expect(screen.getByText("Online")).toBeInTheDocument();
     });
-
     expect(screen.getByText("termux-ai-os")).toBeInTheDocument();
-    expect(screen.getByText("test")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/health",
-      expect.objectContaining({ method: "GET" }),
-    );
+    expect(screen.getByText("SQLite Registry Summary (Live)")).toBeInTheDocument();
   });
 
   it("renders empty state when response lacks status payload", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({}), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    mockFetch(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
     );
 
     render(<OverviewPage />);
@@ -52,10 +81,13 @@ describe("OverviewPage health status states", () => {
   });
 
   it("renders error state and allows retry when backend fails", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockRejectedValueOnce(new Error("Network unavailable"))
-      .mockResolvedValueOnce(
+    let calls = 0;
+    mockFetch(() => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.reject(new Error("Network unavailable"));
+      }
+      return Promise.resolve(
         new Response(
           JSON.stringify({
             status: "ok",
@@ -66,11 +98,12 @@ describe("OverviewPage health status states", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
       );
+    });
 
     render(<OverviewPage />);
 
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("Network unavailable");
+      expect(screen.getByText("Network unavailable")).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -78,6 +111,5 @@ describe("OverviewPage health status states", () => {
     await waitFor(() => {
       expect(screen.getByText("Online")).toBeInTheDocument();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

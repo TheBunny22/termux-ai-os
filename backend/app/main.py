@@ -1,4 +1,4 @@
-"""FastAPI application factory for Termux AI OS."""
+"""FastAPI application factory wiring SQLite, security, services, and routers."""
 
 from __future__ import annotations
 
@@ -13,12 +13,44 @@ from fastapi.responses import FileResponse, Response
 
 from app.api.error_handlers import register_error_handlers
 from app.api.middleware import RequestContextMiddleware
+from app.api.rest.agents import router as agents_router
+from app.api.rest.auth import router as auth_router
+from app.api.rest.extensions import mcp_router, plugins_router, tools_router
 from app.api.rest.health import router as health_router
+from app.api.rest.providers import router as providers_router
+from app.api.rest.runs import router as runs_router
+from app.api.rest.system import router as system_router
+from app.api.rpc.dispatcher import router as rpc_router
+from app.api.ws.gateway import router as ws_router
+from app.api.ws.registry import WsConnectionRegistry
+from app.api.ws.tickets import WsTicketStore
 from app.config import Settings, get_settings
+from app.db.connection import Database
+from app.db.migrator import apply_migrations
+from app.db.repositories.agents import AgentRepository
+from app.db.repositories.auth import AuthRepository
+from app.db.repositories.extensions import ExtensionRepository
+from app.db.repositories.providers import ProviderRepository
+from app.db.repositories.runs import RunRepository
+from app.db.repositories.system import SystemRepository
+from app.events.bus import EventBus
+from app.logging_config import configure_logging
+from app.mcp.manager import McpManager
+from app.runtime.supervisor import ProcessSupervisor
 from app.security.path_guard import resolve_within_root
+from app.security.vault import SecretVault
+from app.services.agent_service import AgentService
+from app.services.auth_service import AuthService
+from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
+from app.services.provider_service import ProviderService
+from app.services.run_service import RunService
+from app.services.system_service import SystemService
+from app.tools.builtins.workspace import get_builtin_tools
+from app.tools.executor import ToolExecutor
+from app.tools.registry import ToolRegistry
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.main")
 
 
 def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
@@ -46,20 +78,101 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create a configured FastAPI control-plane instance."""
     resolved_settings = settings or get_settings()
+    configure_logging(resolved_settings.log_level)
+
+    db = Database(resolved_settings.db_path)
+    apply_migrations(db)
+
+    vault = SecretVault(
+        secrets_dir=resolved_settings.secrets_dir,
+        env_master_key=resolved_settings.master_key,
+    )
+
+    auth_repo = AuthRepository(db)
+    provider_repo = ProviderRepository(db)
+    agent_repo = AgentRepository(db)
+    ext_repo = ExtensionRepository(db)
+    system_repo = SystemRepository(db)
+    runs_repo = RunRepository(db)
+
+    event_bus = EventBus()
+    ws_tickets = WsTicketStore()
+    ws_registry = WsConnectionRegistry()
+
+    tool_registry = ToolRegistry(db)
+    for definition, handler in get_builtin_tools():
+        tool_registry.register(definition, handler)
+    tool_executor = ToolExecutor(
+        resolved_settings,
+        tool_registry,
+        agent_repo,
+        ext_repo,
+        system_repo,
+        event_bus=event_bus,
+    )
+    mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, vault)
+
+    health_service = HealthService(resolved_settings)
+    auth_service = AuthService(
+        resolved_settings,
+        auth_repo,
+        system_repo,
+        on_revoke_session=ws_registry.revoke_session,
+        on_revoke_token=ws_registry.revoke_token,
+        on_revoke_user_other_sessions=ws_registry.revoke_user_other_sessions,
+    )
+    provider_service = ProviderService(resolved_settings, provider_repo, system_repo, vault)
+    supervisor = ProcessSupervisor(resolved_settings, agent_repo, system_repo, event_bus=event_bus)
+    agent_service = AgentService(
+        resolved_settings, agent_repo, provider_repo, system_repo, supervisor
+    )
+    ext_service = ExtensionService(
+        resolved_settings,
+        ext_repo,
+        system_repo,
+        tool_registry,
+        tool_executor,
+        mcp_manager,
+    )
+    run_service = RunService(
+        runs_repo, agent_repo, provider_repo, provider_service, system_repo, event_bus
+    )
+    system_service = SystemService(
+        resolved_settings,
+        db,
+        system_repo,
+        agent_repo,
+        provider_repo,
+        ext_repo,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         if not resolved_settings.is_loopback:
             logger.warning(
-                "Server configured for non-loopback host '%s'. "
-                "Use TLS/VPN and ensure authentication is enabled before exposing.",
+                "Server configured for non-loopback host '%s'. Use TLS/VPN and auth.",
                 resolved_settings.host,
             )
-        yield
+        if (
+            auth_service.needs_setup()
+            and auth_service.bootstrap_token
+            and resolved_settings.env != "test"
+        ):
+            print(
+                "[termux-ai-os] Initial setup required. "
+                f"One-time bootstrap token: {auth_service.bootstrap_token}",
+                flush=True,
+            )
+        await supervisor.start()
+        try:
+            yield
+        finally:
+            await run_service.shutdown()
+            await supervisor.shutdown()
 
     application = FastAPI(
         title="Termux AI OS Control Plane",
-        version="0.1.0",
+        version="0.5.0",
         docs_url="/api/docs" if resolved_settings.env != "production" else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if resolved_settings.env != "production" else None,
@@ -67,7 +180,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     application.state.settings = resolved_settings
-    application.state.health_service = HealthService(resolved_settings)
+    application.state.db = db
+    application.state.event_bus = event_bus
+    application.state.ws_tickets = ws_tickets
+    application.state.ws_registry = ws_registry
+    application.state.tool_registry = tool_registry
+    application.state.tool_executor = tool_executor
+    application.state.mcp_manager = mcp_manager
+    application.state.supervisor = supervisor
+    application.state.health_service = health_service
+    application.state.auth_service = auth_service
+    application.state.provider_service = provider_service
+    application.state.agent_service = agent_service
+    application.state.extension_service = ext_service
+    application.state.run_service = run_service
+    application.state.system_service = system_service
 
     application.add_middleware(RequestContextMiddleware)
 
@@ -82,6 +209,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(application)
     application.include_router(health_router, prefix="/api/v1")
+    application.include_router(auth_router, prefix="/api/v1")
+    application.include_router(providers_router, prefix="/api/v1")
+    application.include_router(agents_router, prefix="/api/v1")
+    application.include_router(runs_router, prefix="/api/v1")
+    application.include_router(plugins_router, prefix="/api/v1")
+    application.include_router(mcp_router, prefix="/api/v1")
+    application.include_router(tools_router, prefix="/api/v1")
+    application.include_router(system_router, prefix="/api/v1")
+    application.include_router(rpc_router, prefix="/api/v1")
+    application.include_router(ws_router, prefix="/api/v1")
 
     if resolved_settings.serve_frontend:
         _mount_frontend(application, resolved_settings.resolved_frontend_dist_dir)
@@ -89,4 +226,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return application
 
 
-app = create_app()
+if __name__ == "__main__":
+    import uvicorn
+
+    _settings = get_settings()
+    uvicorn.run(
+        create_app,
+        factory=True,
+        host=_settings.host,
+        port=_settings.port,
+        reload=False,
+        access_log=False,
+    )

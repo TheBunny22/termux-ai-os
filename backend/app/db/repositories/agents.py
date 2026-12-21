@@ -32,8 +32,15 @@ class AgentRepository:
             clauses.append("provider_id = ?")
             params.append(provider_id)
         if query:
-            clauses.append("(LOWER(name) LIKE ? OR LOWER(slug) LIKE ? OR LOWER(model) LIKE ?)")
-            like = f"%{query.lower()}%"
+            # Escape SQL LIKE wildcards (% and _) so a literal search for
+            # e.g. "100%" does not match every row.
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            clauses.append(
+                "(LOWER(name) LIKE ? ESCAPE '\\' "
+                "OR LOWER(slug) LIKE ? ESCAPE '\\' "
+                "OR LOWER(model) LIKE ? ESCAPE '\\')"
+            )
             params.extend([like, like, like])
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.extend([limit, offset])
@@ -145,13 +152,16 @@ class AgentRepository:
         agent_id: str,
         lifecycle_state: str,
         desired_state: str,
+        *,
+        last_error: str | None = None,
     ) -> sqlite3.Row | None:
         self._db.execute(
             """
-            UPDATE agents SET lifecycle_state = ?, desired_state = ?, updated_at = ?
+            UPDATE agents
+            SET lifecycle_state = ?, desired_state = ?, last_error = ?, updated_at = ?
             WHERE id = ?;
             """,
-            (lifecycle_state, desired_state, utc_now_iso(), agent_id),
+            (lifecycle_state, desired_state, last_error, utc_now_iso(), agent_id),
         )
         return self.get_agent(agent_id)
 
@@ -197,6 +207,98 @@ class AgentRepository:
                     ),
                 )
         return self.list_permissions(agent_id)
+
+    def create_process(
+        self,
+        *,
+        process_id: str,
+        agent_id: str,
+        restart_attempt: int,
+    ) -> None:
+        self._db.execute(
+            """
+            INSERT INTO agent_processes (
+                id, agent_id, pid, status, started_at, restart_attempt
+            ) VALUES (?, ?, NULL, 'starting', ?, ?);
+            """,
+            (process_id, agent_id, utc_now_iso(), restart_attempt),
+        )
+
+    def update_process_started(self, process_id: str, *, pid: int | None, status: str) -> None:
+        self._db.execute(
+            "UPDATE agent_processes SET pid = ?, status = ? WHERE id = ?;",
+            (pid, status, process_id),
+        )
+
+    def update_process_ready(
+        self,
+        process_id: str,
+        *,
+        ready_at: str,
+        rss_bytes: int | None,
+    ) -> None:
+        self._db.execute(
+            """
+            UPDATE agent_processes
+            SET status = 'running', ready_at = ?, last_heartbeat_at = ?, rss_bytes = ?
+            WHERE id = ?;
+            """,
+            (ready_at, ready_at, rss_bytes, process_id),
+        )
+
+    def update_process_heartbeat(
+        self,
+        process_id: str,
+        *,
+        last_heartbeat_at: str,
+        rss_bytes: int | None,
+        cpu_percent: float | None,
+    ) -> None:
+        self._db.execute(
+            """
+            UPDATE agent_processes
+            SET last_heartbeat_at = ?, rss_bytes = ?, cpu_percent = ?
+            WHERE id = ?;
+            """,
+            (last_heartbeat_at, rss_bytes, cpu_percent, process_id),
+        )
+
+    def finish_process(
+        self,
+        process_id: str,
+        *,
+        status: str,
+        exited_at: str,
+        exit_code: int | None,
+        stop_reason: str,
+    ) -> None:
+        self._db.execute(
+            """
+            UPDATE agent_processes
+            SET status = ?, exited_at = ?, exit_code = ?, stop_reason = ?
+            WHERE id = ?;
+            """,
+            (status, exited_at, exit_code, stop_reason, process_id),
+        )
+
+    def get_active_process(self, agent_id: str) -> sqlite3.Row | None:
+        return self._db.fetch_one(
+            """
+            SELECT * FROM agent_processes
+            WHERE agent_id = ? AND status IN ('starting', 'running', 'stopping')
+            ORDER BY started_at DESC
+            LIMIT 1;
+            """,
+            (agent_id,),
+        )
+
+    def list_active_processes(self) -> list[sqlite3.Row]:
+        return self._db.fetch_all(
+            """
+            SELECT * FROM agent_processes
+            WHERE status IN ('starting', 'running', 'stopping');
+            """
+        )
 
     def list_processes(self, agent_id: str, limit: int = 50) -> list[sqlite3.Row]:
         return self._db.fetch_all(

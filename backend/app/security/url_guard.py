@@ -38,11 +38,8 @@ def validate_outbound_url(
         raise policy_denied("URL must include a valid hostname.")
 
     is_loopback_host = host in _LOOPBACK_NAMES
-    if scheme == "https":
-        pass
-    elif scheme == "http" and allow_loopback_http and is_loopback_host:
-        pass
-    else:
+    allowed_http = scheme == "http" and allow_loopback_http and is_loopback_host
+    if scheme != "https" and not allowed_http:
         raise policy_denied(
             "Only https:// URLs are permitted (loopback http:// allowed only where configured)."
         )

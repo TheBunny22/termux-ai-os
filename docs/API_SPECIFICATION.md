@@ -1,6 +1,8 @@
 # Termux AI OS — API Specification
 
-> **Status:** Milestone M0 (Contract Baseline)  
+> **Status:** Phase 6 Implemented (REST Auth + `ws-ticket`, **Authenticated WebSocket `/api/v1/ws`**, **JSON-RPC 2.0 `/api/v1/rpc`**, **Runs & Streaming `/agents/{id}/runs` + `/messages`**, Providers + Encrypted Vault + Live `ProviderAdapter` Gateway, Agent CRUD/Permissions/Supervisor `start`/`stop`/`restart`/`processes`, Plugin & MCP Registry, Tools, Logs, Audit, System Info/Metrics/Overview, Settings & Backups).  
+> **Deferred:** Built-in sandboxed tool execution loop & live MCP transport (`M7`), local `llama.cpp` adapter (`M10`), and Termux packaging (`M9`).  
+> **CSRF Note:** `POST /auth/login` sets both `tao_session` (`HttpOnly; SameSite=Strict`) and `tao_csrf` (`SameSite=Strict`) double-submit cookie so SPA page reloads retain CSRF headers safely without storing tokens in `localStorage`.  
 > **Single Source of Truth:** REST (`/api/v1/*`), JSON-RPC 2.0 (`/api/v1/rpc`), and WebSocket (`/api/v1/ws`) **must** delegate to the exact same internal service layer (`backend/app/services/`).
 
 ---
@@ -57,6 +59,17 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `PROVIDER_ERROR` | 502 | `-32007` | Upstream model provider call failed |
 | `RUNTIME_ERROR` | 500 | `-32008` | Agent subprocess/IPC error |
 | `CAPACITY_EXCEEDED` | 429 | `-32009` | Max running agents or concurrency cap reached |
+| `NOT_IMPLEMENTED` | 501 | `-32010` | Adapter or feature reserved for a later milestone |
+| `PROVIDER_AUTH_ERROR` | 502 | `-32011` | Upstream provider rejected credentials |
+| `PROVIDER_RATE_LIMITED` | 429 | `-32012` | Upstream provider rate-limited request |
+| `PROVIDER_SECRET_MISSING` | 400 | `-32013` | Provider requires a configured API key |
+| `PROVIDER_DISABLED` | 400 | `-32014` | Referenced provider is disabled |
+| `MCP_ERROR` | 502 | `-32015` | MCP transport or JSON-RPC error |
+| `MCP_TIMEOUT` | 504 | `-32016` | MCP server request timed out |
+| `PLUGIN_INVALID` | 400 | `-32017` | Plugin directory missing/invalid manifest |
+| `PLUGIN_LOAD_ERROR` | 500 | `-32018` | Plugin module or tool handler failed to load |
+
+*(Run-record `error_code` values persisted on `agent_runs` also include `AGENT_NOT_FOUND`, `INVALID_PARAMETERS`, and `PROVIDER_NOT_ASSIGNED`.)*
 
 ---
 
@@ -258,17 +271,32 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `agent.run` | `agent.run.create`, `agent.run.cancel` | `operator` | `RunService` |
 | `provider` | `provider.list`, `provider.models.list` | `viewer` | `ProviderService` |
 | `provider` | `provider.test` | `operator` | `ProviderService` |
-| `plugin` | `plugin.list` | `viewer` | `PluginService` |
-| `plugin` | `plugin.enable`, `plugin.disable`, `plugin.reload` | `admin` | `PluginService` |
-| `mcp` | `mcp.list` | `viewer` | `McpService` |
-| `mcp` | `mcp.syncTools` | `operator` | `McpService` |
-| `tool` | `tool.list` | `viewer` | `ToolService` |
+| `plugin` | `plugin.list` | `viewer` | `ExtensionService` |
+| `plugin` | `plugin.enable`, `plugin.disable`, `plugin.reload` | `admin` | `ExtensionService` |
+| `mcp` | `mcp.list` | `viewer` | `ExtensionService` |
+| `mcp` | `mcp.syncTools` | `admin` | `ExtensionService` |
+| `tool` | `tool.list`, `tool.history` | `viewer` | `ExtensionService` |
+| `tool` | `tool.invoke` | `operator` | `ExtensionService` (`ToolExecutor`) |
 | `logs` | `logs.query` | `viewer` | `LogService` |
 | `audit` | `audit.query` | `admin` | `AuditService` |
 | `settings` | `settings.get` | `viewer` | `SettingsService` |
 | `settings` | `settings.update` | `admin` | `SettingsService` |
 
 *(No `terminal.exec` or shell method exists anywhere in REST, JSON-RPC, or WebSocket.)*
+
+### Phase 7 Extension & Tool REST Endpoints (Live)
+
+| Method & Path | Min Role | Description |
+|---------------|----------|-------------|
+| `POST /api/v1/plugins/register` | `admin` | Register a single plugin directory under `plugins_dir` (starts `disabled`/`discovered`, computes SHA-256 over `manifest.json` + entrypoint). |
+| `POST /api/v1/plugins/{id}/reload` | `admin` | Verify SHA-256 integrity hash and reload plugin tool handlers (fails closed on mismatch). |
+| `POST /api/v1/mcp/servers/{id}/connect` | `admin` | Connect to an allowlisted stdio or SSRF-guarded HTTPS MCP server and sync tools. |
+| `POST /api/v1/mcp/servers/{id}/disconnect` | `admin` | Disable server and unregister its in-memory tool handlers. |
+| `POST /api/v1/mcp/servers/{id}/sync-tools` | `admin` | Re-sync MCP tool definitions into `registered_tools`. |
+| `PUT /api/v1/mcp/servers/{id}/secret` | `admin` | Store write-only AES-256-GCM-encrypted Bearer token for an HTTP MCP server. |
+| `DELETE /api/v1/mcp/servers/{id}/secret` | `admin` | Clear stored MCP Bearer token. |
+| `GET /api/v1/tools/history` | `viewer` | Query persisted `event_logs` tool execution history (`category="tool"`, optional `agent_id`, `limit`). |
+| `POST /api/v1/agents/{agent_id}/tools/invoke` | `operator` | Execute an approved builtin/plugin/MCP tool through `ToolExecutor` (default-deny tool + plugin/MCP assignment, timeout, output cap, redaction, WS events). |
 
 ---
 

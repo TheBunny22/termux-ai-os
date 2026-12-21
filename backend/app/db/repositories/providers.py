@@ -155,6 +155,23 @@ class ProviderRepository:
             (provider_id,),
         )
 
+    def update_test_result(
+        self,
+        provider_id: str,
+        *,
+        status: str,
+        error: str | None,
+    ) -> None:
+        now = utc_now_iso()
+        self._db.execute(
+            """
+            UPDATE provider_configs
+            SET last_test_status = ?, last_test_at = ?, last_test_error = ?, updated_at = ?
+            WHERE id = ?;
+            """,
+            (status, now, error, now, provider_id),
+        )
+
     def count_providers(self) -> tuple[int, int]:
         total_row = self._db.fetch_one("SELECT COUNT(*) AS cnt FROM provider_configs;")
         conf_row = self._db.fetch_one("SELECT COUNT(*) AS cnt FROM provider_secrets;")

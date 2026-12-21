@@ -48,3 +48,18 @@ class ProviderResponse(BaseModel):
     last_test_error: str | None = None
     created_at: str
     updated_at: str
+
+
+class ModelInfoResponse(BaseModel):
+    id: str
+    name: str
+    provider_type: ProviderType
+    context_window: int | None = None
+
+
+class ProviderTestResponse(BaseModel):
+    provider_id: str
+    status: Literal["ok", "error"]
+    latency_ms: int
+    message: str
+    model_count: int | None = None

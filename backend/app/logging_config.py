@@ -21,7 +21,7 @@ class RedactingJsonFormatter(logging.Formatter):
             "message": redact_text(record.getMessage()),
         }
         if hasattr(record, "request_id"):
-            payload["request_id"] = getattr(record, "request_id")
+            payload["request_id"] = record.request_id
         return json.dumps(payload, ensure_ascii=False)
 
 

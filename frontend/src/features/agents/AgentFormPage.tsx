@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { agentsApi, providersApi, type BackendModelInfo } from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { FormField } from "../../components/ui/FormField";
 import { ChevronLeftIcon } from "../../components/ui/Icons";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
+import { ModelPicker } from "../../components/ui/ModelPicker";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
 import type { AgentInput, RestartPolicy } from "../../types/domain";
 
 interface AgentFormPageProps {
@@ -30,8 +30,8 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
 
   const loadDeps = useCallback(async () => {
     const [providers, existing] = await Promise.all([
-      mockApi.listProviders(),
-      agentId ? mockApi.getAgent(agentId) : Promise.resolve(null),
+      providersApi.list(),
+      agentId ? agentsApi.get(agentId) : Promise.resolve(null),
     ]);
     return { providers, existing };
   }, [agentId]);
@@ -43,7 +43,11 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
   const [slugTouched, setSlugTouched] = useState(isEdit);
   const [description, setDescription] = useState("");
   const [providerId, setProviderId] = useState<string>("");
-  const [model, setModel] = useState("gpt-4o-mini");
+  const [model, setModel] = useState("");
+  const [discoveredModels, setDiscoveredModels] = useState<BackendModelInfo[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const modelReqSeqRef = useRef(0);
   const [systemPrompt, setSystemPrompt] = useState(
     "You are a concise, helpful assistant operating inside your assigned workspace.",
   );
@@ -65,22 +69,59 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
       setName(existing.name);
       setSlug(existing.slug);
       setDescription(existing.description);
-      setProviderId(existing.providerId ?? "");
+      setProviderId(existing.provider_id ?? "");
       setModel(existing.model);
-      setSystemPrompt(existing.systemPrompt);
-      setRestartPolicy(existing.restartPolicy);
-      setMaxRestarts(String(existing.maxRestarts));
-      setHeartbeatIntervalSec(String(existing.heartbeatIntervalSec));
-      setMaxConcurrentRuns(String(existing.maxConcurrentRuns));
+      setSystemPrompt(existing.system_prompt);
+      setRestartPolicy(existing.restart_policy);
+      setMaxRestarts(String(existing.max_restarts));
+      setHeartbeatIntervalSec(String(existing.heartbeat_interval_sec));
+      setMaxConcurrentRuns(String(existing.max_concurrent_runs));
       setTemperature(String(existing.parameters.temperature));
-      setMaxTokens(String(existing.parameters.maxTokens));
-      setMaxToolSteps(String(existing.parameters.maxToolSteps));
+      setMaxTokens(String(existing.parameters.max_tokens));
+      setMaxToolSteps(String(existing.parameters.max_tool_steps));
     } else if (providers[0]) {
       setProviderId(providers[0].id);
-      setModel(providers[0].defaultModel || "gpt-4o-mini");
+      setModel(providers[0].defaultModel || "");
     }
     setHydrated(true);
   }, [state, hydrated]);
+
+  const fetchModelsForProvider = useCallback(
+    async (targetProviderId: string, { manual = false }: { manual?: boolean } = {}) => {
+      if (!targetProviderId) {
+        modelReqSeqRef.current += 1;
+        setDiscoveredModels([]);
+        setModelsError(null);
+        setLoadingModels(false);
+        return;
+      }
+      const reqId = ++modelReqSeqRef.current;
+      setLoadingModels(true);
+      setModelsError(null);
+      try {
+        const list = await providersApi.listModels(targetProviderId);
+        if (modelReqSeqRef.current !== reqId) return;
+        setDiscoveredModels(list);
+        setModel((current) => (current.trim() ? current : (list[0]?.id ?? "")));
+        if (manual) notify(`Loaded ${list.length} model(s).`);
+      } catch (err) {
+        if (modelReqSeqRef.current !== reqId) return;
+        const msg = err instanceof Error ? err.message : "Could not load models.";
+        setDiscoveredModels([]);
+        setModelsError(msg);
+        if (manual) notify(msg, "error");
+      } finally {
+        if (modelReqSeqRef.current === reqId) setLoadingModels(false);
+      }
+    },
+    [notify],
+  );
+
+  // Auto-load models whenever the form hydrates or the selected provider changes.
+  useEffect(() => {
+    if (!hydrated) return;
+    void fetchModelsForProvider(providerId, { manual: false });
+  }, [hydrated, providerId, fetchModelsForProvider]);
 
   const validate = (): AgentInput | null => {
     const nextErrors: Record<string, string> = {};
@@ -94,27 +135,22 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
     if (!Number.isInteger(parsedRestarts) || parsedRestarts < 0 || parsedRestarts > 50) {
       nextErrors.maxRestarts = "Must be an integer between 0 and 50.";
     }
-
     const parsedHeartbeat = Number(heartbeatIntervalSec);
     if (!Number.isInteger(parsedHeartbeat) || parsedHeartbeat < 2 || parsedHeartbeat > 120) {
       nextErrors.heartbeatIntervalSec = "Must be between 2 and 120 seconds.";
     }
-
     const parsedConcurrent = Number(maxConcurrentRuns);
     if (!Number.isInteger(parsedConcurrent) || parsedConcurrent < 1 || parsedConcurrent > 10) {
       nextErrors.maxConcurrentRuns = "Must be between 1 and 10.";
     }
-
     const parsedTemp = Number(temperature);
     if (Number.isNaN(parsedTemp) || parsedTemp < 0 || parsedTemp > 2) {
       nextErrors.temperature = "Must be between 0.0 and 2.0.";
     }
-
     const parsedTokens = Number(maxTokens);
     if (!Number.isInteger(parsedTokens) || parsedTokens < 64 || parsedTokens > 128000) {
       nextErrors.maxTokens = "Must be between 64 and 128000.";
     }
-
     const parsedSteps = Number(maxToolSteps);
     if (!Number.isInteger(parsedSteps) || parsedSteps < 1 || parsedSteps > 25) {
       nextErrors.maxToolSteps = "Must be between 1 and 25.";
@@ -150,9 +186,9 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
     setSubmitting(true);
     try {
       const saved = agentId
-        ? await mockApi.updateAgent(agentId, payload)
-        : await mockApi.createAgent(payload);
-      notify(isEdit ? "Agent updated (preview)." : "Agent created (preview).");
+        ? await agentsApi.update(agentId, payload)
+        : await agentsApi.create(payload);
+      notify(isEdit ? "Agent updated in SQLite." : "Agent created in SQLite.");
       onNavigate(`/agents/${saved.id}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not save agent.";
@@ -186,8 +222,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
 
   return (
     <form className="page-stack" onSubmit={handleSubmit} noValidate>
-      <PreviewBanner />
-
       <div className="toolbar-row">
         <button
           type="button"
@@ -253,7 +287,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               className="input"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="What does this agent handle?"
             />
           </FormField>
         </div>
@@ -277,6 +310,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
                   if (found?.defaultModel) setModel(found.defaultModel);
                 }}
               >
+                <option value="">None (assign later)</option>
                 {availableProviders.map((provider) => (
                   <option key={provider.id} value={provider.id}>
                     {provider.name} ({provider.providerType})
@@ -286,13 +320,15 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
             </FormField>
 
             <FormField id="agent-model" label="Model" error={errors.model}>
-              <input
+              <ModelPicker
                 id="agent-model"
-                type="text"
-                className="input mono"
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="gpt-4o-mini"
+                onChange={setModel}
+                models={discoveredModels}
+                loading={loadingModels}
+                error={modelsError}
+                providerSelected={Boolean(providerId)}
+                onRefresh={() => void fetchModelsForProvider(providerId, { manual: true })}
               />
             </FormField>
           </div>

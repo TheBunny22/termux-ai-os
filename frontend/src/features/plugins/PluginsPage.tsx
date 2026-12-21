@@ -1,17 +1,16 @@
 import { useCallback, useState } from "react";
+import { extensionsApi } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { RefreshIcon, ShieldIcon, TrashIcon } from "../../components/ui/Icons";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
 import type { PluginRecord } from "../../types/domain";
 
 export function PluginsPage() {
-  const loader = useCallback(() => mockApi.listPlugins(), []);
+  const loader = useCallback(() => extensionsApi.listPlugins(), []);
   const isEmpty = useCallback((list: PluginRecord[]) => list.length === 0, []);
   const { state, reload, setData } = useAsyncResource(loader, isEmpty);
   const { notify } = useToast();
@@ -21,25 +20,40 @@ export function PluginsPage() {
   const handleDiscover = async () => {
     setDiscovering(true);
     try {
-      const next = await mockApi.discoverPlugins();
+      const next = await extensionsApi.discoverPlugins();
       setData(next);
-      notify("Plugin directory scan complete (preview).");
+      notify(`Plugin scan complete (${next.length} found).`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Scan failed.", "error");
     } finally {
       setDiscovering(false);
     }
   };
 
-  const handleAction = async (
-    plugin: PluginRecord,
-    action: "enable" | "disable" | "reload",
-  ) => {
+  const handleToggle = async (plugin: PluginRecord) => {
     setBusyId(plugin.id);
     try {
-      const updated = await mockApi.updatePluginAction(plugin.id, action);
+      const updated = plugin.enabled
+        ? await extensionsApi.disablePlugin(plugin.id)
+        : await extensionsApi.enablePlugin(plugin.id);
       setData((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      notify(`${plugin.name}: ${action} completed (preview).`);
+      notify(`${plugin.name}: ${updated.enabled ? "enabled" : "disabled"}.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Action failed.", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReload = async (plugin: PluginRecord) => {
+    setBusyId(plugin.id);
+    try {
+      const updated = await extensionsApi.reloadPlugin(plugin.id);
+      setData((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      notify(`Reloaded ${plugin.name} after integrity check.`);
+    } catch (error) {
+      await reload();
+      notify(error instanceof Error ? error.message : "Reload failed.", "error");
     } finally {
       setBusyId(null);
     }
@@ -48,9 +62,11 @@ export function PluginsPage() {
   const handleRemove = async (plugin: PluginRecord) => {
     setBusyId(plugin.id);
     try {
-      await mockApi.deletePlugin(plugin.id);
+      await extensionsApi.deletePlugin(plugin.id);
       setData((prev) => prev.filter((p) => p.id !== plugin.id));
-      notify(`Unregistered ${plugin.name} (preview).`);
+      notify(`Removed ${plugin.name}.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Delete failed.", "error");
     } finally {
       setBusyId(null);
     }
@@ -58,19 +74,18 @@ export function PluginsPage() {
 
   return (
     <div className="page-stack">
-      <PreviewBanner />
-
       <div className="trust-notice" role="note">
         <ShieldIcon />
         <span>
-          Security notice: In-process Python plugins run with control-plane Python privileges.
-          Only enable trusted local plugins after reviewing their SHA-256 hash and requested
-          permissions.
+          Security notice: In-process Python plugins execute with control-plane Python privileges.
+          Only approve trusted plugins after checking their SHA-256 manifest hash.
         </span>
       </div>
 
       <div className="toolbar-row">
-        <p className="text-muted-sm">Plugins start disabled until explicitly approved by an admin.</p>
+        <p className="text-muted-sm">
+          Plugins start disabled until approved. Assign enabled plugins and tools inside Agent Details.
+        </p>
         <button
           type="button"
           className="btn btn-primary"
@@ -84,7 +99,7 @@ export function PluginsPage() {
 
       {state.status === "loading" ? (
         <div className="grouped-card">
-          <LoadingState label="Loading plugins…" />
+          <LoadingState label="Loading plugins from SQLite…" />
         </div>
       ) : null}
 
@@ -97,8 +112,8 @@ export function PluginsPage() {
       {state.status === "empty" ? (
         <div className="grouped-card">
           <EmptyState
-            title="No plugins discovered"
-            description="Place verified Python plugin packages inside the control-plane plugins directory and scan again."
+            title="No plugins registered"
+            description="Place valid manifest.json plugin directories under TERMUX_AI_OS_DATA_DIR/plugins/ and click Discover Plugins."
             actionLabel="Discover Plugins"
             onAction={handleDiscover}
           />
@@ -108,75 +123,75 @@ export function PluginsPage() {
       {state.status === "success" ? (
         <div className="grouped-card">
           <ul className="grouped-list">
-            {state.data.map((plugin) => {
-              const tone =
-                plugin.status === "loaded"
-                  ? "ok"
-                  : plugin.status === "error"
-                    ? "error"
-                    : "muted";
-              const busy = busyId === plugin.id;
-              return (
-                <li key={plugin.id} className="agent-row">
-                  <div className="agent-row-info">
-                    <div className="agent-row-title-line">
-                      <span className="row-title">
-                        {plugin.name} <span className="text-muted-sm">v{plugin.version}</span>
-                      </span>
-                      <StatusBadge label={plugin.status} tone={tone} />
-                    </div>
-                    <p className="agent-row-desc">{plugin.description}</p>
-                    <div className="agent-row-meta">
-                      <span className="mono">{plugin.integrityHash}</span>
-                      <span>·</span>
-                      <span>{plugin.toolCount} tools</span>
-                      <span>·</span>
-                      <span>Scopes: {plugin.requestedPermissions.join(", ")}</span>
-                    </div>
+            {state.data.map((plugin) => (
+              <li key={plugin.id} className="agent-row">
+                <div className="agent-row-info">
+                  <div className="agent-row-title-line">
+                    <span className="row-title">
+                      {plugin.name} <span className="text-muted-sm">v{plugin.version}</span>
+                    </span>
+                    <StatusBadge
+                      label={plugin.status}
+                      tone={
+                        plugin.status === "error"
+                          ? "error"
+                          : plugin.enabled
+                            ? "ok"
+                            : "muted"
+                      }
+                    />
                   </div>
-                  <div className="action-group">
-                    {plugin.enabled ? (
+                  <p className="agent-row-desc">{plugin.description}</p>
+                  <div className="agent-row-meta">
+                    <span className="mono">{plugin.integrityHash.slice(0, 24)}…</span>
+                    {plugin.requestedPermissions.length > 0 ? (
                       <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-compact"
-                          disabled={busy}
-                          onClick={() => handleAction(plugin, "reload")}
-                        >
-                          Reload
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-compact"
-                          disabled={busy}
-                          onClick={() => handleAction(plugin, "disable")}
-                        >
-                          Disable
-                        </button>
+                        <span>·</span>
+                        <span>Permissions: {plugin.requestedPermissions.join(", ")}</span>
                       </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-compact"
-                        disabled={busy}
-                        onClick={() => handleAction(plugin, "enable")}
-                      >
-                        Approve & Enable
-                      </button>
-                    )}
+                    ) : null}
+                  </div>
+                  {plugin.lastError ? (
+                    <p className="field-error" role="alert">
+                      {plugin.lastError}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="action-group">
+                  {plugin.enabled || plugin.status === "error" ? (
                     <button
                       type="button"
-                      className="icon-btn"
-                      disabled={busy}
-                      aria-label={`Remove ${plugin.name}`}
-                      onClick={() => handleRemove(plugin)}
+                      className="btn btn-secondary btn-compact"
+                      disabled={busyId === plugin.id}
+                      onClick={() => handleReload(plugin)}
                     >
-                      <TrashIcon />
+                      Reload
                     </button>
-                  </div>
-                </li>
-              );
-            })}
+                  ) : null}
+                  <button
+                    type="button"
+                    className={
+                      plugin.enabled
+                        ? "btn btn-secondary btn-compact"
+                        : "btn btn-primary btn-compact"
+                    }
+                    disabled={busyId === plugin.id}
+                    onClick={() => handleToggle(plugin)}
+                  >
+                    {plugin.enabled ? "Disable" : "Approve & Enable"}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={busyId === plugin.id}
+                    aria-label={`Remove ${plugin.name}`}
+                    onClick={() => handleRemove(plugin)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              </li>
+            ))}
           </ul>
         </div>
       ) : null}

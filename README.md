@@ -42,7 +42,7 @@ Copy-Item .env.example .env         # Optional; defaults work without a .env fil
 Run the backend dev server (loopback-only by default):
 
 ```powershell
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.asgi:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Verify the health endpoints:
@@ -71,7 +71,7 @@ cd frontend
 npm run build                       # Outputs frontend/dist/
 
 cd ..\backend
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+uvicorn app.asgi:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://127.0.0.1:8000`. FastAPI serves `frontend/dist/` for non-`/api/*` routes while preserving structured `404` JSON responses for unknown `/api/*` paths.

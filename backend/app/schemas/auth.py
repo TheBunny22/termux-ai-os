@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from datetime import datetime
+
+from pydantic import BaseModel, Field, field_validator
 
 from app.domain.enums import UserRole
 
@@ -56,6 +58,20 @@ class CreateApiTokenRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     scopes: list[str] = Field(min_length=1, max_length=20)
     expires_at: str | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _validate_expires_at(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("expires_at must be a valid ISO-8601 timestamp.") from exc
+        return cleaned
 
 
 class ApiTokenResponse(BaseModel):

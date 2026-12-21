@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AsyncState } from "../types/async";
 
-export interface UseMockResourceResult<T> {
+export interface UseAsyncResourceResult<T> {
   state: AsyncState<T>;
   reload: () => void;
   setData: (updater: T | ((prev: T) => T)) => void;
@@ -10,9 +10,11 @@ export interface UseMockResourceResult<T> {
 export function useAsyncResource<T>(
   loader: () => Promise<T>,
   isEmpty?: (value: T) => boolean,
-): UseMockResourceResult<T> {
+): UseAsyncResourceResult<T> {
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
   const [version, setVersion] = useState(0);
+  const isEmptyRef = useRef(isEmpty);
+  isEmptyRef.current = isEmpty;
 
   const reload = useCallback(() => {
     setVersion((v) => v + 1);
@@ -20,16 +22,17 @@ export function useAsyncResource<T>(
 
   const setData = useCallback((updater: T | ((prev: T) => T)) => {
     setState((current) => {
+      const checkEmpty = isEmptyRef.current;
       if (typeof updater === "function") {
         if (current.status !== "success") return current;
         const next = (updater as (prev: T) => T)(current.data);
-        if (isEmpty?.(next)) return { status: "empty" };
+        if (checkEmpty?.(next)) return { status: "empty" };
         return { status: "success", data: next };
       }
-      if (isEmpty?.(updater)) return { status: "empty" };
+      if (checkEmpty?.(updater)) return { status: "empty" };
       return { status: "success", data: updater };
     });
-  }, [isEmpty]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -37,7 +40,7 @@ export function useAsyncResource<T>(
     loader()
       .then((result) => {
         if (!active) return;
-        if (isEmpty?.(result)) {
+        if (isEmptyRef.current?.(result)) {
           setState({ status: "empty" });
           return;
         }
@@ -53,7 +56,7 @@ export function useAsyncResource<T>(
     return () => {
       active = false;
     };
-  }, [loader, isEmpty, version]);
+  }, [loader, version]);
 
   return { state, reload, setData };
 }

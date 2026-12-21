@@ -1,5 +1,6 @@
 import { useState, type ComponentType, type ReactNode } from "react";
 import { useTheme } from "../../hooks/useTheme";
+import { useWebSocketStatus } from "../../hooks/useWebSocket";
 import {
   AgentsIcon,
   ConsoleIcon,
@@ -16,6 +17,7 @@ import {
   SystemIcon,
 } from "../ui/Icons";
 import { Modal } from "../ui/Modal";
+import { StatusBadge } from "../ui/StatusBadge";
 
 const SIDEBAR_KEY = "termux-ai-os-sidebar-collapsed";
 
@@ -64,6 +66,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme();
+  const wsStatus = useWebSocketStatus();
   const [collapsed, setCollapsed] = useState<boolean>(getInitialCollapsed);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -169,6 +172,22 @@ export function AppShell({
               </div>
             </div>
             <div className="topbar-actions">
+              <StatusBadge
+                label={
+                  wsStatus === "connected"
+                    ? "Live"
+                    : wsStatus === "reconnecting" || wsStatus === "connecting"
+                      ? "Connecting"
+                      : "Offline"
+                }
+                tone={
+                  wsStatus === "connected"
+                    ? "ok"
+                    : wsStatus === "reconnecting" || wsStatus === "connecting"
+                      ? "warning"
+                      : "muted"
+                }
+              />
               <button
                 type="button"
                 className="theme-toggle"

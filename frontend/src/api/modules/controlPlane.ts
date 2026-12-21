@@ -1,0 +1,566 @@
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, setCsrfToken } from "../http";
+import type {
+  AgentInput,
+  AgentLifecycleState,
+  ApiTokenRecord,
+  AuditEntry,
+  BackupRecord,
+  LogEntry,
+  McpServerInput,
+  PluginRecord,
+  ProviderConfig,
+  ProviderInput,
+  ProviderType,
+  RestartPolicy,
+  RuntimeSettings,
+} from "../../types/domain";
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: "admin" | "operator" | "viewer";
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface AuthSessionPayload {
+  user: AuthUser;
+  csrf_token: string | null;
+  auth_type: string;
+}
+
+export interface BackendProcess {
+  id: string;
+  agent_id: string;
+  pid: number | null;
+  status: string;
+  started_at: string;
+  exited_at: string | null;
+  exit_code: number | null;
+  stop_reason: string | null;
+  restart_attempt: number;
+  last_heartbeat_at: string | null;
+  rss_bytes: number | null;
+  cpu_percent: number | null;
+}
+
+export interface BackendAgent {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  provider_id: string | null;
+  model: string;
+  system_prompt: string;
+  lifecycle_state: AgentLifecycleState;
+  desired_state: "running" | "stopped" | "disabled";
+  restart_policy: RestartPolicy;
+  max_restarts: number;
+  heartbeat_interval_sec: number;
+  max_concurrent_runs: number;
+  workspace_dir: string;
+  parameters: { temperature: number; max_tokens: number; max_tool_steps: number };
+  last_error: string | null;
+  active_process: BackendProcess | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BackendPermission {
+  id: string;
+  agent_id: string;
+  scope_type: "tool" | "plugin" | "mcp_server" | "workspace_path";
+  resource_id: string;
+  action: "invoke" | "read" | "write";
+  allowed: boolean;
+  created_at: string;
+}
+
+interface BackendProvider {
+  id: string;
+  name: string;
+  provider_type: ProviderType;
+  base_url: string;
+  default_model: string | null;
+  enabled: boolean;
+  has_secret: boolean;
+  masked_hint: string | null;
+  last_test_status: "untested" | "ok" | "error";
+  last_test_error: string | null;
+  updated_at: string;
+}
+
+interface BackendPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  entrypoint: string;
+  integrity_hash: string;
+  requested_permissions: string[];
+  status: "discovered" | "loaded" | "disabled" | "error";
+  enabled: boolean;
+  last_error: string | null;
+  updated_at: string;
+}
+
+export interface BackendMcpServer {
+  id: string;
+  name: string;
+  transport: "stdio" | "http";
+  endpoint: string;
+  args: string[];
+  timeout_sec: number;
+  enabled: boolean;
+  status: "disconnected" | "connecting" | "connected" | "error";
+  last_error: string | null;
+  last_synced_at: string | null;
+}
+
+export interface BackendMcpSyncResult {
+  server: BackendMcpServer;
+  synced_tools: string[];
+}
+
+export interface BackendMcpSecretStatus {
+  server_id: string;
+  configured: boolean;
+  hint: string | null;
+}
+
+export interface BackendToolInvocation {
+  tool_name: string;
+  status: "ok" | "error" | "timed_out";
+  output: string;
+  truncated: boolean;
+  duration_ms: number;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface BackendTool {
+  id: string;
+  source_type: "builtin" | "plugin" | "mcp";
+  source_id: string | null;
+  name: string;
+  description: string;
+  risk_level: "low" | "medium" | "high";
+  enabled: boolean;
+  timeout_sec: number;
+}
+
+interface BackendLog {
+  id: number;
+  level: LogEntry["level"];
+  category: LogEntry["category"];
+  agent_id: string | null;
+  source: string;
+  message: string;
+  created_at: string;
+}
+
+interface BackendAudit {
+  id: number;
+  actor_type: string;
+  actor_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  outcome: AuditEntry["outcome"];
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface BackendOverview {
+  agents_total: number;
+  agents_running: number;
+  agents_error: number;
+  providers_total: number;
+  providers_configured: number;
+  plugins_total: number;
+  plugins_enabled: number;
+  mcp_servers_total: number;
+  mcp_servers_connected: number;
+  tools_total: number;
+  recent_logs: BackendLog[];
+}
+
+export interface BackendSystemInfo {
+  service: string;
+  environment: string;
+  platform: string;
+  python_version: string;
+  termux_detected: boolean;
+  sqlite_size_bytes: number;
+  bind_host: string;
+  bind_port: number;
+  runtime_execution_implemented: boolean;
+}
+
+export interface BackendSystemMetrics {
+  sqlite_size_bytes: number;
+  agents_total: number;
+  agents_running: number;
+  active_runs: number;
+  memory_total_bytes: number | null;
+  memory_used_bytes: number | null;
+  disk_total_bytes: number | null;
+  disk_used_bytes: number | null;
+  collected_at: string;
+}
+
+interface BackendSettings {
+  max_running_agents: number;
+  log_retention_days: number;
+  metrics_interval_sec: number;
+  default_restart_policy: RestartPolicy;
+  session_idle_minutes: number;
+}
+
+interface BackendToken {
+  id: string;
+  name: string;
+  token_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  created_at: string;
+}
+
+const mapProvider = (p: BackendProvider): ProviderConfig => ({
+  id: p.id,
+  name: p.name,
+  providerType: p.provider_type,
+  baseUrl: p.base_url,
+  defaultModel: p.default_model ?? "",
+  enabled: p.enabled,
+  hasSecret: p.has_secret,
+  maskedHint: p.masked_hint,
+  lastTestStatus: p.last_test_status,
+  lastTestLatencyMs: null,
+  lastTestError: p.last_test_error,
+  planned: p.provider_type === "llamacpp",
+  models: p.default_model ? [p.default_model] : [],
+  updatedAt: p.updated_at,
+});
+
+const mapPlugin = (p: BackendPlugin): PluginRecord => ({
+  id: p.id,
+  name: p.name,
+  version: p.version,
+  description: p.description,
+  entrypoint: p.entrypoint,
+  integrityHash: p.integrity_hash,
+  requestedPermissions: p.requested_permissions,
+  status: p.status,
+  enabled: p.enabled,
+  toolCount: 0,
+  lastError: p.last_error,
+  updatedAt: p.updated_at,
+});
+
+export const authApi = {
+  getSetupStatus: () => apiGet<{ needs_setup: boolean }>("/api/v1/auth/setup-status"),
+  setup: (bootstrapToken: string, username: string, password: string) =>
+    apiPost<AuthUser>("/api/v1/auth/setup", {
+      bootstrap_token: bootstrapToken,
+      username,
+      password,
+    }),
+  login: async (username: string, password: string) => {
+    const res = await apiPost<AuthSessionPayload>("/api/v1/auth/login", { username, password });
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+  logout: async () => {
+    await apiPost<void>("/api/v1/auth/logout");
+    setCsrfToken(null);
+  },
+  me: () => apiGet<AuthSessionPayload>("/api/v1/auth/me"),
+  listTokens: async (): Promise<ApiTokenRecord[]> => {
+    const rows = await apiGet<BackendToken[]>("/api/v1/auth/tokens");
+    return rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      prefix: t.token_prefix,
+      scopes: t.scopes,
+      createdAt: t.created_at,
+      lastUsedAt: t.last_used_at,
+    }));
+  },
+  createToken: async (name: string, scopes: string[]) => {
+    const res = await apiPost<{ token: BackendToken; secret_once: string }>(
+      "/api/v1/auth/tokens",
+      { name, scopes },
+    );
+    return {
+      record: {
+        id: res.token.id,
+        name: res.token.name,
+        prefix: res.token.token_prefix,
+        scopes: res.token.scopes,
+        createdAt: res.token.created_at,
+        lastUsedAt: res.token.last_used_at,
+      } satisfies ApiTokenRecord,
+      secretOnce: res.secret_once,
+    };
+  },
+  revokeToken: (tokenId: string) => apiDelete<void>(`/api/v1/auth/tokens/${tokenId}`),
+};
+
+export const agentsApi = {
+  list: () => apiGet<BackendAgent[]>("/api/v1/agents"),
+  get: (id: string) => apiGet<BackendAgent>(`/api/v1/agents/${id}`),
+  create: (input: AgentInput) =>
+    apiPost<BackendAgent>("/api/v1/agents", {
+      slug: input.slug,
+      name: input.name,
+      description: input.description,
+      provider_id: input.providerId,
+      model: input.model,
+      system_prompt: input.systemPrompt,
+      restart_policy: input.restartPolicy,
+      max_restarts: input.maxRestarts,
+      heartbeat_interval_sec: input.heartbeatIntervalSec,
+      max_concurrent_runs: input.maxConcurrentRuns,
+      parameters: {
+        temperature: input.parameters.temperature,
+        max_tokens: input.parameters.maxTokens,
+        max_tool_steps: input.parameters.maxToolSteps,
+      },
+    }),
+  update: (id: string, input: AgentInput) =>
+    apiPatch<BackendAgent>(`/api/v1/agents/${id}`, {
+      slug: input.slug,
+      name: input.name,
+      description: input.description,
+      provider_id: input.providerId,
+      model: input.model,
+      system_prompt: input.systemPrompt,
+      restart_policy: input.restartPolicy,
+      max_restarts: input.maxRestarts,
+      heartbeat_interval_sec: input.heartbeatIntervalSec,
+      max_concurrent_runs: input.maxConcurrentRuns,
+      parameters: {
+        temperature: input.parameters.temperature,
+        max_tokens: input.parameters.maxTokens,
+        max_tool_steps: input.parameters.maxToolSteps,
+      },
+    }),
+  remove: (id: string) => apiDelete<void>(`/api/v1/agents/${id}`),
+  start: (id: string) => apiPost<BackendAgent>(`/api/v1/agents/${id}/start`),
+  stop: (id: string) => apiPost<BackendAgent>(`/api/v1/agents/${id}/stop`),
+  restart: (id: string) => apiPost<BackendAgent>(`/api/v1/agents/${id}/restart`),
+  disable: (id: string) => apiPost<BackendAgent>(`/api/v1/agents/${id}/disable`),
+  enable: (id: string) => apiPost<BackendAgent>(`/api/v1/agents/${id}/enable`),
+  listProcesses: (id: string) => apiGet<BackendProcess[]>(`/api/v1/agents/${id}/processes`),
+  listPermissions: (id: string) =>
+    apiGet<BackendPermission[]>(`/api/v1/agents/${id}/permissions`),
+  replacePermissions: (
+    id: string,
+    items: Array<{
+      scope_type: BackendPermission["scope_type"];
+      resource_id: string;
+      action: BackendPermission["action"];
+      allowed: boolean;
+    }>,
+  ) => apiPut<BackendPermission[]>(`/api/v1/agents/${id}/permissions`, items),
+};
+
+export interface BackendModelInfo {
+  id: string;
+  name: string;
+  provider_type: ProviderType;
+  context_window: number | null;
+}
+
+export interface BackendProviderTestResult {
+  provider_id: string;
+  status: "ok" | "error";
+  latency_ms: number;
+  message: string;
+  model_count: number | null;
+}
+
+export const providersApi = {
+  list: async () => (await apiGet<BackendProvider[]>("/api/v1/providers")).map(mapProvider),
+  create: async (input: ProviderInput) =>
+    mapProvider(
+      await apiPost<BackendProvider>("/api/v1/providers", {
+        name: input.name,
+        provider_type: input.providerType,
+        base_url: input.baseUrl,
+        default_model: input.defaultModel || null,
+        enabled: input.enabled,
+      }),
+    ),
+  setSecret: async (id: string, apiKey: string) =>
+    mapProvider(
+      await apiPut<BackendProvider>(`/api/v1/providers/${id}/secret`, { api_key: apiKey }),
+    ),
+  deleteSecret: (id: string) => apiDelete<void>(`/api/v1/providers/${id}/secret`),
+  test: (id: string) => apiPost<BackendProviderTestResult>(`/api/v1/providers/${id}/test`),
+  listModels: (id: string) => apiGet<BackendModelInfo[]>(`/api/v1/providers/${id}/models`),
+  remove: (id: string) => apiDelete<void>(`/api/v1/providers/${id}`),
+};
+
+export interface BackendRun {
+  id: string;
+  agent_id: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
+  input_text: string;
+  output_text: string | null;
+  provider_type: string | null;
+  model: string | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  latency_ms: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  cancel_requested: boolean;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface BackendMessage {
+  id: string;
+  agent_id: string;
+  run_id: string | null;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_name: string | null;
+  tool_call_id: string | null;
+  created_at: string;
+}
+
+export const runsApi = {
+  create: (agentId: string, inputText: string) =>
+    apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs`, { input_text: inputText }),
+  list: (agentId: string) => apiGet<BackendRun[]>(`/api/v1/agents/${agentId}/runs`),
+  cancel: (agentId: string, runId: string) =>
+    apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}/cancel`),
+  messages: (agentId: string) => apiGet<BackendMessage[]>(`/api/v1/agents/${agentId}/messages`),
+};
+
+export const extensionsApi = {
+  listPlugins: async () => (await apiGet<BackendPlugin[]>("/api/v1/plugins")).map(mapPlugin),
+  discoverPlugins: async () =>
+    (await apiPost<BackendPlugin[]>("/api/v1/plugins/discover")).map(mapPlugin),
+  registerPlugin: async (directory: string) =>
+    mapPlugin(await apiPost<BackendPlugin>("/api/v1/plugins/register", { directory })),
+  enablePlugin: async (id: string) =>
+    mapPlugin(await apiPost<BackendPlugin>(`/api/v1/plugins/${id}/enable`)),
+  disablePlugin: async (id: string) =>
+    mapPlugin(await apiPost<BackendPlugin>(`/api/v1/plugins/${id}/disable`)),
+  reloadPlugin: async (id: string) =>
+    mapPlugin(await apiPost<BackendPlugin>(`/api/v1/plugins/${id}/reload`)),
+  deletePlugin: (id: string) => apiDelete<void>(`/api/v1/plugins/${id}`),
+  listMcpServers: () => apiGet<BackendMcpServer[]>("/api/v1/mcp/servers"),
+  createMcpServer: (input: McpServerInput) =>
+    apiPost<BackendMcpServer>("/api/v1/mcp/servers", {
+      name: input.name,
+      transport: input.transport,
+      endpoint: input.endpoint,
+      args: input.args,
+      timeout_sec: input.timeoutSec,
+    }),
+  deleteMcpServer: (id: string) => apiDelete<void>(`/api/v1/mcp/servers/${id}`),
+  connectMcp: (id: string) =>
+    apiPost<BackendMcpSyncResult>(`/api/v1/mcp/servers/${id}/connect`),
+  disconnectMcp: (id: string) =>
+    apiPost<BackendMcpServer>(`/api/v1/mcp/servers/${id}/disconnect`),
+  syncMcpTools: (id: string) =>
+    apiPost<BackendMcpSyncResult>(`/api/v1/mcp/servers/${id}/sync-tools`),
+  setMcpSecret: (id: string, token: string) =>
+    apiPut<BackendMcpSecretStatus>(`/api/v1/mcp/servers/${id}/secret`, { token }),
+  deleteMcpSecret: (id: string) => apiDelete<void>(`/api/v1/mcp/servers/${id}/secret`),
+  listMcpTools: (id: string) => apiGet<BackendTool[]>(`/api/v1/mcp/servers/${id}/tools`),
+  listTools: () => apiGet<BackendTool[]>("/api/v1/tools"),
+  listToolHistory: (agentId?: string) =>
+    apiGet<BackendLog[]>(
+      agentId
+        ? `/api/v1/tools/history?agent_id=${encodeURIComponent(agentId)}&limit=50`
+        : "/api/v1/tools/history?limit=50",
+    ),
+  invokeAgentTool: (agentId: string, toolName: string, args: Record<string, unknown>) =>
+    apiPost<BackendToolInvocation>(`/api/v1/agents/${agentId}/tools/invoke`, {
+      tool_name: toolName,
+      arguments: args,
+    }),
+};
+
+export const systemApi = {
+  getOverview: () => apiGet<BackendOverview>("/api/v1/system/overview"),
+  getInfo: () => apiGet<BackendSystemInfo>("/api/v1/system/info"),
+  getMetrics: () => apiGet<BackendSystemMetrics>("/api/v1/system/metrics"),
+  queryLogs: async (): Promise<LogEntry[]> => {
+    const rows = await apiGet<BackendLog[]>("/api/v1/logs?limit=100");
+    return rows.map((r) => ({
+      id: r.id,
+      level: r.level,
+      category: r.category,
+      agentId: r.agent_id,
+      agentName: null,
+      source: r.source,
+      message: r.message,
+      createdAt: r.created_at,
+    }));
+  },
+  queryAudit: async (): Promise<AuditEntry[]> => {
+    const rows = await apiGet<BackendAudit[]>("/api/v1/audit?limit=100");
+    return rows.map((r) => ({
+      id: r.id,
+      actor: r.actor_id ? `${r.actor_type}:${r.actor_id.slice(0, 8)}` : r.actor_type,
+      action: r.action,
+      target: r.target_id ? `${r.target_type}:${r.target_id.slice(0, 8)}` : r.target_type,
+      outcome: r.outcome,
+      ipAddress: r.ip_address ?? "—",
+      createdAt: r.created_at,
+    }));
+  },
+  getSettings: async (): Promise<RuntimeSettings> => {
+    const s = await apiGet<BackendSettings>("/api/v1/settings");
+    return {
+      maxRunningAgents: s.max_running_agents,
+      logRetentionDays: s.log_retention_days,
+      metricsIntervalSec: s.metrics_interval_sec,
+      defaultRestartPolicy: s.default_restart_policy,
+      sessionIdleMinutes: s.session_idle_minutes,
+      allowNonLoopbackWarningAck: false,
+    };
+  },
+  updateSettings: async (next: RuntimeSettings): Promise<RuntimeSettings> => {
+    const s = await apiPatch<BackendSettings>("/api/v1/settings", {
+      max_running_agents: next.maxRunningAgents,
+      log_retention_days: next.logRetentionDays,
+      metrics_interval_sec: next.metricsIntervalSec,
+      default_restart_policy: next.defaultRestartPolicy,
+      session_idle_minutes: next.sessionIdleMinutes,
+    });
+    return {
+      maxRunningAgents: s.max_running_agents,
+      logRetentionDays: s.log_retention_days,
+      metricsIntervalSec: s.metrics_interval_sec,
+      defaultRestartPolicy: s.default_restart_policy,
+      sessionIdleMinutes: s.session_idle_minutes,
+      allowNonLoopbackWarningAck: false,
+    };
+  },
+  createBackup: async (): Promise<BackupRecord> => {
+    const b = await apiPost<{
+      filename: string;
+      size_bytes: number;
+      integrity_ok: boolean;
+      created_at: string;
+    }>("/api/v1/system/backups");
+    return {
+      id: b.filename,
+      filename: b.filename,
+      sizeKb: Math.round(b.size_bytes / 1024),
+      integrityOk: b.integrity_ok,
+      createdAt: b.created_at,
+    };
+  },
+};

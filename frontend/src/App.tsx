@@ -3,6 +3,8 @@ import { ToastProvider } from "./components/ui/ToastProvider";
 import { AgentDetailsPage } from "./features/agents/AgentDetailsPage";
 import { AgentFormPage } from "./features/agents/AgentFormPage";
 import { AgentsPage } from "./features/agents/AgentsPage";
+import { AuthProvider, useAuth } from "./features/auth/AuthContext";
+import { AuthGatePage } from "./features/auth/AuthGatePage";
 import { ConsolePage } from "./features/console/ConsolePage";
 import { LogsPage } from "./features/logs/LogsPage";
 import { McpPage } from "./features/mcp/McpPage";
@@ -12,6 +14,7 @@ import { ProvidersPage } from "./features/providers/ProvidersPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { SystemPage } from "./features/system/SystemPage";
 import { useRouter, type RouteMatch } from "./hooks/useRouter";
+import { WebSocketProvider } from "./hooks/useWebSocket";
 
 function getHeaderMeta(route: RouteMatch): {
   title: string;
@@ -22,84 +25,90 @@ function getHeaderMeta(route: RouteMatch): {
     case "overview":
       return {
         title: "System Overview",
-        subtitle: "Live control plane health & preview fleet summary",
+        subtitle: "Live FastAPI control plane & SQLite registry summary",
         activeNavId: "overview",
       };
     case "agents":
       return {
         title: "Agent Manager",
-        subtitle: "Create, control, and monitor independent AI agents",
+        subtitle: "SQLite agent registry & configuration (runtime execution: M5)",
         activeNavId: "agents",
       };
     case "agent-new":
       return {
         title: "Create Agent",
-        subtitle: "Configure model adapter, instructions, and supervision policy",
+        subtitle: "Store model adapter, instructions, and supervision policy in SQLite",
         activeNavId: "agents",
       };
     case "agent-details":
       return {
         title: "Agent Details",
-        subtitle: "Lifecycle status, runtime process, and tool permissions",
+        subtitle: "Persisted configuration and default-deny tool permissions",
         activeNavId: "agents",
       };
     case "agent-edit":
       return {
         title: "Edit Agent",
-        subtitle: "Update agent configuration and runtime guardrails",
+        subtitle: "Update agent configuration in SQLite",
         activeNavId: "agents",
       };
     case "providers":
       return {
         title: "Provider Manager",
-        subtitle: "Manage interchangeable model adapters & backend-only keys",
+        subtitle: "Interchangeable adapters with AES-256-GCM encrypted keys",
         activeNavId: "providers",
       };
     case "plugins":
       return {
         title: "Plugin Manager",
-        subtitle: "Review integrity hashes, permissions, and loaded Python plugins",
+        subtitle: "SHA-256 manifest discovery & admin approval registry",
         activeNavId: "plugins",
       };
     case "mcp":
       return {
         title: "MCP Manager",
-        subtitle: "Connect allowlisted Model Context Protocol servers & tools",
+        subtitle: "Allowlisted Model Context Protocol server registry",
         activeNavId: "mcp",
       };
     case "console":
       return {
         title: "Interactive Console",
-        subtitle: "Communicate with agents and preview streaming responses",
+        subtitle: "Live WebSocket streaming, execution status, and run history",
         activeNavId: "console",
       };
     case "logs":
       return {
         title: "Logs & Events",
-        subtitle: "Structured operational logs and administrative audit trail",
+        subtitle: "Live SQLite operational logs and administrative audit trail",
         activeNavId: "logs",
       };
     case "system":
       return {
         title: "System Monitoring",
-        subtitle: "Host metrics, SQLite footprint, and supervised worker processes",
+        subtitle: "Live host info, SQLite footprint, and disk telemetry",
         activeNavId: "system",
       };
     case "settings":
       return {
         title: "Settings & Security",
-        subtitle: "Appearance, runtime limits, scoped tokens, and backups",
+        subtitle: "Account, appearance, runtime limits, API tokens, and backups",
         activeNavId: "settings",
       };
   }
 }
 
-export function App() {
+function AuthenticatedApp() {
+  const { status } = useAuth();
   const { route, navigate } = useRouter();
+
+  if (status !== "authenticated") {
+    return <AuthGatePage />;
+  }
+
   const meta = getHeaderMeta(route);
 
   return (
-    <ToastProvider>
+    <WebSocketProvider enabled={status === "authenticated"}>
       <AppShell
         title={meta.title}
         subtitle={meta.subtitle}
@@ -128,6 +137,16 @@ export function App() {
         {route.page === "system" ? <SystemPage /> : null}
         {route.page === "settings" ? <SettingsPage /> : null}
       </AppShell>
+    </WebSocketProvider>
+  );
+}
+
+export function App() {
+  return (
+    <ToastProvider>
+      <AuthProvider>
+        <AuthenticatedApp />
+      </AuthProvider>
     </ToastProvider>
   );
 }

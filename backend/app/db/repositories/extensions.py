@@ -21,6 +21,9 @@ class ExtensionRepository:
     def get_plugin(self, plugin_id: str) -> sqlite3.Row | None:
         return self._db.fetch_one("SELECT * FROM plugins WHERE id = ?;", (plugin_id,))
 
+    def get_plugin_by_name(self, name: str) -> sqlite3.Row | None:
+        return self._db.fetch_one("SELECT * FROM plugins WHERE name = ?;", (name,))
+
     def upsert_discovered_plugin(
         self,
         *,
@@ -31,29 +34,55 @@ class ExtensionRepository:
         manifest: dict[str, Any],
         integrity_hash: str,
         requested_permissions: list[str],
-    ) -> sqlite3.Row:
+    ) -> tuple[sqlite3.Row, bool]:
         now = utc_now_iso()
-        existing = self._db.fetch_one("SELECT id FROM plugins WHERE name = ?;", (name,))
+        existing = self._db.fetch_one(
+            "SELECT id, integrity_hash, enabled FROM plugins WHERE name = ?;",
+            (name,),
+        )
+        hash_changed = False
         if existing:
             plugin_id = str(existing["id"])
-            self._db.execute(
-                """
-                UPDATE plugins
-                SET version = ?, description = ?, entrypoint = ?, manifest_json = ?,
-                    integrity_hash = ?, requested_permissions_json = ?, updated_at = ?
-                WHERE id = ?;
-                """,
-                (
-                    version,
-                    description,
-                    entrypoint,
-                    json.dumps(manifest),
-                    integrity_hash,
-                    json.dumps(requested_permissions),
-                    now,
-                    plugin_id,
-                ),
-            )
+            if str(existing["integrity_hash"]) != integrity_hash:
+                hash_changed = True
+                # Never silently preserve trust when plugin files change.
+                self._db.execute(
+                    """
+                    UPDATE plugins
+                    SET version = ?, description = ?, entrypoint = ?, manifest_json = ?,
+                        integrity_hash = ?, requested_permissions_json = ?,
+                        enabled = 0, status = 'discovered', last_error = NULL, updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    (
+                        version,
+                        description,
+                        entrypoint,
+                        json.dumps(manifest),
+                        integrity_hash,
+                        json.dumps(requested_permissions),
+                        now,
+                        plugin_id,
+                    ),
+                )
+            else:
+                self._db.execute(
+                    """
+                    UPDATE plugins
+                    SET version = ?, description = ?, entrypoint = ?, manifest_json = ?,
+                        requested_permissions_json = ?, updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    (
+                        version,
+                        description,
+                        entrypoint,
+                        json.dumps(manifest),
+                        json.dumps(requested_permissions),
+                        now,
+                        plugin_id,
+                    ),
+                )
         else:
             plugin_id = str(uuid.uuid4())
             self._db.execute(
@@ -79,12 +108,23 @@ class ExtensionRepository:
             )
         row = self.get_plugin(plugin_id)
         assert row is not None
-        return row
+        return row, hash_changed
 
-    def set_plugin_state(self, plugin_id: str, enabled: bool, status: str) -> sqlite3.Row | None:
+    def set_plugin_state(
+        self,
+        plugin_id: str,
+        enabled: bool,
+        status: str,
+        *,
+        last_error: str | None = None,
+    ) -> sqlite3.Row | None:
         self._db.execute(
-            "UPDATE plugins SET enabled = ?, status = ?, updated_at = ? WHERE id = ?;",
-            (1 if enabled else 0, status, utc_now_iso(), plugin_id),
+            """
+            UPDATE plugins
+            SET enabled = ?, status = ?, last_error = ?, updated_at = ?
+            WHERE id = ?;
+            """,
+            (1 if enabled else 0, status, last_error, utc_now_iso(), plugin_id),
         )
         return self.get_plugin(plugin_id)
 

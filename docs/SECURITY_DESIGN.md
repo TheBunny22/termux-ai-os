@@ -139,11 +139,11 @@ All permission checks run inside **internal services** (defense in depth), never
 ## 9. MCP & Python Plugin Security Model
 
 - **Default-disabled:** Discovered Python plugins and newly added MCP servers start with `enabled = 0`.
-- **Integrity verification (plugins):** On discovery, SHA-256 hash of plugin files is recorded. Enabling requires explicit `admin` approval. Reload/load fails closed if files change without re-approval.
+- **Integrity verification (plugins):** On discovery, a recursive SHA-256 hash of `manifest.json` and every non-cache file in the plugin directory (sorted by POSIX relative path) is recorded; symlinks escaping the plugin folder are rejected. Enabling requires explicit `admin` approval. Reload/load fails closed if any file changes without re-approval.
 - **Explicit trust warning:** In-process Python plugins execute with control-plane Python privileges (true Python sandboxing is not feasible inside CPython). The Plugin Manager UI must display this clearly and only allow `admin` users to enable trusted local plugins.
 - **MCP `stdio` hardening:**
-  - Command must come from an explicit executable allowlist (e.g., `python`, `node`, `npx` if enabled — configurable; no raw shell strings).
-  - Executed with `shell=False`, explicit `args_json` array, restricted `working_dir`, and scrubbed environment passing only explicitly referenced env keys.
+  - Command must come from an explicit executable allowlist (`python`, `python3`, `node`; `python`/`python3` pinned to `sys.executable`, `node` resolved to an absolute path via `shutil.which`).
+  - Executed with `shell=False`, explicit `args_json` array rejecting shell metacharacters, per-server `working_dir` under `data_dir/mcp/<server_id>`, and a fixed scrubbed environment (`PATH`, `SYSTEMROOT`, `WINDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `PYTHONUTF8`). Note: `env_keys` passthrough is not yet implemented, and the guarantee for ADMIN-only stdio MCP servers is *no shell*, not *no arbitrary code* (`python -c` remains admin-trusted).
 - **MCP `http` hardening:** Protected by `url_guard` SSRF checks, timeouts, and response caps.
 - **Per-agent gating:** Even globally enabled plugin/MCP tools cannot be invoked by an agent unless explicitly granted in `agent_permissions`.
 

@@ -1,0 +1,157 @@
+"""SQLite repository for agent execution runs and conversation messages."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from typing import Any
+
+from app.db.connection import Database, utc_now_iso
+from app.security.redaction import redact_mapping, redact_text
+
+
+class RunRepository:
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def create_run(
+        self,
+        *,
+        run_id: str,
+        agent_id: str,
+        initiated_by: str | None,
+        input_text: str,
+        provider_type: str | None,
+        model: str | None,
+    ) -> sqlite3.Row:
+        now = utc_now_iso()
+        self._db.execute(
+            """
+            INSERT INTO agent_runs (
+                id, agent_id, process_id, initiated_by, status, input_text,
+                provider_type, model, cancel_requested, created_at
+            ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?);
+            """,
+            (run_id, agent_id, initiated_by, redact_text(input_text), provider_type, model, now),
+        )
+        row = self.get_run(run_id)
+        assert row is not None
+        return row
+
+    def get_run(self, run_id: str) -> sqlite3.Row | None:
+        return self._db.fetch_one("SELECT * FROM agent_runs WHERE id = ?;", (run_id,))
+
+    def list_runs(self, agent_id: str, limit: int = 50) -> list[sqlite3.Row]:
+        return self._db.fetch_all(
+            "SELECT * FROM agent_runs WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?;",
+            (agent_id, limit),
+        )
+
+    def count_active_runs_for_agent(self, agent_id: str) -> int:
+        row = self._db.fetch_one(
+            """
+            SELECT COUNT(*) AS cnt FROM agent_runs
+            WHERE agent_id = ? AND status IN ('queued', 'running');
+            """,
+            (agent_id,),
+        )
+        return int(row["cnt"]) if row else 0
+
+    def mark_running(self, run_id: str) -> None:
+        self._db.execute(
+            "UPDATE agent_runs SET status = 'running', started_at = ? WHERE id = ?;",
+            (utc_now_iso(), run_id),
+        )
+
+    def request_cancel(self, run_id: str) -> bool:
+        with self._db.write() as conn:
+            cur = conn.execute(
+                """
+                UPDATE agent_runs SET cancel_requested = 1
+                WHERE id = ? AND status IN ('queued', 'running');
+                """,
+                (run_id,),
+            )
+            return cur.rowcount > 0
+
+    def is_cancel_requested(self, run_id: str) -> bool:
+        row = self._db.fetch_one("SELECT cancel_requested FROM agent_runs WHERE id = ?;", (run_id,))
+        return bool(row and row["cancel_requested"])
+
+    def complete_run(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        output_text: str | None,
+        prompt_tokens: int | None,
+        completion_tokens: int | None,
+        total_tokens: int | None,
+        latency_ms: int,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        self._db.execute(
+            """
+            UPDATE agent_runs
+            SET status = ?, output_text = ?, prompt_tokens = ?, completion_tokens = ?,
+                total_tokens = ?, latency_ms = ?, error_code = ?, error_message = ?,
+                completed_at = ?
+            WHERE id = ?;
+            """,
+            (
+                status,
+                redact_text(output_text) if output_text is not None else None,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                latency_ms,
+                error_code,
+                redact_text(error_message) if error_message else None,
+                utc_now_iso(),
+                run_id,
+            ),
+        )
+
+    def append_message(
+        self,
+        *,
+        agent_id: str,
+        run_id: str | None,
+        role: str,
+        content: str,
+        tool_name: str | None = None,
+        tool_call_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> sqlite3.Row:
+        msg_id = str(uuid.uuid4())
+        now = utc_now_iso()
+        self._db.execute(
+            """
+            INSERT INTO agent_messages (
+                id, agent_id, run_id, role, content, tool_name, tool_call_id,
+                metadata_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                msg_id,
+                agent_id,
+                run_id,
+                role,
+                redact_text(content),
+                tool_name,
+                tool_call_id,
+                json.dumps(redact_mapping(metadata or {})),
+                now,
+            ),
+        )
+        row = self._db.fetch_one("SELECT * FROM agent_messages WHERE id = ?;", (msg_id,))
+        assert row is not None
+        return row
+
+    def list_messages(self, agent_id: str, limit: int = 100) -> list[sqlite3.Row]:
+        return self._db.fetch_all(
+            "SELECT * FROM agent_messages WHERE agent_id = ? ORDER BY created_at ASC LIMIT ?;",
+            (agent_id, limit),
+        )

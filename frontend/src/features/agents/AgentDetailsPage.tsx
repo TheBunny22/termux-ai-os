@@ -1,7 +1,14 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type FormEvent } from "react";
+import {
+  agentsApi,
+  extensionsApi,
+  type BackendPermission,
+  type BackendToolInvocation,
+} from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { FormField } from "../../components/ui/FormField";
 import {
   ChevronLeftIcon,
   PlayIcon,
@@ -9,12 +16,10 @@ import {
   StopIcon,
   TrashIcon,
 } from "../../components/ui/Icons";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Switch } from "../../components/ui/Switch";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
 import { getAgentStateBadge } from "../../utils/agentStateBadge";
 import { formatBytes, formatRelativeTime } from "../../utils/format";
 
@@ -23,21 +28,52 @@ interface AgentDetailsPageProps {
   onNavigate: (path: string) => void;
 }
 
+const DEFAULT_TOOLS = [
+  "workspace.list_files",
+  "workspace.read_file",
+  "workspace.write_file",
+  "workspace.search_text",
+] as const;
+
 export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps) {
-  const loader = useCallback(() => mockApi.getAgent(agentId), [agentId]);
+  const loader = useCallback(async () => {
+    const [agent, perms, processes, plugins, mcpServers, tools] = await Promise.all([
+      agentsApi.get(agentId),
+      agentsApi.listPermissions(agentId),
+      agentsApi.listProcesses(agentId),
+      extensionsApi.listPlugins(),
+      extensionsApi.listMcpServers(),
+      extensionsApi.listTools(),
+    ]);
+    return { agent, perms, processes, plugins, mcpServers, tools };
+  }, [agentId]);
+
   const { state, reload, setData } = useAsyncResource(loader);
   const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [selectedTool, setSelectedTool] = useState("time.now");
+  const [toolArgsJson, setToolArgsJson] = useState("{}");
+  const [toolResult, setToolResult] = useState<BackendToolInvocation | null>(null);
+  const [toolError, setToolError] = useState<string | null>(null);
+  const [invokingTool, setInvokingTool] = useState(false);
 
-  const runAction = async (
-    action: "start" | "stop" | "restart" | "disable" | "enable",
-  ) => {
+  const runLifecycle = async (action: "start" | "stop" | "restart" | "disable" | "enable") => {
     setBusy(true);
     try {
-      const updated = await mockApi.transitionAgent(agentId, action);
-      setData(updated);
-      notify(`Agent ${action} completed (preview).`);
+      const updated =
+        action === "start"
+          ? await agentsApi.start(agentId)
+          : action === "stop"
+            ? await agentsApi.stop(agentId)
+            : action === "restart"
+              ? await agentsApi.restart(agentId)
+              : action === "disable"
+                ? await agentsApi.disable(agentId)
+                : await agentsApi.enable(agentId);
+      const processes = await agentsApi.listProcesses(agentId);
+      setData((prev) => ({ ...prev, agent: updated, processes }));
+      notify(`Agent ${action} completed.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Action failed.", "error");
     } finally {
@@ -45,21 +81,78 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
     }
   };
 
-  const handleTogglePerm = async (permissionId: string) => {
+  const togglePermissionGrant = async (
+    scopeType: BackendPermission["scope_type"],
+    resourceId: string,
+    currentAllowed: boolean,
+  ) => {
+    if (state.status !== "success") return;
+    const key = `${scopeType}:${resourceId}:invoke`;
+    const merged = new Map<
+      string,
+      {
+        scope_type: BackendPermission["scope_type"];
+        resource_id: string;
+        action: BackendPermission["action"];
+        allowed: boolean;
+      }
+    >();
+    for (const p of state.data.perms) {
+      merged.set(`${p.scope_type}:${p.resource_id}:${p.action}`, {
+        scope_type: p.scope_type,
+        resource_id: p.resource_id,
+        action: p.action,
+        allowed: p.allowed,
+      });
+    }
+    merged.set(key, {
+      scope_type: scopeType,
+      resource_id: resourceId,
+      action: "invoke",
+      allowed: !currentAllowed,
+    });
     try {
-      const updated = await mockApi.toggleAgentPermission(agentId, permissionId);
-      setData(updated);
-      notify("Permission grant updated (preview).");
+      const saved = await agentsApi.replacePermissions(agentId, Array.from(merged.values()));
+      setData((prev) => ({ ...prev, perms: saved }));
+      notify("Permissions saved to SQLite.");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Update failed.", "error");
+      notify(error instanceof Error ? error.message : "Failed to save permissions.", "error");
+    }
+  };
+
+  const handleInvokeTool = async (event: FormEvent) => {
+    event.preventDefault();
+    setToolError(null);
+    setToolResult(null);
+    let parsedArgs: Record<string, unknown> = {};
+    try {
+      const raw: unknown = JSON.parse(toolArgsJson || "{}");
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        setToolError("Arguments must be a valid JSON object.");
+        return;
+      }
+      parsedArgs = raw as Record<string, unknown>;
+    } catch {
+      setToolError("Invalid JSON arguments.");
+      return;
+    }
+    setInvokingTool(true);
+    try {
+      const res = await extensionsApi.invokeAgentTool(agentId, selectedTool, parsedArgs);
+      setToolResult(res);
+      notify(`Tool "${selectedTool}" finished (${res.status}).`);
+    } catch (error) {
+      setToolError(error instanceof Error ? error.message : "Tool execution failed.");
+    } finally {
+      setInvokingTool(false);
     }
   };
 
   const handleDelete = async () => {
     setBusy(true);
     try {
-      await mockApi.deleteAgent(agentId);
-      notify("Agent deleted (preview).");
+      await agentsApi.remove(agentId);
+      notify("Agent deleted from SQLite.");
       onNavigate("/agents");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Delete failed.", "error");
@@ -80,7 +173,11 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
   if (state.status === "error" || state.status === "empty") {
     return (
       <div className="page-stack">
-        <button type="button" className="btn btn-secondary btn-compact" onClick={() => onNavigate("/agents")}>
+        <button
+          type="button"
+          className="btn btn-secondary btn-compact"
+          onClick={() => onNavigate("/agents")}
+        >
           <ChevronLeftIcon />
           <span>Back to Agents</span>
         </button>
@@ -95,47 +192,71 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
     );
   }
 
-  const agent = state.data;
-  const badge = getAgentStateBadge(agent.lifecycleState);
-  const isRunning = agent.lifecycleState === "running";
-  const isDisabled = agent.lifecycleState === "disabled";
+  const { agent, perms, processes, plugins, mcpServers, tools } = state.data;
+  const availableToolNames = Array.from(new Set([...DEFAULT_TOOLS, ...tools.map((t) => t.name)]));
+  const badge = getAgentStateBadge(agent.lifecycle_state);
+  const isRunning = agent.lifecycle_state === "running";
+  const isDisabled = agent.lifecycle_state === "disabled";
 
   return (
     <div className="page-stack">
-      <PreviewBanner />
-
       <div className="toolbar-row">
-        <button type="button" className="btn btn-secondary btn-compact" onClick={() => onNavigate("/agents")}>
+        <button
+          type="button"
+          className="btn btn-secondary btn-compact"
+          onClick={() => onNavigate("/agents")}
+        >
           <ChevronLeftIcon />
           <span>All Agents</span>
         </button>
         <div className="action-group">
           {isRunning ? (
             <>
-              <button type="button" className="btn btn-secondary btn-compact" disabled={busy} onClick={() => runAction("restart")}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                disabled={busy}
+                onClick={() => runLifecycle("restart")}
+              >
                 <RefreshIcon />
                 <span>Restart</span>
               </button>
-              <button type="button" className="btn btn-secondary btn-compact" disabled={busy} onClick={() => runAction("stop")}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                disabled={busy}
+                onClick={() => runLifecycle("stop")}
+              >
                 <StopIcon />
                 <span>Stop</span>
               </button>
             </>
           ) : isDisabled ? (
-            <button type="button" className="btn btn-primary btn-compact" disabled={busy} onClick={() => runAction("enable")}>
+            <button
+              type="button"
+              className="btn btn-primary btn-compact"
+              disabled={busy}
+              onClick={() => runLifecycle("enable")}
+            >
               Enable
             </button>
           ) : (
-            <button type="button" className="btn btn-primary btn-compact" disabled={busy} onClick={() => runAction("start")}>
+            <button
+              type="button"
+              className="btn btn-primary btn-compact"
+              disabled={busy}
+              onClick={() => runLifecycle("start")}
+            >
               <PlayIcon />
               <span>Start</span>
             </button>
           )}
-          <button type="button" className="btn btn-secondary btn-compact" onClick={() => onNavigate(`/agents/${agent.id}/edit`)}>
-            Edit
-          </button>
-          <button type="button" className="btn btn-secondary btn-compact" onClick={() => onNavigate(`/agents/${agent.id}/console`)}>
-            Console
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact"
+            onClick={() => onNavigate(`/agents/${agent.id}/edit`)}
+          >
+            Edit Config
           </button>
         </div>
       </div>
@@ -156,27 +277,19 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
               <dd className="row-value">{agent.model}</dd>
             </div>
             <div className="grouped-row">
-              <dt className="row-label">Desired State</dt>
-              <dd className="row-value">{agent.desiredState}</dd>
-            </div>
-            <div className="grouped-row">
               <dt className="row-label">Restart Policy</dt>
               <dd className="row-value">
-                {agent.restartPolicy} (max {agent.maxRestarts})
+                {agent.restart_policy} (max {agent.max_restarts})
               </dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Workspace</dt>
-              <dd className="row-value row-value-mono">{agent.workspaceDir}</dd>
+              <dd className="row-value row-value-mono">{agent.workspace_dir}</dd>
             </div>
-            <div className="grouped-row">
-              <dt className="row-label">Last Updated</dt>
-              <dd className="row-value">{formatRelativeTime(agent.updatedAt)}</dd>
-            </div>
-            {agent.lastError ? (
+            {agent.last_error ? (
               <div className="grouped-row">
                 <dt className="row-label">Last Error</dt>
-                <dd className="row-value text-error">{agent.lastError}</dd>
+                <dd className="row-value text-error">{agent.last_error}</dd>
               </div>
             ) : null}
           </dl>
@@ -185,36 +298,43 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Runtime Process</h2>
+          <h2>Active Worker Process</h2>
+          <button type="button" className="link-btn" onClick={reload}>
+            Refresh
+          </button>
         </div>
         <div className="grouped-card">
-          {agent.activeProcess ? (
+          {agent.active_process ? (
             <dl className="grouped-list">
               <div className="grouped-row">
                 <dt className="row-label">OS PID</dt>
-                <dd className="row-value row-value-mono">{agent.activeProcess.pid}</dd>
+                <dd className="row-value row-value-mono">{agent.active_process.pid ?? "—"}</dd>
               </div>
               <div className="grouped-row">
                 <dt className="row-label">Memory (RSS)</dt>
-                <dd className="row-value">{formatBytes(agent.activeProcess.rssBytes)}</dd>
-              </div>
-              <div className="grouped-row">
-                <dt className="row-label">CPU</dt>
-                <dd className="row-value">{agent.activeProcess.cpuPercent}%</dd>
+                <dd className="row-value">
+                  {agent.active_process.rss_bytes
+                    ? formatBytes(agent.active_process.rss_bytes)
+                    : "Unavailable on host"}
+                </dd>
               </div>
               <div className="grouped-row">
                 <dt className="row-label">Last Heartbeat</dt>
-                <dd className="row-value">{formatRelativeTime(agent.activeProcess.lastHeartbeatAt)}</dd>
+                <dd className="row-value">
+                  {agent.active_process.last_heartbeat_at
+                    ? formatRelativeTime(agent.active_process.last_heartbeat_at)
+                    : "Waiting…"}
+                </dd>
               </div>
               <div className="grouped-row">
                 <dt className="row-label">Restart Attempt</dt>
-                <dd className="row-value">{agent.activeProcess.restartAttempt}</dd>
+                <dd className="row-value">{agent.active_process.restart_attempt}</dd>
               </div>
             </dl>
           ) : (
             <div className="state-card">
-              <h3>No active process</h3>
-              <p>Start this agent to launch an isolated supervised worker process.</p>
+              <h3>No active worker process</h3>
+              <p>Click Start to launch an isolated supervised subprocess for this agent.</p>
             </div>
           )}
         </div>
@@ -222,28 +342,174 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Tool & Integration Permissions</h2>
+          <h2>Process History</h2>
         </div>
         <div className="grouped-card">
-          {agent.permissions.length === 0 ? (
+          {processes.length === 0 ? (
             <div className="state-card">
-              <h3>Default-deny active</h3>
-              <p>No tools, plugins, or MCP servers are granted to this agent.</p>
+              <h3>No process history yet</h3>
+              <p>Process PIDs, exit codes, and stop reasons are recorded after launch.</p>
+            </div>
+          ) : (
+            <ul className="grouped-list">
+              {processes.slice(0, 10).map((proc) => (
+                <li key={proc.id} className="grouped-row grouped-row-inline">
+                  <div className="row-main">
+                    <span className="row-title mono">PID {proc.pid ?? "—"}</span>
+                    <span className="row-sub">
+                      Started {formatRelativeTime(proc.started_at)}
+                      {proc.stop_reason ? ` · ${proc.stop_reason}` : ""}
+                      {proc.exit_code !== null ? ` · exit ${proc.exit_code}` : ""}
+                    </span>
+                  </div>
+                  <StatusBadge
+                    label={proc.status}
+                    tone={
+                      proc.status === "running"
+                        ? "ok"
+                        : proc.status === "crashed" || proc.status === "killed"
+                          ? "error"
+                          : "muted"
+                    }
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      <section className="section-block">
+        <div className="section-header">
+          <h2>Tool Permissions (Default-Deny)</h2>
+        </div>
+        <div className="grouped-card">
+          <div className="grouped-list">
+            {availableToolNames.map((tool) => {
+              const meta = tools.find((t) => t.name === tool);
+              const grant = perms.find((p) => p.scope_type === "tool" && p.resource_id === tool);
+              const allowed = Boolean(grant?.allowed);
+              return (
+                <div key={tool} className="grouped-row grouped-row-inline">
+                  <Switch
+                    checked={allowed}
+                    label={tool}
+                    description={`${meta?.source_type ?? "builtin"} · invoke`}
+                    onChange={() => togglePermissionGrant("tool", tool, allowed)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="section-block">
+        <div className="section-header">
+          <h2>Assigned Plugins & MCP Servers</h2>
+        </div>
+        <div className="grouped-card">
+          {plugins.length === 0 && mcpServers.length === 0 ? (
+            <div className="state-card">
+              <h3>No plugins or MCP servers installed</h3>
+              <p>Register extensions on the Plugins or MCP Servers pages to assign them here.</p>
             </div>
           ) : (
             <div className="grouped-list">
-              {agent.permissions.map((perm) => (
-                <div key={perm.id} className="grouped-row grouped-row-inline">
-                  <Switch
-                    checked={perm.allowed}
-                    label={perm.label}
-                    description={`${perm.scopeType} · ${perm.action}`}
-                    onChange={() => handleTogglePerm(perm.id)}
-                  />
-                </div>
-              ))}
+              {plugins.map((plugin) => {
+                const grant = perms.find(
+                  (p) => p.scope_type === "plugin" && p.resource_id === plugin.id,
+                );
+                const allowed = Boolean(grant?.allowed);
+                return (
+                  <div key={`plugin-${plugin.id}`} className="grouped-row grouped-row-inline">
+                    <Switch
+                      checked={allowed}
+                      label={plugin.name}
+                      description={`plugin v${plugin.version} · ${plugin.status}`}
+                      onChange={() => togglePermissionGrant("plugin", plugin.id, allowed)}
+                    />
+                  </div>
+                );
+              })}
+              {mcpServers.map((server) => {
+                const grant = perms.find(
+                  (p) => p.scope_type === "mcp_server" && p.resource_id === server.id,
+                );
+                const allowed = Boolean(grant?.allowed);
+                return (
+                  <div key={`mcp-${server.id}`} className="grouped-row grouped-row-inline">
+                    <Switch
+                      checked={allowed}
+                      label={server.name}
+                      description={`mcp (${server.transport}) · ${server.status}`}
+                      onChange={() => togglePermissionGrant("mcp_server", server.id, allowed)}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="section-block">
+        <div className="section-header">
+          <h2>Run Approved Tool</h2>
+        </div>
+        <div className="grouped-card">
+          <form className="form-stack tool-tester-form" onSubmit={handleInvokeTool}>
+            <FormField id="invoke-tool-name" label="Registered Tool">
+              <select
+                id="invoke-tool-name"
+                className="input mono"
+                value={selectedTool}
+                onChange={(e) => setSelectedTool(e.target.value)}
+              >
+                {availableToolNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="invoke-tool-args" label="Arguments (JSON object)">
+              <textarea
+                id="invoke-tool-args"
+                className="input mono"
+                rows={3}
+                value={toolArgsJson}
+                onChange={(e) => setToolArgsJson(e.target.value)}
+              />
+            </FormField>
+            <div className="action-group">
+              <button type="submit" className="btn btn-primary btn-compact" disabled={invokingTool}>
+                {invokingTool ? "Executing…" : "Invoke Tool"}
+              </button>
+            </div>
+            {toolError ? (
+              <p className="field-error" role="alert">
+                {toolError}
+              </p>
+            ) : null}
+            {toolResult ? (
+              <div className="console-tool-block">
+                <div className="agent-row-meta">
+                  <StatusBadge
+                    label={toolResult.status}
+                    tone={toolResult.status === "ok" ? "ok" : "error"}
+                  />
+                  <span>{toolResult.duration_ms} ms</span>
+                  {toolResult.truncated ? <span>· truncated</span> : null}
+                </div>
+                <pre className="mono tool-tester-output">
+                  {toolResult.status === "ok"
+                    ? toolResult.output || "(empty output)"
+                    : `${toolResult.error_code ?? "ERROR"}: ${toolResult.error_message ?? "Failed"}`}
+                </pre>
+              </div>
+            ) : null}
+          </form>
         </div>
       </section>
 
@@ -255,13 +521,16 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
           <div className="grouped-row grouped-row-inline">
             <div className="row-main">
               <span className="row-title">Disable or Delete Agent</span>
-              <span className="row-sub">
-                Disabled agents stay stopped during supervisor reconciliation.
-              </span>
+              <span className="row-sub">Stops any running worker before disabling.</span>
             </div>
             <div className="action-group">
               {!isDisabled ? (
-                <button type="button" className="btn btn-secondary btn-compact" disabled={busy} onClick={() => runAction("disable")}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  disabled={busy}
+                  onClick={() => runLifecycle("disable")}
+                >
                   Disable
                 </button>
               ) : null}
@@ -282,7 +551,7 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${agent.name}?`}
-        description="This removes the agent configuration from preview mode."
+        description="This permanently deletes the agent record from SQLite."
         confirmLabel="Delete Agent"
         destructive
         busy={busy}

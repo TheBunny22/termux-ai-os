@@ -1,59 +1,104 @@
 import { useCallback, useState, type FormEvent } from "react";
+import {
+  extensionsApi,
+  type BackendMcpServer,
+  type BackendTool,
+} from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { FormField } from "../../components/ui/FormField";
-import { PlusIcon, RefreshIcon, TrashIcon } from "../../components/ui/Icons";
+import { PlusIcon, ShieldIcon, TrashIcon } from "../../components/ui/Icons";
 import { Modal } from "../../components/ui/Modal";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
-import type { McpServerRecord } from "../../types/domain";
-import { formatRelativeTime } from "../../utils/format";
 
 const ALLOWED_STDIO_COMMANDS = new Set(["python", "python3", "node"]);
 
 export function McpPage() {
-  const loader = useCallback(() => mockApi.listMcpServers(), []);
-  const isEmpty = useCallback((list: McpServerRecord[]) => list.length === 0, []);
+  const loader = useCallback(() => extensionsApi.listMcpServers(), []);
+  const isEmpty = useCallback((list: BackendMcpServer[]) => list.length === 0, []);
   const { state, reload, setData } = useAsyncResource(loader, isEmpty);
   const { notify } = useToast();
 
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [inspectTarget, setInspectTarget] = useState<McpServerRecord | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<"stdio" | "http">("stdio");
   const [endpoint, setEndpoint] = useState("python");
   const [argsText, setArgsText] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("30");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const runAction = async (
-    server: McpServerRecord,
-    action: "connect" | "disconnect" | "sync",
-  ) => {
-    setBusyId(server.id);
+  const [secretTarget, setSecretTarget] = useState<BackendMcpServer | null>(null);
+  const [tokenInput, setTokenInput] = useState("");
+  const [toolsTarget, setToolsTarget] = useState<BackendMcpServer | null>(null);
+  const [syncedTools, setSyncedTools] = useState<BackendTool[] | null>(null);
+
+  const handleDelete = async (serverId: string, serverName: string) => {
+    setBusyId(serverId);
     try {
-      const updated = await mockApi.mcpAction(server.id, action);
-      setData((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      notify(`${server.name}: ${action} completed (preview).`);
+      await extensionsApi.deleteMcpServer(serverId);
+      setData((prev) => prev.filter((s) => s.id !== serverId));
+      notify(`Removed MCP server "${serverName}".`);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "MCP action failed.", "error");
+      notify(error instanceof Error ? error.message : "Delete failed.", "error");
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleDelete = async (server: McpServerRecord) => {
+  const handleConnect = async (server: BackendMcpServer) => {
     setBusyId(server.id);
     try {
-      await mockApi.deleteMcpServer(server.id);
-      setData((prev) => prev.filter((s) => s.id !== server.id));
-      notify(`Removed MCP server "${server.name}" (preview).`);
+      const res = await extensionsApi.connectMcp(server.id);
+      setData((prev) => prev.map((s) => (s.id === res.server.id ? res.server : s)));
+      notify(`Connected "${server.name}" (${res.synced_tools.length} tool(s) synced).`);
+    } catch (error) {
+      await reload();
+      notify(error instanceof Error ? error.message : "Connection failed.", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDisconnect = async (server: BackendMcpServer) => {
+    setBusyId(server.id);
+    try {
+      const updated = await extensionsApi.disconnectMcp(server.id);
+      setData((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      notify(`Disconnected "${server.name}".`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Disconnect failed.", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleInspectTools = async (server: BackendMcpServer) => {
+    setToolsTarget(server);
+    setSyncedTools(null);
+    try {
+      const tools = await extensionsApi.listMcpTools(server.id);
+      setSyncedTools(tools);
+    } catch (error) {
+      setSyncedTools([]);
+      notify(error instanceof Error ? error.message : "Failed to load tools.", "error");
+    }
+  };
+
+  const handleSaveSecret = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!secretTarget || !tokenInput.trim()) return;
+    setBusyId(secretTarget.id);
+    try {
+      const status = await extensionsApi.setMcpSecret(secretTarget.id, tokenInput.trim());
+      notify(`Saved encrypted Bearer token (${status.hint ?? "configured"}).`);
+      setTokenInput("");
+      setSecretTarget(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Failed to store token.", "error");
     } finally {
       setBusyId(null);
     }
@@ -63,7 +108,6 @@ export function McpPage() {
     event.preventDefault();
     const errs: Record<string, string> = {};
     if (name.trim().length < 2) errs.name = "Enter at least 2 characters.";
-
     if (transport === "stdio") {
       if (!ALLOWED_STDIO_COMMANDS.has(endpoint.trim())) {
         errs.endpoint = "Allowlisted commands only: python, python3, node.";
@@ -73,48 +117,54 @@ export function McpPage() {
       }
     } else {
       try {
-        const parsed = new URL(endpoint.trim());
-        if (parsed.protocol !== "https:") {
+        if (new URL(endpoint.trim()).protocol !== "https:") {
           errs.endpoint = "Remote MCP HTTP endpoints must use https://.";
         }
       } catch {
         errs.endpoint = "Enter a valid https:// URL.";
       }
     }
-
     const parsedTimeout = Number(timeoutSec);
     if (!Number.isInteger(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 300) {
       errs.timeoutSec = "Must be between 1 and 300 seconds.";
     }
-
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const created = await mockApi.addMcpServer({
-      name: name.trim(),
-      transport,
-      endpoint: endpoint.trim(),
-      args: argsText
-        .split(/\s+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      timeoutSec: parsedTimeout,
-    });
-    setData((prev) => [...prev, created]);
-    setAddOpen(false);
-    setName("");
-    setArgsText("");
-    notify(`Added MCP server "${created.name}" (preview).`);
+    try {
+      const created = await extensionsApi.createMcpServer({
+        name: name.trim(),
+        transport,
+        endpoint: endpoint.trim(),
+        args: argsText
+          .split(/\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        timeoutSec: parsedTimeout,
+      });
+      setData((prev) => [...prev, created]);
+      setAddOpen(false);
+      setName("");
+      setArgsText("");
+      notify(`Registered MCP server "${created.name}" in SQLite.`);
+    } catch (error) {
+      setErrors({ form: error instanceof Error ? error.message : "Failed to register server." });
+    }
   };
 
   return (
     <div className="page-stack">
-      <PreviewBanner />
+      <div className="trust-notice" role="note">
+        <ShieldIcon />
+        <span>
+          MCP auth tokens are encrypted backend-side in memory (write-only, never returned).
+          Synced tools remain blocked until explicitly assigned to an agent.
+        </span>
+      </div>
 
       <div className="toolbar-row">
         <p className="text-muted-sm">
-          Connect external Model Context Protocol servers with allowlisted stdio or SSRF-guarded
-          HTTPS transports.
+          Executable allowlists (stdio) and SSRF validation (https) are enforced server-side.
         </p>
         <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>
           <PlusIcon />
@@ -124,7 +174,7 @@ export function McpPage() {
 
       {state.status === "loading" ? (
         <div className="grouped-card">
-          <LoadingState label="Loading MCP servers…" />
+          <LoadingState label="Loading MCP servers from SQLite…" />
         </div>
       ) : null}
 
@@ -137,8 +187,8 @@ export function McpPage() {
       {state.status === "empty" ? (
         <div className="grouped-card">
           <EmptyState
-            title="No MCP servers configured"
-            description="Register a stdio or HTTPS MCP server to expose validated tools to agents."
+            title="No MCP servers registered"
+            description="Add an allowlisted stdio or HTTPS MCP server to connect and synchronize tools."
             actionLabel="Add MCP Server"
             onAction={() => setAddOpen(true)}
           />
@@ -148,126 +198,98 @@ export function McpPage() {
       {state.status === "success" ? (
         <div className="grouped-card">
           <ul className="grouped-list">
-            {state.data.map((server) => {
-              const busy = busyId === server.id;
-              const tone =
-                server.status === "connected"
-                  ? "ok"
-                  : server.status === "error"
-                    ? "error"
-                    : "muted";
-              return (
-                <li key={server.id} className="agent-row">
-                  <div className="agent-row-info">
-                    <div className="agent-row-title-line">
-                      <span className="row-title">{server.name}</span>
-                      <StatusBadge label={server.status} tone={tone} />
-                    </div>
-                    <div className="agent-row-meta">
-                      <span className="mono">{server.transport}</span>
-                      <span>·</span>
-                      <span className="mono">
-                        {server.endpoint} {server.args.join(" ")}
-                      </span>
-                    </div>
-                    <div className="agent-row-meta">
-                      <span>{server.tools.length} tools</span>
-                      <span>·</span>
-                      <span>Timeout {server.timeoutSec}s</span>
-                      {server.lastSyncedAt ? (
-                        <>
-                          <span>·</span>
-                          <span>Synced {formatRelativeTime(server.lastSyncedAt)}</span>
-                        </>
-                      ) : null}
-                    </div>
+            {state.data.map((server) => (
+              <li key={server.id} className="agent-row">
+                <div className="agent-row-info">
+                  <div className="agent-row-title-line">
+                    <span className="row-title">{server.name}</span>
+                    <StatusBadge
+                      label={server.status}
+                      tone={
+                        server.status === "connected"
+                          ? "ok"
+                          : server.status === "error"
+                            ? "error"
+                            : "muted"
+                      }
+                    />
                   </div>
-
-                  <div className="action-group">
-                    {server.status === "connected" ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-compact"
-                          disabled={busy}
-                          onClick={() => runAction(server, "sync")}
-                        >
-                          <RefreshIcon />
-                          <span>Sync Tools</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-compact"
-                          disabled={busy}
-                          onClick={() => runAction(server, "disconnect")}
-                        >
-                          Disconnect
-                        </button>
-                      </>
-                    ) : (
+                  <div className="agent-row-meta">
+                    <span className="mono">{server.transport}</span>
+                    <span>·</span>
+                    <span className="mono">
+                      {server.endpoint} {server.args.join(" ")}
+                    </span>
+                    <span>·</span>
+                    <span>Timeout {server.timeout_sec}s</span>
+                  </div>
+                  {server.last_error ? (
+                    <p className="field-error" role="alert">
+                      {server.last_error}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="action-group">
+                  {server.status === "connected" ? (
+                    <>
                       <button
                         type="button"
-                        className="btn btn-primary btn-compact"
-                        disabled={busy}
-                        onClick={() => runAction(server, "connect")}
+                        className="btn btn-secondary btn-compact"
+                        disabled={busyId === server.id}
+                        onClick={() => handleConnect(server)}
                       >
-                        Connect
+                        Sync Tools
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-compact"
+                        disabled={busyId === server.id}
+                        onClick={() => handleDisconnect(server)}
+                      >
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-compact"
+                      disabled={busyId === server.id}
+                      onClick={() => handleConnect(server)}
+                    >
+                      Connect
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    onClick={() => handleInspectTools(server)}
+                  >
+                    Tools
+                  </button>
+                  {server.transport === "http" ? (
                     <button
                       type="button"
                       className="btn btn-secondary btn-compact"
-                      onClick={() => setInspectTarget(server)}
+                      onClick={() => setSecretTarget(server)}
                     >
-                      Tools
+                      Set Token
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={busy}
-                      aria-label={`Remove ${server.name}`}
-                      onClick={() => handleDelete(server)}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
+                  ) : null}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={busyId === server.id}
+                    aria-label={`Remove ${server.name}`}
+                    onClick={() => handleDelete(server.id, server.name)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              </li>
+            ))}
           </ul>
         </div>
       ) : null}
-
-      <Modal
-        open={Boolean(inspectTarget)}
-        title={`Tools — ${inspectTarget?.name ?? ""}`}
-        description="Registered MCP tool definitions (default-deny until granted per agent)."
-        onClose={() => setInspectTarget(null)}
-      >
-        {inspectTarget && inspectTarget.tools.length === 0 ? (
-          <p className="text-muted-sm">No tools synced yet. Connect and click Sync Tools.</p>
-        ) : (
-          <div className="grouped-card">
-            <ul className="grouped-list">
-              {inspectTarget?.tools.map((tool) => (
-                <li key={tool.name} className="grouped-row">
-                  <div className="row-main">
-                    <span className="row-title mono">{tool.name}</span>
-                    <span className="row-sub">{tool.description}</span>
-                    <span className="row-sub mono">
-                      Params: {tool.inputParams.length > 0 ? tool.inputParams.join(", ") : "none"}
-                    </span>
-                  </div>
-                  <StatusBadge
-                    label={tool.riskLevel}
-                    tone={tool.riskLevel === "high" ? "error" : tool.riskLevel === "medium" ? "warning" : "muted"}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </Modal>
 
       <Modal
         open={addOpen}
@@ -286,6 +308,7 @@ export function McpPage() {
         }
       >
         <form id="add-mcp-form" className="form-stack" onSubmit={handleAdd} noValidate>
+          {errors.form ? <p className="field-error">{errors.form}</p> : null}
           <FormField id="mcp-name" label="Server Name" error={errors.name}>
             <input
               id="mcp-name"
@@ -293,7 +316,6 @@ export function McpPage() {
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Workspace Search"
             />
           </FormField>
           <FormField id="mcp-transport" label="Transport">
@@ -325,11 +347,7 @@ export function McpPage() {
             />
           </FormField>
           {transport === "stdio" ? (
-            <FormField
-              id="mcp-args"
-              label="Arguments (space-separated argv)"
-              error={errors.args}
-            >
+            <FormField id="mcp-args" label="Arguments (space-separated argv)" error={errors.args}>
               <input
                 id="mcp-args"
                 type="text"
@@ -350,6 +368,81 @@ export function McpPage() {
             />
           </FormField>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(secretTarget)}
+        title={`Bearer Token — ${secretTarget?.name ?? ""}`}
+        description="Write-only secret stored encrypted in backend memory; never displayed again."
+        onClose={() => {
+          setSecretTarget(null);
+          setTokenInput("");
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setSecretTarget(null);
+                setTokenInput("");
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="mcp-secret-form"
+              className="btn btn-primary"
+              disabled={!tokenInput.trim() || busyId === secretTarget?.id}
+            >
+              Save Token
+            </button>
+          </>
+        }
+      >
+        <form id="mcp-secret-form" className="form-stack" onSubmit={handleSaveSecret}>
+          <FormField id="mcp-token" label="Bearer Token">
+            <input
+              id="mcp-token"
+              type="password"
+              className="input mono"
+              autoComplete="off"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Paste MCP Bearer token"
+            />
+          </FormField>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(toolsTarget)}
+        title={`Synced Tools — ${toolsTarget?.name ?? ""}`}
+        description="Assign this MCP server and specific tools to an agent in Agent Details."
+        onClose={() => setToolsTarget(null)}
+        footer={
+          <button type="button" className="btn btn-secondary" onClick={() => setToolsTarget(null)}>
+            Close
+          </button>
+        }
+      >
+        {syncedTools === null ? (
+          <LoadingState label="Loading synced tools…" />
+        ) : syncedTools.length === 0 ? (
+          <p className="text-muted-sm">No tools synced yet. Click Connect or Sync Tools.</p>
+        ) : (
+          <ul className="grouped-list">
+            {syncedTools.map((tool) => (
+              <li key={tool.id} className="grouped-row">
+                <div className="row-main">
+                  <span className="row-title mono">{tool.name}</span>
+                  <span className="row-sub">{tool.description}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </Modal>
     </div>
   );

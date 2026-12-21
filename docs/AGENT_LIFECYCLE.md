@@ -1,7 +1,7 @@
 # Termux AI OS — Agent Lifecycle & Process Supervision
 
-> **Status:** Milestone M0 (Runtime Design Baseline)  
-> **Core Principle:** Every running agent is an independently supervised OS subprocess (`python -m app.runtime.worker`) that holds **no database connection** and **no raw provider API keys**.
+> **Status:** Phase 4 Implemented (`runtime/interface.py`, `runtime/protocol.py`, `runtime/worker.py`, `runtime/subprocess_driver.py`, `runtime/supervisor.py`, `runtime/log_writer.py`, `runtime/resources.py`)  
+> **Core Principle:** Every running agent is an independently supervised OS subprocess (`python -m app.runtime.worker`) managed through a pluggable `AgentRuntimeDriver` / `RuntimeRegistry` interface. Workers hold **no database connection** and **no raw provider API keys**.
 
 ---
 

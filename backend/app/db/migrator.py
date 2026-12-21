@@ -63,9 +63,7 @@ def apply_migrations(db: Database, migrations_dir: Path = DEFAULT_MIGRATIONS_DIR
         if version in applied:
             existing_name, existing_checksum = applied[version]
             if existing_name != name or existing_checksum != checksum:
-                raise RuntimeError(
-                    f"Migration checksum mismatch for version {version} ({name})."
-                )
+                raise RuntimeError(f"Migration checksum mismatch for version {version} ({name}).")
             continue
 
         with db.write() as conn:

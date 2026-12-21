@@ -73,6 +73,41 @@ class RegisteredToolResponse(BaseModel):
     updated_at: str
 
 
+class PluginRegisterRequest(BaseModel):
+    directory: str = Field(min_length=1, max_length=256)
+
+
+class McpSecretWriteRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=2048)
+
+
+class McpSecretStatusResponse(BaseModel):
+    server_id: str
+    configured: bool
+    hint: str | None = None
+
+
+class McpSyncResponse(BaseModel):
+    server: McpServerResponse
+    synced_tools: list[str]
+
+
+class ToolInvokeRequest(BaseModel):
+    tool_name: str = Field(min_length=1, max_length=128)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    run_id: str | None = Field(default=None, max_length=128)
+
+
+class ToolInvocationResponse(BaseModel):
+    tool_name: str
+    status: str
+    output: str
+    truncated: bool = False
+    duration_ms: int
+    error_code: str | None = None
+    error_message: str | None = None
+
+
 class ToolUpdateRequest(BaseModel):
     enabled: bool | None = None
     timeout_sec: int | None = Field(default=None, ge=1, le=300)

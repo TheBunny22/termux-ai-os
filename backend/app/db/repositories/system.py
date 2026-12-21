@@ -70,8 +70,13 @@ class SystemRepository:
             clauses.append("id < ?")
             params.append(before_id)
         if query:
-            clauses.append("(LOWER(message) LIKE ? OR LOWER(source) LIKE ?)")
-            like = f"%{query.lower()}%"
+            # Escape SQL LIKE wildcards (% and _) so a literal search for
+            # e.g. "100%" does not match every row.
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            clauses.append(
+                "(LOWER(message) LIKE ? ESCAPE '\\' OR LOWER(source) LIKE ? ESCAPE '\\')"
+            )
             params.extend([like, like])
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)

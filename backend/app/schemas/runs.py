@@ -1,0 +1,48 @@
+"""Pydantic schemas for agent runs, streaming messages, and WS tickets."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
+    expires_in_sec: int
+
+
+class RunCreateRequest(BaseModel):
+    input_text: str = Field(min_length=1, max_length=16000)
+
+
+class RunResponse(BaseModel):
+    id: str
+    agent_id: str
+    status: str
+    input_text: str
+    output_text: str | None = None
+    provider_type: str | None = None
+    model: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    latency_ms: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    cancel_requested: bool = False
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+class AgentMessageResponse(BaseModel):
+    id: str
+    agent_id: str
+    run_id: str | None = None
+    role: str
+    content: str
+    tool_name: str | None = None
+    tool_call_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: str

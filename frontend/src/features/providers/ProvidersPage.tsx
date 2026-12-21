@@ -1,16 +1,15 @@
 import { useCallback, useState, type FormEvent } from "react";
+import { providersApi, type BackendModelInfo } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { FormField } from "../../components/ui/FormField";
 import { KeyIcon, PlusIcon, RefreshIcon, TrashIcon } from "../../components/ui/Icons";
 import { Modal } from "../../components/ui/Modal";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Switch } from "../../components/ui/Switch";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
 import type { ProviderConfig, ProviderType } from "../../types/domain";
 
 const DEFAULT_URLS: Record<ProviderType, string> = {
@@ -25,21 +24,18 @@ function isValidProviderUrl(url: string, type: ProviderType): boolean {
   try {
     const parsed = new URL(url.trim());
     if (parsed.protocol === "https:") return true;
-    if (
+    return (
       type === "llamacpp" &&
       parsed.protocol === "http:" &&
       (parsed.hostname === "127.0.0.1" || parsed.hostname === "::1")
-    ) {
-      return true;
-    }
-    return false;
+    );
   } catch {
     return false;
   }
 }
 
 export function ProvidersPage() {
-  const loader = useCallback(() => mockApi.listProviders(), []);
+  const loader = useCallback(() => providersApi.list(), []);
   const isEmpty = useCallback((list: ProviderConfig[]) => list.length === 0, []);
   const { state, reload, setData } = useAsyncResource(loader, isEmpty);
   const { notify } = useToast();
@@ -48,6 +44,11 @@ export function ProvidersPage() {
   const [keyTarget, setKeyTarget] = useState<ProviderConfig | null>(null);
   const [secretInput, setSecretInput] = useState("");
   const [secretError, setSecretError] = useState("");
+
+  const [modelsTarget, setModelsTarget] = useState<ProviderConfig | null>(null);
+  const [modelsList, setModelsList] = useState<BackendModelInfo[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState("");
 
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState("");
@@ -60,18 +61,44 @@ export function ProvidersPage() {
   const handleTest = async (provider: ProviderConfig) => {
     setTestingId(provider.id);
     try {
-      const updated = await mockApi.testProvider(provider.id);
-      setData((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      const result = await providersApi.test(provider.id);
+      setData((prev) =>
+        prev.map((p) =>
+          p.id === provider.id
+            ? {
+                ...p,
+                lastTestStatus: result.status,
+                lastTestLatencyMs: result.latency_ms,
+                lastTestError: result.status === "ok" ? null : result.message,
+              }
+            : p,
+        ),
+      );
       notify(
-        updated.lastTestStatus === "ok"
-          ? `${provider.name} probe succeeded (${updated.lastTestLatencyMs} ms, preview).`
-          : `${provider.name}: ${updated.lastTestError}`,
-        updated.lastTestStatus === "ok" ? "success" : "error",
+        result.status === "ok"
+          ? `${provider.name}: ${result.message} (${result.latency_ms} ms)`
+          : `${provider.name}: ${result.message}`,
+        result.status === "ok" ? "success" : "error",
       );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Probe failed.", "error");
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleOpenModels = async (provider: ProviderConfig) => {
+    setModelsTarget(provider);
+    setModelsList([]);
+    setModelsError("");
+    setModelsLoading(true);
+    try {
+      const list = await providersApi.listModels(provider.id);
+      setModelsList(list);
+    } catch (error) {
+      setModelsError(error instanceof Error ? error.message : "Could not discover models.");
+    } finally {
+      setModelsLoading(false);
     }
   };
 
@@ -83,21 +110,41 @@ export function ProvidersPage() {
       return;
     }
     try {
-      const updated = await mockApi.rotateProviderSecret(keyTarget.id, secretInput);
+      const updated = await providersApi.setSecret(keyTarget.id, secretInput);
       setData((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       setSecretInput("");
       setSecretError("");
       setKeyTarget(null);
-      notify(`Updated masked hint for ${updated.name} (plaintext discarded in preview).`);
+      notify(`Encrypted API key stored for ${updated.name} (AES-256-GCM).`);
     } catch (error) {
       setSecretError(error instanceof Error ? error.message : "Failed to save key.");
     }
   };
 
   const handleDeleteKey = async (provider: ProviderConfig) => {
-    const updated = await mockApi.deleteProviderSecret(provider.id);
-    setData((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    notify(`Removed key hint for ${provider.name} (preview).`);
+    try {
+      await providersApi.deleteSecret(provider.id);
+      setData((prev) =>
+        prev.map((p) =>
+          p.id === provider.id
+            ? { ...p, hasSecret: false, maskedHint: null, lastTestStatus: "untested" }
+            : p,
+        ),
+      );
+      notify(`Deleted encrypted secret for ${provider.name}.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Delete failed.", "error");
+    }
+  };
+
+  const handleDeleteProvider = async (provider: ProviderConfig) => {
+    try {
+      await providersApi.remove(provider.id);
+      setData((prev) => prev.filter((p) => p.id !== provider.id));
+      notify(`Deleted provider ${provider.name}.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Delete failed.", "error");
+    }
   };
 
   const handleAddProvider = async (event: FormEvent) => {
@@ -110,28 +157,30 @@ export function ProvidersPage() {
     setFormErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const created = await mockApi.saveProvider({
-      name: name.trim(),
-      providerType,
-      baseUrl: baseUrl.trim(),
-      defaultModel: defaultModel.trim(),
-      enabled,
-    });
-    setData((prev) => [...prev, created]);
-    setAddOpen(false);
-    setName("");
-    setDefaultModel("");
-    setBaseUrl(DEFAULT_URLS.openai);
-    notify(`Added provider "${created.name}" (preview).`);
+    try {
+      const created = await providersApi.create({
+        name: name.trim(),
+        providerType,
+        baseUrl: baseUrl.trim(),
+        defaultModel: defaultModel.trim(),
+        enabled,
+      });
+      setData((prev) => [...prev, created]);
+      setAddOpen(false);
+      setName("");
+      setDefaultModel("");
+      setBaseUrl(DEFAULT_URLS.openai);
+      notify(`Added provider "${created.name}".`);
+    } catch (error) {
+      setFormErrors({ form: error instanceof Error ? error.message : "Could not save provider." });
+    }
   };
 
   return (
     <div className="page-stack">
-      <PreviewBanner text="Preview Mode — Provider keys are write-only and immediately discarded in the browser. Production vault encryption runs strictly on the FastAPI backend (Milestone M4)." />
-
       <div className="toolbar-row">
         <p className="text-muted-sm">
-          Interchangeable adapter registry. API keys are never persisted in browser storage.
+          Secrets are encrypted with AES-256-GCM on the FastAPI backend and never returned by APIs.
         </p>
         <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>
           <PlusIcon />
@@ -141,7 +190,7 @@ export function ProvidersPage() {
 
       {state.status === "loading" ? (
         <div className="grouped-card">
-          <LoadingState label="Loading provider adapters…" />
+          <LoadingState label="Loading providers from SQLite…" />
         </div>
       ) : null}
 
@@ -172,14 +221,20 @@ export function ProvidersPage() {
                   ? "ok"
                   : provider.lastTestStatus === "error"
                     ? "error"
-                    : "muted";
+                    : provider.hasSecret
+                      ? "warning"
+                      : "muted";
               const badgeLabel = provider.planned
                 ? "Planned (M10)"
                 : provider.lastTestStatus === "ok"
-                  ? `Healthy (${provider.lastTestLatencyMs} ms)`
+                  ? provider.lastTestLatencyMs !== null
+                    ? `Healthy (${provider.lastTestLatencyMs} ms)`
+                    : "Healthy"
                   : provider.lastTestStatus === "error"
                     ? "Probe Error"
-                    : "Untested";
+                    : provider.hasSecret
+                      ? "Key Stored"
+                      : "No Key";
 
               return (
                 <li key={provider.id} className="agent-row">
@@ -197,7 +252,7 @@ export function ProvidersPage() {
                       <span>Default: {provider.defaultModel || "—"}</span>
                       <span>·</span>
                       <span>
-                        Key: {provider.hasSecret ? provider.maskedHint : "Not configured"}
+                        Hint: {provider.hasSecret ? provider.maskedHint : "Not configured"}
                       </span>
                     </div>
                     {provider.lastTestError ? (
@@ -205,41 +260,58 @@ export function ProvidersPage() {
                     ) : null}
                   </div>
 
-                  {!provider.planned ? (
-                    <div className="action-group">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-compact"
-                        disabled={testingId === provider.id}
-                        onClick={() => handleTest(provider)}
-                      >
-                        <RefreshIcon />
-                        <span>{testingId === provider.id ? "Testing…" : "Test"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-compact"
-                        onClick={() => {
-                          setKeyTarget(provider);
-                          setSecretInput("");
-                          setSecretError("");
-                        }}
-                      >
-                        <KeyIcon />
-                        <span>{provider.hasSecret ? "Rotate Key" : "Set Key"}</span>
-                      </button>
-                      {provider.hasSecret ? (
+                  <div className="action-group">
+                    {!provider.planned ? (
+                      <>
                         <button
                           type="button"
-                          className="icon-btn"
-                          aria-label={`Remove key for ${provider.name}`}
-                          onClick={() => handleDeleteKey(provider)}
+                          className="btn btn-secondary btn-compact"
+                          disabled={testingId === provider.id}
+                          onClick={() => handleTest(provider)}
                         >
-                          <TrashIcon />
+                          <RefreshIcon />
+                          <span>{testingId === provider.id ? "Testing…" : "Test"}</span>
                         </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          disabled={!provider.hasSecret}
+                          onClick={() => handleOpenModels(provider)}
+                        >
+                          Models
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-compact"
+                          onClick={() => {
+                            setKeyTarget(provider);
+                            setSecretInput("");
+                            setSecretError("");
+                          }}
+                        >
+                          <KeyIcon />
+                          <span>{provider.hasSecret ? "Rotate Key" : "Set Key"}</span>
+                        </button>
+                        {provider.hasSecret ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-compact"
+                            onClick={() => handleDeleteKey(provider)}
+                          >
+                            Remove Key
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Delete provider ${provider.name}`}
+                      onClick={() => handleDeleteProvider(provider)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -248,9 +320,42 @@ export function ProvidersPage() {
       ) : null}
 
       <Modal
+        open={Boolean(modelsTarget)}
+        title={`Discovered Models — ${modelsTarget?.name ?? ""}`}
+        description="Queried dynamically through the backend provider adapter."
+        onClose={() => setModelsTarget(null)}
+      >
+        {modelsLoading ? (
+          <LoadingState label="Fetching models…" />
+        ) : modelsError ? (
+          <ErrorState title="Model discovery failed" message={modelsError} />
+        ) : modelsList.length === 0 ? (
+          <p className="text-muted-sm">No models returned by this provider.</p>
+        ) : (
+          <div className="grouped-card">
+            <ul className="grouped-list">
+              {modelsList.slice(0, 50).map((m) => (
+                <li key={m.id} className="grouped-row grouped-row-inline">
+                  <div className="row-main">
+                    <span className="row-title mono">{m.id}</span>
+                    <span className="row-sub">{m.name}</span>
+                  </div>
+                  {m.context_window ? (
+                    <span className="mono text-muted-sm">
+                      {m.context_window.toLocaleString()} ctx
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         open={Boolean(keyTarget)}
         title={`Configure Key — ${keyTarget?.name ?? ""}`}
-        description="Write-only input. In preview mode only the last 4 characters are shown as a masked hint; plaintext is discarded."
+        description="Write-only input. Encrypted at rest with AES-256-GCM inside SQLite provider_secrets."
         onClose={() => setKeyTarget(null)}
         footer={
           <>
@@ -281,7 +386,7 @@ export function ProvidersPage() {
       <Modal
         open={addOpen}
         title="Add Provider Adapter"
-        description="Register a new backend-managed model provider configuration."
+        description="Base URLs are validated against SSRF policies by the backend."
         onClose={() => setAddOpen(false)}
         footer={
           <>
@@ -295,6 +400,7 @@ export function ProvidersPage() {
         }
       >
         <form id="add-provider-form" className="form-stack" onSubmit={handleAddProvider} noValidate>
+          {formErrors.form ? <p className="field-error">{formErrors.form}</p> : null}
           <FormField id="prov-name" label="Display Name" error={formErrors.name}>
             <input
               id="prov-name"
@@ -302,7 +408,7 @@ export function ProvidersPage() {
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Backup OpenRouter"
+              placeholder="e.g., Primary OpenAI"
             />
           </FormField>
           <FormField id="prov-type" label="Adapter Type">
@@ -339,15 +445,10 @@ export function ProvidersPage() {
               className="input mono"
               value={defaultModel}
               onChange={(e) => setDefaultModel(e.target.value)}
-              placeholder="e.g., gpt-4o-mini"
+              placeholder="Optional default model ID"
             />
           </FormField>
-          <Switch
-            checked={enabled}
-            label="Enabled"
-            description="Allow agents to select this provider adapter."
-            onChange={setEnabled}
-          />
+          <Switch checked={enabled} label="Enabled" onChange={setEnabled} />
         </form>
       </Modal>
     </div>

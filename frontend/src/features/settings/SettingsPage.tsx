@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { authApi, systemApi } from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { FormField } from "../../components/ui/FormField";
-import { KeyIcon, PlusIcon, RefreshIcon, TrashIcon } from "../../components/ui/Icons";
+import { KeyIcon, PlusIcon, TrashIcon } from "../../components/ui/Icons";
 import { Modal } from "../../components/ui/Modal";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { StatusBadge } from "../../components/ui/StatusBadge";
-import { Switch } from "../../components/ui/Switch";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { useTheme, type ThemeMode } from "../../hooks/useTheme";
-import { mockApi } from "../../mocks/mockApi";
-import type { RestartPolicy, RuntimeSettings } from "../../types/domain";
+import type { BackupRecord, RestartPolicy, RuntimeSettings } from "../../types/domain";
 import { formatRelativeTime } from "../../utils/format";
+import { useAuth } from "../auth/AuthContext";
 
 const THEME_OPTIONS: readonly { value: ThemeMode; label: string }[] = [
   { value: "dark", label: "Dark" },
@@ -21,12 +20,18 @@ const THEME_OPTIONS: readonly { value: ThemeMode; label: string }[] = [
 ];
 
 export function SettingsPage() {
-  const loader = useCallback(() => mockApi.getSettingsBundle(), []);
-  const { state, reload, setData } = useAsyncResource(loader);
+  const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { notify } = useToast();
 
+  const loader = useCallback(async () => {
+    const [settings, tokens] = await Promise.all([systemApi.getSettings(), authApi.listTokens()]);
+    return { settings, tokens };
+  }, []);
+  const { state, reload, setData } = useAsyncResource(loader);
+
   const [draft, setDraft] = useState<RuntimeSettings | null>(null);
+  const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -59,9 +64,11 @@ export function SettingsPage() {
 
     setSaving(true);
     try {
-      const updated = await mockApi.updateSettings(draft);
+      const updated = await systemApi.updateSettings(draft);
       setData((prev) => ({ ...prev, settings: updated }));
-      notify("Runtime settings saved (preview).");
+      notify("Settings saved to SQLite.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Save failed.", "error");
     } finally {
       setSaving(false);
     }
@@ -73,34 +80,39 @@ export function SettingsPage() {
       setTokenError("Enter at least 2 characters.");
       return;
     }
-    const { record, oncePreviewValue } = await mockApi.createPreviewToken(tokenName.trim(), [
-      "agents:read",
-      "agents:control",
-    ]);
-    setData((prev) => ({ ...prev, tokens: [record, ...prev.tokens] }));
-    setOnceTokenValue(oncePreviewValue);
-    setTokenName("");
-    setTokenError("");
-    notify("Created scoped preview token.");
+    try {
+      const { record, secretOnce } = await authApi.createToken(tokenName.trim(), [
+        "agents:read",
+        "agents:control",
+      ]);
+      setData((prev) => ({ ...prev, tokens: [record, ...prev.tokens] }));
+      setOnceTokenValue(secretOnce);
+      setTokenName("");
+      setTokenError("");
+      notify("Created scoped Bearer token.");
+    } catch (error) {
+      setTokenError(error instanceof Error ? error.message : "Failed to create token.");
+    }
   };
 
   const handleRevoke = async (tokenId: string) => {
-    await mockApi.revokeToken(tokenId);
-    setData((prev) => ({ ...prev, tokens: prev.tokens.filter((t) => t.id !== tokenId) }));
-    notify("Token revoked (preview).");
+    try {
+      await authApi.revokeToken(tokenId);
+      setData((prev) => ({ ...prev, tokens: prev.tokens.filter((t) => t.id !== tokenId) }));
+      notify("API token revoked.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Revoke failed.", "error");
+    }
   };
 
   const handleBackup = async () => {
-    const bak = await mockApi.triggerBackup();
-    setData((prev) => ({ ...prev, backups: [bak, ...prev.backups] }));
-    notify(`Created backup ${bak.filename} (preview).`);
-  };
-
-  const handleResetPreview = async () => {
-    await mockApi.resetPreviewData();
-    setDraft(null);
-    reload();
-    notify("Preview mock data reset to initial seed.");
+    try {
+      const bak = await systemApi.createBackup();
+      setBackups((prev) => [bak, ...prev]);
+      notify(`Created verified SQLite backup ${bak.filename}.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Backup failed.", "error");
+    }
   };
 
   if (state.status === "loading" || (state.status === "success" && !draft)) {
@@ -115,9 +127,7 @@ export function SettingsPage() {
     return (
       <div className="grouped-card">
         <ErrorState
-          message={
-            state.status === "error" ? state.message : "Could not load runtime settings."
-          }
+          message={state.status === "error" ? state.message : "Could not load settings."}
           onRetry={reload}
         />
       </div>
@@ -126,13 +136,20 @@ export function SettingsPage() {
 
   return (
     <div className="page-stack">
-      <PreviewBanner />
-
       <section className="section-block">
         <div className="section-header">
-          <h2>Appearance</h2>
+          <h2>Account & Appearance</h2>
         </div>
         <div className="grouped-card">
+          <div className="grouped-row grouped-row-inline">
+            <div className="row-main">
+              <span className="row-title">{user?.username ?? "Account"}</span>
+              <span className="row-sub">Role: {user?.role ?? "—"}</span>
+            </div>
+            <button type="button" className="btn btn-secondary btn-compact" onClick={logout}>
+              Sign Out
+            </button>
+          </div>
           <div className="grouped-row grouped-row-inline">
             <div className="row-main">
               <span className="row-title">Theme Mode</span>
@@ -152,23 +169,17 @@ export function SettingsPage() {
 
       <form className="section-block" onSubmit={handleSaveSettings} noValidate>
         <div className="section-header">
-          <h2>Runtime Limits & Retention</h2>
+          <h2>Runtime Limits & Retention (SQLite)</h2>
         </div>
         <div className="grouped-card form-card">
           <div className="form-grid-2">
-            <FormField
-              id="set-max-agents"
-              label="Max Running Agents"
-              error={errors.maxRunningAgents}
-            >
+            <FormField id="set-max-agents" label="Max Running Agents" error={errors.maxRunningAgents}>
               <input
                 id="set-max-agents"
                 type="number"
                 className="input"
                 value={draft.maxRunningAgents}
-                onChange={(e) =>
-                  setDraft({ ...draft, maxRunningAgents: Number(e.target.value) })
-                }
+                onChange={(e) => setDraft({ ...draft, maxRunningAgents: Number(e.target.value) })}
               />
             </FormField>
             <FormField
@@ -181,9 +192,7 @@ export function SettingsPage() {
                 type="number"
                 className="input"
                 value={draft.logRetentionDays}
-                onChange={(e) =>
-                  setDraft({ ...draft, logRetentionDays: Number(e.target.value) })
-                }
+                onChange={(e) => setDraft({ ...draft, logRetentionDays: Number(e.target.value) })}
               />
             </FormField>
             <FormField
@@ -196,9 +205,7 @@ export function SettingsPage() {
                 type="number"
                 className="input"
                 value={draft.metricsIntervalSec}
-                onChange={(e) =>
-                  setDraft({ ...draft, metricsIntervalSec: Number(e.target.value) })
-                }
+                onChange={(e) => setDraft({ ...draft, metricsIntervalSec: Number(e.target.value) })}
               />
             </FormField>
             <FormField id="set-policy" label="Default Restart Policy">
@@ -207,10 +214,7 @@ export function SettingsPage() {
                 className="input"
                 value={draft.defaultRestartPolicy}
                 onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    defaultRestartPolicy: e.target.value as RestartPolicy,
-                  })
+                  setDraft({ ...draft, defaultRestartPolicy: e.target.value as RestartPolicy })
                 }
               >
                 <option value="on_failure">On Failure</option>
@@ -219,14 +223,6 @@ export function SettingsPage() {
               </select>
             </FormField>
           </div>
-          <Switch
-            checked={draft.allowNonLoopbackWarningAck}
-            label="Acknowledge Non-Loopback Warning"
-            description="Production servers default to 127.0.0.1 loopback only."
-            onChange={(next) =>
-              setDraft({ ...draft, allowNonLoopbackWarningAck: next })
-            }
-          />
           <div className="form-submit-row">
             <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving ? "Saving…" : "Save Settings"}
@@ -237,7 +233,7 @@ export function SettingsPage() {
 
       <section className="section-block">
         <div className="section-header">
-          <h2>API Tokens (Preview)</h2>
+          <h2>Scoped API Tokens (SHA-256 Hashed)</h2>
           <button
             type="button"
             className="btn btn-secondary btn-compact"
@@ -254,7 +250,7 @@ export function SettingsPage() {
           {state.data.tokens.length === 0 ? (
             <div className="state-card">
               <h3>No API tokens</h3>
-              <p>Create a scoped token for programmatic JSON-RPC clients.</p>
+              <p>Create a scoped Bearer token for CLI or automation access.</p>
             </div>
           ) : (
             <ul className="grouped-list">
@@ -285,45 +281,42 @@ export function SettingsPage() {
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Database Backups & Preview Reset</h2>
-          <div className="action-group">
-            <button type="button" className="btn btn-secondary btn-compact" onClick={handleBackup}>
-              Create Backup
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-compact"
-              onClick={handleResetPreview}
-            >
-              <RefreshIcon />
-              <span>Reset Preview Data</span>
-            </button>
-          </div>
+          <h2>SQLite Online Backups</h2>
+          <button type="button" className="btn btn-secondary btn-compact" onClick={handleBackup}>
+            Create Backup
+          </button>
         </div>
         <div className="grouped-card">
-          <ul className="grouped-list">
-            {state.data.backups.map((bak) => (
-              <li key={bak.id} className="grouped-row grouped-row-inline">
-                <div className="row-main">
-                  <span className="row-title mono">{bak.filename}</span>
-                  <span className="row-sub">
-                    {bak.sizeKb} KB · {formatRelativeTime(bak.createdAt)}
-                  </span>
-                </div>
-                <StatusBadge
-                  label={bak.integrityOk ? "Integrity OK" : "Check Failed"}
-                  tone={bak.integrityOk ? "ok" : "error"}
-                />
-              </li>
-            ))}
-          </ul>
+          {backups.length === 0 ? (
+            <div className="state-card">
+              <h3>No backups created in this session</h3>
+              <p>Trigger an online backup verified by PRAGMA integrity_check.</p>
+            </div>
+          ) : (
+            <ul className="grouped-list">
+              {backups.map((bak) => (
+                <li key={bak.id} className="grouped-row grouped-row-inline">
+                  <div className="row-main">
+                    <span className="row-title mono">{bak.filename}</span>
+                    <span className="row-sub">
+                      {bak.sizeKb} KB · {formatRelativeTime(bak.createdAt)}
+                    </span>
+                  </div>
+                  <StatusBadge
+                    label={bak.integrityOk ? "Integrity OK" : "Failed"}
+                    tone={bak.integrityOk ? "ok" : "error"}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
       <Modal
         open={tokenOpen}
         title="Create Scoped API Token"
-        description="Preview token only — real tokens are generated & hashed server-side starting in Milestone M1."
+        description="The raw token is displayed exactly once. Only its SHA-256 hash is persisted in SQLite."
         onClose={() => setTokenOpen(false)}
         footer={
           onceTokenValue ? (
@@ -348,7 +341,7 @@ export function SettingsPage() {
       >
         {onceTokenValue ? (
           <div className="state-card">
-            <h3>Shown once (preview placeholder)</h3>
+            <h3>Copy this token now (shown once)</h3>
             <p className="mono token-once">{onceTokenValue}</p>
           </div>
         ) : (

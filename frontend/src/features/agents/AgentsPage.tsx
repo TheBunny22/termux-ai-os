@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { agentsApi, type BackendAgent } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
@@ -11,13 +12,12 @@ import {
   StopIcon,
   TrashIcon,
 } from "../../components/ui/Icons";
-import { PreviewBanner } from "../../components/ui/PreviewBanner";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { mockApi } from "../../mocks/mockApi";
-import type { AgentRecord } from "../../types/domain";
+import { useWebSocketEvents } from "../../hooks/useWebSocket";
+import type { WsEnvelope } from "../../api/ws";
 import { getAgentStateBadge } from "../../utils/agentStateBadge";
 import { formatBytes } from "../../utils/format";
 
@@ -35,33 +35,43 @@ const FILTER_OPTIONS: readonly { value: FilterValue; label: string }[] = [
 ];
 
 export function AgentsPage({ onNavigate }: AgentsPageProps) {
-  const loader = useCallback(() => mockApi.listAgents(), []);
-  const isEmpty = useCallback((list: AgentRecord[]) => list.length === 0, []);
+  const loader = useCallback(() => agentsApi.list(), []);
+  const isEmpty = useCallback((list: BackendAgent[]) => list.length === 0, []);
   const { state, reload, setData } = useAsyncResource(loader, isEmpty);
   const { notify } = useToast();
+
+  const handleWsEvent = useCallback(
+    (evt: WsEnvelope) => {
+      if (evt.type === "agent.state_changed") {
+        reload();
+      }
+    },
+    [reload],
+  );
+  useWebSocketEvents(["agents"], handleWsEvent);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterValue>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AgentRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<BackendAgent | null>(null);
 
   const filtered = useMemo(() => {
     if (state.status !== "success") return [];
     const needle = query.trim().toLowerCase();
     return state.data.filter((agent) => {
-      if (filter === "running" && agent.lifecycleState !== "running") return false;
+      if (filter === "running" && agent.lifecycle_state !== "running") return false;
       if (
         filter === "stopped" &&
-        agent.lifecycleState !== "stopped" &&
-        agent.lifecycleState !== "created" &&
-        agent.lifecycleState !== "disabled"
+        agent.lifecycle_state !== "stopped" &&
+        agent.lifecycle_state !== "created" &&
+        agent.lifecycle_state !== "disabled"
       ) {
         return false;
       }
       if (
         filter === "error" &&
-        agent.lifecycleState !== "error" &&
-        agent.lifecycleState !== "crashed"
+        agent.lifecycle_state !== "error" &&
+        agent.lifecycle_state !== "crashed"
       ) {
         return false;
       }
@@ -74,15 +84,21 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
     });
   }, [state, query, filter]);
 
-  const handleTransition = async (
-    agent: AgentRecord,
-    action: "start" | "stop" | "restart",
-  ) => {
+  const handleLifecycle = async (agent: BackendAgent, action: "start" | "stop" | "restart") => {
     setBusyId(agent.id);
     try {
-      const updated = await mockApi.transitionAgent(agent.id, action);
+      const updated =
+        action === "start"
+          ? await agentsApi.start(agent.id)
+          : action === "stop"
+            ? await agentsApi.stop(agent.id)
+            : await agentsApi.restart(agent.id);
       setData((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
-      notify(`${agent.name}: ${action} completed (preview).`);
+      notify(
+        updated.active_process?.pid
+          ? `${agent.name} ${action}ed (PID ${updated.active_process.pid}).`
+          : `${agent.name} ${action}ped.`,
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Action failed.", "error");
     } finally {
@@ -94,9 +110,9 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
     if (!deleteTarget) return;
     setBusyId(deleteTarget.id);
     try {
-      await mockApi.deleteAgent(deleteTarget.id);
+      await agentsApi.remove(deleteTarget.id);
       setData((prev) => prev.filter((a) => a.id !== deleteTarget.id));
-      notify(`Deleted ${deleteTarget.name} (preview).`);
+      notify(`Deleted ${deleteTarget.name}.`);
       setDeleteTarget(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Delete failed.", "error");
@@ -107,8 +123,6 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
 
   return (
     <div className="page-stack">
-      <PreviewBanner />
-
       <div className="toolbar-row">
         <div className="search-box">
           <SearchIcon />
@@ -121,11 +135,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
             aria-label="Search agents"
           />
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => onNavigate("/agents/new")}
-        >
+        <button type="button" className="btn btn-primary" onClick={() => onNavigate("/agents/new")}>
           <PlusIcon />
           <span>Create Agent</span>
         </button>
@@ -140,7 +150,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
 
       {state.status === "loading" ? (
         <div className="grouped-card">
-          <LoadingState label="Loading agents…" />
+          <LoadingState label="Loading agents from SQLite…" />
         </div>
       ) : null}
 
@@ -154,7 +164,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
         <div className="grouped-card">
           <EmptyState
             title="No agents registered"
-            description="Create your first independent AI agent to configure its provider, model, and workspace permissions."
+            description="Create your first AI agent to launch an isolated supervised worker process."
             actionLabel="Create Agent"
             onAction={() => onNavigate("/agents/new")}
           />
@@ -178,9 +188,9 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
           <div className="grouped-card">
             <ul className="grouped-list">
               {filtered.map((agent) => {
-                const badge = getAgentStateBadge(agent.lifecycleState);
+                const badge = getAgentStateBadge(agent.lifecycle_state);
                 const isBusy = busyId === agent.id;
-                const isRunning = agent.lifecycleState === "running";
+                const isRunning = agent.lifecycle_state === "running";
                 return (
                   <li key={agent.id} className="agent-row">
                     <div className="agent-row-info">
@@ -199,11 +209,14 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                         <span className="mono">{agent.slug}</span>
                         <span>·</span>
                         <span>{agent.model}</span>
-                        {agent.activeProcess ? (
+                        {agent.active_process?.pid ? (
                           <>
                             <span>·</span>
                             <span className="mono">
-                              PID {agent.activeProcess.pid} ({formatBytes(agent.activeProcess.rssBytes)})
+                              PID {agent.active_process.pid}
+                              {agent.active_process.rss_bytes
+                                ? ` (${formatBytes(agent.active_process.rss_bytes)})`
+                                : ""}
                             </span>
                           </>
                         ) : null}
@@ -217,7 +230,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                             type="button"
                             className="btn btn-secondary btn-compact"
                             disabled={isBusy}
-                            onClick={() => handleTransition(agent, "restart")}
+                            onClick={() => handleLifecycle(agent, "restart")}
                             aria-label={`Restart ${agent.name}`}
                           >
                             <RefreshIcon />
@@ -227,7 +240,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                             type="button"
                             className="btn btn-secondary btn-compact"
                             disabled={isBusy}
-                            onClick={() => handleTransition(agent, "stop")}
+                            onClick={() => handleLifecycle(agent, "stop")}
                             aria-label={`Stop ${agent.name}`}
                           >
                             <StopIcon />
@@ -238,8 +251,8 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                         <button
                           type="button"
                           className="btn btn-secondary btn-compact"
-                          disabled={isBusy || agent.lifecycleState === "disabled"}
-                          onClick={() => handleTransition(agent, "start")}
+                          disabled={isBusy || agent.lifecycle_state === "disabled"}
+                          onClick={() => handleLifecycle(agent, "start")}
                           aria-label={`Start ${agent.name}`}
                         >
                           <PlayIcon />
@@ -249,9 +262,9 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                       <button
                         type="button"
                         className="btn btn-secondary btn-compact"
-                        onClick={() => onNavigate(`/agents/${agent.id}/console`)}
+                        onClick={() => onNavigate(`/agents/${agent.id}/edit`)}
                       >
-                        Console
+                        Edit
                       </button>
                       <button
                         type="button"
@@ -259,7 +272,6 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                         disabled={isBusy || isRunning}
                         onClick={() => setDeleteTarget(agent)}
                         aria-label={`Delete ${agent.name}`}
-                        title={isRunning ? "Stop agent before deleting" : `Delete ${agent.name}`}
                       >
                         <TrashIcon />
                       </button>
@@ -275,7 +287,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={`Delete ${deleteTarget?.name ?? "agent"}?`}
-        description="This removes the agent definition from the preview store. Stop running agents before deleting."
+        description="This permanently deletes the agent configuration from SQLite."
         confirmLabel="Delete Agent"
         destructive
         busy={Boolean(deleteTarget && busyId === deleteTarget.id)}

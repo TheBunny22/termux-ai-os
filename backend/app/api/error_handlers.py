@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -10,10 +12,21 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.domain.errors import AppError
 from app.schemas.common import ErrorBody, ErrorResponse
 
+logger = logging.getLogger(__name__)
+
 
 def _request_id(request: Request) -> str:
     value = getattr(request.state, "request_id", None)
     return value if isinstance(value, str) else "unknown"
+
+
+def _handle_unexpected_error(request: Request, _exc: Exception) -> None:
+    logger.exception(
+        "Unhandled error on %s %s (request_id=%s)",
+        request.method,
+        request.url.path,
+        _request_id(request),
+    )
 
 
 def _error_response(
@@ -84,6 +97,7 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, _exc: Exception) -> JSONResponse:
+        _handle_unexpected_error(request, _exc)
         return _error_response(
             request=request,
             status_code=500,
