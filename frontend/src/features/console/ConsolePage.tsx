@@ -1,32 +1,87 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { agentCoreApi, type ExecutionState } from "../../api/modules/agentCore";
 import {
   agentsApi,
   runsApi,
   type BackendAgent,
   type BackendMessage,
   type BackendRun,
+  type BackendRunLog,
 } from "../../api/modules/controlPlane";
 import type { WsEnvelope } from "../../api/ws";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
-import { SendIcon, StopIcon } from "../../components/ui/Icons";
-import { StatusBadge } from "../../components/ui/StatusBadge";
+import {
+  AgentsIcon,
+  AlertCircleIcon,
+  ArrowDownIcon,
+  SearchIcon,
+} from "../../components/ui/Icons";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
-import { useWebSocketEvents, useWebSocketStatus } from "../../hooks/useWebSocket";
-import { getAgentStateBadge } from "../../utils/agentStateBadge";
+import {
+  useWebSocketEvents,
+  useWebSocketReconnect,
+  useWebSocketStatus,
+} from "../../hooks/useWebSocket";
+import { ActivityTimeline, type ActivityEntry } from "./ActivityTimeline";
+import { ChatComposer } from "./ChatComposer";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { ChatMessage } from "./ChatMessage";
+import { ConsoleToolbar } from "./ConsoleToolbar";
+import { FailurePanel } from "./FailurePanel";
+import { RunDetails } from "./RunDetails";
+import { RunsPanel } from "./RunsPanel";
+import { ToolActivityCard, type ToolActivityItem } from "./ToolActivityCard";
+import { isTtsSupported, speakText, stopSpeaking } from "./tts";
+
+const AUTO_READ_STORAGE_KEY = "termux-ai-os:tts-autoread";
 
 interface ConsolePageProps {
   initialAgentId?: string;
   onSelectAgent?: (agentId: string) => void;
 }
 
-interface ToolActivityItem {
-  id: string;
-  type: "call" | "result";
-  name: string;
-  summary: string;
+const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "timed_out"]);
+const PROMPT_STARTERS = [
+  "Summarize recent arXiv papers on agentic AI.",
+  "Find active open-source AI agent repos on GitHub.",
+  "Draft a concise checklist for validating a FastAPI endpoint.",
+];
+
+function mapRunLogToActivity(log: BackendRunLog): ActivityEntry {
+  const stage =
+    typeof log.payload.stage === "string" ? log.payload.stage : log.source.replace(/^run\./, "");
+  const durationMs =
+    typeof log.payload.duration_ms === "number" ? log.payload.duration_ms : null;
+  const errorCode =
+    typeof log.payload.error_code === "string" ? log.payload.error_code : null;
+  const toolName =
+    typeof log.payload.tool_name === "string" ? log.payload.tool_name : null;
+  const level: ActivityEntry["level"] =
+    log.level === "error" || log.level === "critical"
+      ? "error"
+      : log.level === "warning"
+        ? "warning"
+        : "info";
+  return {
+    id: `log-${log.id}`,
+    stage,
+    message: log.message,
+    level,
+    timestamp: log.created_at,
+    toolName,
+    durationMs,
+    errorCode,
+  };
 }
 
 export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps) {
@@ -38,15 +93,104 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>(initialAgentId ?? "");
   const [messages, setMessages] = useState<BackendMessage[]>([]);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [runs, setRuns] = useState<BackendRun[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [promptError, setPromptError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [activeRun, setActiveRun] = useState<BackendRun | null>(null);
   const [streamText, setStreamText] = useState("");
   const [runError, setRunError] = useState<string | null>(null);
+  const [runErrorCode, setRunErrorCode] = useState<string | null>(null);
   const [runDurationMs, setRunDurationMs] = useState<number | null>(null);
   const [runTokens, setRunTokens] = useState<number | null>(null);
+  const [currentStage, setCurrentStage] = useState<string | null>(null);
+  const [currentStageMessage, setCurrentStageMessage] = useState<string | null>(null);
+  const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
   const [toolEvents, setToolEvents] = useState<ToolActivityItem[]>([]);
+  const [replayGap, setReplayGap] = useState(false);
+  const [showRunsPanel, setShowRunsPanel] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [executionState, setExecutionState] = useState<ExecutionState | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const ttsSupported = useMemo(() => isTtsSupported(), []);
+  const [autoRead, setAutoRead] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(AUTO_READ_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const autoScrollRef = useRef(true);
+  const lastSeqByRunRef = useRef<Map<string, number>>(new Map());
+  const terminalRunsRef = useRef<Set<string>>(new Set());
+  const autoReadRef = useRef(autoRead);
+  const pendingAutoReadRunIdRef = useRef<string | null>(null);
+  const spokenRunIdsRef = useRef<Set<string>>(new Set());
+  autoReadRef.current = autoRead;
+
+  useEffect(() => () => stopSpeaking(), []);
+
+  const handleToggleAutoRead = useCallback(() => {
+    setAutoRead((prev) => {
+      const next = !prev;
+      if (!next) {
+        pendingAutoReadRunIdRef.current = null;
+        stopSpeaking();
+        setSpeakingMessageId(null);
+      }
+      try {
+        window.localStorage.setItem(AUTO_READ_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Storage may be unavailable in private/restricted WebViews.
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSpeak = useCallback(
+    (msg: BackendMessage) => {
+      if (speakingMessageId === msg.id) {
+        stopSpeaking();
+        setSpeakingMessageId(null);
+        return;
+      }
+      const started = speakText(msg.content, () =>
+        setSpeakingMessageId((cur) => (cur === msg.id ? null : cur)),
+      );
+      setSpeakingMessageId(started ? msg.id : null);
+    },
+    [speakingMessageId],
+  );
+  const activeRunIdRef = useRef<string | null>(null);
+  const retryInFlightRef = useRef(false);
+  const activeAgentIdRef = useRef(selectedAgentId);
+  activeAgentIdRef.current = selectedAgentId;
+  activeRunIdRef.current = activeRun?.id ?? null;
+
+  // Keep composer cleanly above the Android virtual keyboard via visualViewport.
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!vv) return;
+    const updateOffset = () => {
+      const hidden = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(hidden > 40 ? hidden : 0);
+    };
+    vv.addEventListener("resize", updateOffset);
+    vv.addEventListener("scroll", updateOffset);
+    return () => {
+      vv.removeEventListener("resize", updateOffset);
+      vv.removeEventListener("scroll", updateOffset);
+    };
+  }, []);
 
   useEffect(() => {
     if (initialAgentId) {
@@ -58,107 +202,409 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     }
   }, [initialAgentId, selectedAgentId, agentsRes.state]);
 
-  const loadHistory = useCallback(async (agentId: string) => {
-    setLoadingMessages(true);
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = messagesRef.current;
+    if (!el) return;
+    if (typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+    autoScrollRef.current = true;
+    setShowJumpToLatest(false);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    autoScrollRef.current = nearBottom;
+    setShowJumpToLatest(!nearBottom);
+  }, []);
+
+  const loadHistory = useCallback(async (agentId: string, clearPrevious = false) => {
+    setLoadingHistory(true);
+    setHistoryError(null);
     try {
-      const [msgs, runs] = await Promise.all([runsApi.messages(agentId), runsApi.list(agentId)]);
+      const [msgs, runList] = await Promise.all([
+        runsApi.messages(agentId),
+        runsApi.list(agentId),
+      ]);
+      if (activeAgentIdRef.current !== agentId) return;
+
       setMessages(msgs);
-      if (runs[0]) {
-        setActiveRun(runs[0]);
-        setRunDurationMs(runs[0].latency_ms);
-        setRunTokens(runs[0].total_tokens);
-        setRunError(runs[0].error_message);
+      setRuns(runList);
+
+      const pendingRunId = pendingAutoReadRunIdRef.current;
+      if (pendingRunId && autoReadRef.current && !spokenRunIdsRef.current.has(pendingRunId)) {
+        const reply = [...msgs]
+          .reverse()
+          .find((m) => m.role === "assistant" && m.run_id === pendingRunId && m.content.trim());
+        if (reply) {
+          pendingAutoReadRunIdRef.current = null;
+          spokenRunIdsRef.current.add(pendingRunId);
+          const started = speakText(reply.content, () =>
+            setSpeakingMessageId((cur) => (cur === reply.id ? null : cur)),
+          );
+          if (started) setSpeakingMessageId(reply.id);
+        }
       }
+
+      const latest = runList[0] ?? null;
+      if (latest) {
+        setActiveRun(latest);
+        setRunDurationMs(latest.latency_ms);
+        setRunTokens(latest.total_tokens);
+        setRunError(latest.error_message);
+        setRunErrorCode(latest.error_code);
+        if (TERMINAL_STATUSES.has(latest.status)) {
+          terminalRunsRef.current.add(latest.id);
+        }
+        setCurrentStage(
+          latest.cancel_requested && !TERMINAL_STATUSES.has(latest.status)
+            ? "cancel_requested"
+            : latest.status,
+        );
+        setCurrentStageMessage(latest.error_message ?? null);
+
+        try {
+          const logs = await runsApi.activityLogs(agentId, latest.id, 50);
+          if (activeAgentIdRef.current === agentId) {
+            setActivityEntries([...logs].reverse().map(mapRunLogToActivity));
+          }
+        } catch {
+          // Activity logs are supplemental; keep main history usable if logs query fails.
+        }
+      } else if (clearPrevious) {
+        setActiveRun(null);
+        setRunDurationMs(null);
+        setRunTokens(null);
+        setRunError(null);
+        setRunErrorCode(null);
+        setCurrentStage(null);
+        setCurrentStageMessage(null);
+        setActivityEntries([]);
+      }
+    } catch (error) {
+      if (activeAgentIdRef.current !== agentId) return;
+      setHistoryError(
+        error instanceof Error ? error.message : "Could not load conversation history.",
+      );
     } finally {
-      setLoadingMessages(false);
+      if (activeAgentIdRef.current === agentId) {
+        setLoadingHistory(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!selectedAgentId) return;
+    lastSeqByRunRef.current.clear();
+    terminalRunsRef.current.clear();
+    pendingAutoReadRunIdRef.current = null;
+    spokenRunIdsRef.current.clear();
+    stopSpeaking();
+    setSpeakingMessageId(null);
     setStreamText("");
     setToolEvents([]);
+    setActivityEntries([]);
+    setActiveRun(null);
+    setRuns([]);
+    setMessages([]);
     setRunError(null);
-    void loadHistory(selectedAgentId);
+    setRunErrorCode(null);
+    setRunDurationMs(null);
+    setRunTokens(null);
+    setCurrentStage(null);
+    setCurrentStageMessage(null);
+    setReplayGap(false);
+    setSearchQuery("");
+    setShowDetails(false);
+    void loadHistory(selectedAgentId, true);
   }, [selectedAgentId, loadHistory]);
+
+  useEffect(() => {
+    if (!showDetails || !selectedAgentId || !activeRun) {
+      setExecutionState(null);
+      return;
+    }
+    let alive = true;
+    agentCoreApi
+      .getExecutionState(selectedAgentId, activeRun.id)
+      .then((res) => {
+        if (alive) setExecutionState(res);
+      })
+      .catch(() => {
+        if (alive) setExecutionState(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [showDetails, selectedAgentId, activeRun]);
+
+  const handleReconnect = useCallback(() => {
+    if (!selectedAgentId) return;
+    setReplayGap(true);
+    void loadHistory(selectedAgentId, false);
+  }, [selectedAgentId, loadHistory]);
+
+  useWebSocketReconnect(handleReconnect);
+
+  useEffect(() => {
+    if (autoScrollRef.current) {
+      scrollToBottom("auto");
+    }
+  }, [messages.length, streamText, toolEvents.length, scrollToBottom]);
+
+  const appendActivity = useCallback((entry: ActivityEntry) => {
+    setActivityEntries((prev) => {
+      if (prev.some((existing) => existing.id === entry.id)) return prev;
+      return [...prev, entry].slice(-100);
+    });
+  }, []);
 
   const handleWsEvent = useCallback(
     (evt: WsEnvelope) => {
       const p = evt.payload;
       if (String(p.agent_id ?? "") !== selectedAgentId) return;
 
-      if (evt.type === "run.started") {
+      const runId = typeof p.run_id === "string" ? p.run_id : null;
+      const seq =
+        typeof evt.sequence === "number"
+          ? evt.sequence
+          : typeof p.sequence === "number"
+            ? p.sequence
+            : null;
+
+      if (runId && terminalRunsRef.current.has(runId)) return;
+      if (
+        runId &&
+        evt.type !== "run.queued" &&
+        activeRunIdRef.current &&
+        runId !== activeRunIdRef.current
+      ) {
+        return;
+      }
+      if (runId && seq !== null) {
+        const prevSeq = lastSeqByRunRef.current.get(runId) ?? 0;
+        if (seq <= prevSeq) return;
+        lastSeqByRunRef.current.set(runId, seq);
+      }
+
+      if (evt.type === "run.queued") {
         setStreamText("");
         setRunError(null);
+        setRunErrorCode(null);
         setToolEvents([]);
-        setActiveRun((cur) => (cur ? { ...cur, status: "running" } : cur));
+        setCurrentStage("queued");
+        setCurrentStageMessage(String(p.message ?? "Queued for execution."));
+        appendActivity({
+          id: evt.id,
+          stage: "queued",
+          message: String(p.message ?? "Run queued."),
+          level: "info",
+          timestamp: evt.timestamp,
+        });
+        setActiveRun((cur) =>
+          cur && (!runId || cur.id === runId) ? { ...cur, status: "queued" } : cur,
+        );
+      } else if (evt.type === "run.started") {
+        setStreamText("");
+        setRunError(null);
+        setRunErrorCode(null);
+        setCurrentStage(String(p.stage ?? "initializing"));
+        setCurrentStageMessage(String(p.message ?? "Initializing run…"));
+        appendActivity({
+          id: evt.id,
+          stage: String(p.stage ?? "initializing"),
+          message: String(p.message ?? "Run started."),
+          level: "info",
+          timestamp: evt.timestamp,
+        });
+        setActiveRun((cur) =>
+          cur && (!runId || cur.id === runId) ? { ...cur, status: "running" } : cur,
+        );
+      } else if (evt.type === "run.status") {
+        const stage = String(p.stage ?? "running");
+        const message = String(p.message ?? stage);
+        const toolName = typeof p.tool_name === "string" ? p.tool_name : null;
+        setCurrentStage(stage);
+        setCurrentStageMessage(message);
+        appendActivity({
+          id: evt.id,
+          stage,
+          message,
+          level: "info",
+          toolName,
+          timestamp: evt.timestamp,
+        });
       } else if (evt.type === "run.token") {
         const delta = typeof p.delta === "string" ? p.delta : "";
-        setStreamText((prev) => prev + delta);
+        if (delta) setStreamText((prev) => prev + delta);
       } else if (evt.type === "run.tool_call") {
+        const toolName = String(p.tool_name ?? "tool");
+        setCurrentStage("tool_call");
+        setCurrentStageMessage(`Running ${toolName}…`);
         setToolEvents((prev) => [
           ...prev,
           {
             id: evt.id,
             type: "call",
-            name: String(p.tool_name ?? "tool"),
+            name: toolName,
             summary: JSON.stringify(p.arguments ?? {}),
           },
         ]);
+        appendActivity({
+          id: evt.id,
+          stage: "tool_call",
+          message: `Called ${toolName}.`,
+          level: "info",
+          toolName,
+          timestamp: evt.timestamp,
+        });
       } else if (evt.type === "run.tool_result") {
+        const toolName = String(p.tool_name ?? "tool");
+        const durationMs = typeof p.duration_ms === "number" ? p.duration_ms : null;
+        setCurrentStage("tool_result");
+        setCurrentStageMessage(`${toolName} finished.`);
         setToolEvents((prev) => [
           ...prev,
           {
             id: evt.id,
             type: "result",
-            name: String(p.tool_name ?? "tool"),
+            name: toolName,
             summary: String(p.result ?? ""),
+            durationMs,
           },
         ]);
+        appendActivity({
+          id: evt.id,
+          stage: "tool_result",
+          message: `${toolName} completed.`,
+          level: "info",
+          toolName,
+          durationMs,
+          timestamp: evt.timestamp,
+        });
       } else if (evt.type === "run.usage") {
         setRunTokens(typeof p.total_tokens === "number" ? p.total_tokens : null);
+      } else if (evt.type === "run.cancel_requested") {
+        setCurrentStage("cancel_requested");
+        setCurrentStageMessage("Cancellation requested…");
+        appendActivity({
+          id: evt.id,
+          stage: "cancel_requested",
+          message: "Cancellation requested.",
+          level: "warning",
+          timestamp: evt.timestamp,
+        });
       } else if (evt.type === "run.completed") {
-        setRunDurationMs(typeof p.latency_ms === "number" ? p.latency_ms : null);
-        setRunTokens(typeof p.total_tokens === "number" ? p.total_tokens : null);
-        setActiveRun((cur) => (cur ? { ...cur, status: "completed" } : cur));
-        setStreamText("");
-        void loadHistory(selectedAgentId);
+        if (runId) {
+          terminalRunsRef.current.add(runId);
+          if (autoReadRef.current && !spokenRunIdsRef.current.has(runId)) {
+            pendingAutoReadRunIdRef.current = runId;
+          }
+        }
+        const latency = typeof p.latency_ms === "number" ? p.latency_ms : null;
+        const tokens = typeof p.total_tokens === "number" ? p.total_tokens : null;
+        setRunDurationMs(latency);
+        setRunTokens(tokens);
+        setCurrentStage("completed");
+        setCurrentStageMessage(String(p.message ?? "Completed."));
+        setActiveRun((cur) =>
+          cur ? { ...cur, status: "completed", latency_ms: latency, total_tokens: tokens } : cur,
+        );
+        appendActivity({
+          id: evt.id,
+          stage: "completed",
+          message: String(p.message ?? "Completed."),
+          level: "info",
+          durationMs: latency,
+          timestamp: evt.timestamp,
+        });
+        void loadHistory(selectedAgentId, false).finally(() => setStreamText(""));
       } else if (evt.type === "run.failed") {
-        setRunDurationMs(typeof p.latency_ms === "number" ? p.latency_ms : null);
-        setRunError(String(p.error_message ?? "Execution failed."));
-        setActiveRun((cur) => (cur ? { ...cur, status: "failed" } : cur));
-        setStreamText("");
-        void loadHistory(selectedAgentId);
+        if (runId) terminalRunsRef.current.add(runId);
+        const statusVal = p.status === "timed_out" ? "timed_out" : "failed";
+        const latency = typeof p.latency_ms === "number" ? p.latency_ms : null;
+        const errMsg = String(p.error_message ?? p.message ?? "Execution failed.");
+        const errCode = typeof p.error_code === "string" ? p.error_code : null;
+        setRunDurationMs(latency);
+        setRunError(errMsg);
+        setRunErrorCode(errCode);
+        setCurrentStage(statusVal);
+        setCurrentStageMessage(errMsg);
+        setActiveRun((cur) =>
+          cur
+            ? {
+                ...cur,
+                status: statusVal,
+                error_message: errMsg,
+                error_code: errCode,
+                latency_ms: latency,
+              }
+            : cur,
+        );
+        appendActivity({
+          id: evt.id,
+          stage: statusVal,
+          message: errMsg,
+          level: "error",
+          durationMs: latency,
+          errorCode: errCode,
+          timestamp: evt.timestamp,
+        });
+        void loadHistory(selectedAgentId, false).finally(() => setStreamText(""));
       } else if (evt.type === "run.cancelled") {
-        setRunDurationMs(typeof p.latency_ms === "number" ? p.latency_ms : null);
-        setActiveRun((cur) => (cur ? { ...cur, status: "cancelled" } : cur));
-        setStreamText("");
-        void loadHistory(selectedAgentId);
+        if (runId) terminalRunsRef.current.add(runId);
+        const latency = typeof p.latency_ms === "number" ? p.latency_ms : null;
+        setRunDurationMs(latency);
+        setCurrentStage("cancelled");
+        setCurrentStageMessage("Run cancelled.");
+        setActiveRun((cur) =>
+          cur ? { ...cur, status: "cancelled", latency_ms: latency } : cur,
+        );
+        appendActivity({
+          id: evt.id,
+          stage: "cancelled",
+          message: "Run cancelled.",
+          level: "warning",
+          durationMs: latency,
+          timestamp: evt.timestamp,
+        });
+        void loadHistory(selectedAgentId, false).finally(() => setStreamText(""));
       }
     },
-    [selectedAgentId, loadHistory],
+    [selectedAgentId, loadHistory, appendActivity],
   );
 
   useWebSocketEvents(selectedAgentId ? [`agent:${selectedAgentId}`] : [], handleWsEvent);
 
   const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
 
-  const handleSend = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!selectedAgentId || isRunning) return;
+  const submitPrompt = async () => {
+    if (!selectedAgentId || isRunning || submitting) return;
     const trimmed = prompt.trim();
     if (!trimmed) {
       setPromptError("Enter a prompt message before sending.");
       return;
     }
+    setSubmitting(true);
     setPromptError("");
     setRunError(null);
-    setStreamText("");
-    setToolEvents([]);
-    setPrompt("");
+    setRunErrorCode(null);
     try {
       const created = await runsApi.create(selectedAgentId, trimmed);
+      setPrompt("");
+      setStreamText("");
+      setToolEvents([]);
+      setActivityEntries([]);
+      setReplayGap(false);
       setActiveRun(created);
+      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setCurrentStage("queued");
+      setCurrentStageMessage("Queued for execution…");
       setMessages((prev) => [
         ...prev,
         {
@@ -172,11 +618,19 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
           created_at: created.created_at,
         },
       ]);
+      autoScrollRef.current = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not start run.";
       setRunError(message);
       notify(message, "error");
+    } finally {
+      setSubmitting(false);
     }
+  };
+
+  const handleSend = (event: FormEvent) => {
+    event.preventDefault();
+    void submitPrompt();
   };
 
   const handleCancel = async () => {
@@ -184,11 +638,87 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     try {
       const updated = await runsApi.cancel(selectedAgentId, activeRun.id);
       setActiveRun(updated);
+      setCurrentStage("cancel_requested");
+      setCurrentStageMessage("Cancellation requested…");
       notify("Cancellation requested.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Cancel failed.", "error");
     }
   };
+
+  const handleRetry = async (targetRun?: BackendRun | null) => {
+    const run = targetRun ?? activeRun;
+    if (!selectedAgentId || !run || isRunning || submitting || retryInFlightRef.current) return;
+    if (!TERMINAL_STATUSES.has(run.status)) return;
+    retryInFlightRef.current = true;
+    setSubmitting(true);
+    setRunError(null);
+    setRunErrorCode(null);
+    try {
+      const created = await runsApi.retry(selectedAgentId, run.id);
+      setStreamText("");
+      setToolEvents([]);
+      setActivityEntries([]);
+      setReplayGap(false);
+      setActiveRun(created);
+      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setCurrentStage("queued");
+      setCurrentStageMessage("Retried run queued…");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-${created.id}`,
+          agent_id: selectedAgentId,
+          run_id: created.id,
+          role: "user",
+          content: created.input_text,
+          tool_name: null,
+          tool_call_id: null,
+          created_at: created.created_at,
+        },
+      ]);
+      autoScrollRef.current = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Retry failed.";
+      setRunError(message);
+      notify(message, "error");
+    } finally {
+      retryInFlightRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleSelectRunFromPanel = async (run: BackendRun) => {
+    setActiveRun(run);
+    setRunDurationMs(run.latency_ms);
+    setRunTokens(run.total_tokens);
+    setRunError(run.error_message);
+    setRunErrorCode(run.error_code);
+    setCurrentStage(run.status);
+    setCurrentStageMessage(run.error_message ?? null);
+    try {
+      const logs = await runsApi.activityLogs(selectedAgentId, run.id, 50);
+      setActivityEntries([...logs].reverse().map(mapRunLogToActivity));
+    } catch {
+      setActivityEntries([]);
+    }
+  };
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (msg) =>
+        msg.content.toLowerCase().includes(q) ||
+        msg.role.toLowerCase().includes(q) ||
+        (msg.tool_name?.toLowerCase().includes(q) ?? false),
+    );
+  }, [messages, searchQuery]);
+
+  const toolCount = useMemo(
+    () => messages.filter((m) => m.role === "tool" && (!activeRun || m.run_id === activeRun.id)).length,
+    [messages, activeRun],
+  );
 
   if (agentsRes.state.status === "loading") {
     return (
@@ -218,149 +748,249 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   }
 
   const activeAgent = agentsRes.state.data.find((a) => a.id === selectedAgentId);
-  const agentBadge = activeAgent ? getAgentStateBadge(activeAgent.lifecycle_state) : null;
+  const missingProvider = activeAgent ? !activeAgent.provider_id : false;
+  const canRetryActive =
+    activeRun !== null && TERMINAL_STATUSES.has(activeRun.status) && !isRunning && !submitting;
+  const lastAssistantId = [...filteredMessages].reverse().find((m) => m.role === "assistant")?.id;
 
   return (
-    <div className="page-stack">
-      <div className="toolbar-row">
-        <div className="console-picker">
-          <label htmlFor="console-agent-select" className="field-label">
-            Agent
-          </label>
-          <select
-            id="console-agent-select"
-            className="input"
-            value={selectedAgentId}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              setSelectedAgentId(nextId);
-              onSelectAgent?.(nextId);
-            }}
-          >
-            {agentsRes.state.data.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name} ({agent.model})
-              </option>
-            ))}
-          </select>
-        </div>
+    <div
+      className="chat-app"
+      style={keyboardOffset > 0 ? { paddingBottom: `${keyboardOffset}px` } : undefined}
+    >
+      <ConsoleToolbar
+        agents={agentsRes.state.data}
+        selectedAgentId={selectedAgentId}
+        onSelectAgent={(nextId) => {
+          setSelectedAgentId(nextId);
+          onSelectAgent?.(nextId);
+        }}
+        activeRun={activeRun}
+        currentStage={currentStage}
+        showSearch={showSearch}
+        onToggleSearch={() => {
+          setShowSearch((v) => !v);
+          if (showSearch) setSearchQuery("");
+        }}
+        showRunsPanel={showRunsPanel}
+        onToggleRunsPanel={() => setShowRunsPanel((v) => !v)}
+        showDetails={showDetails}
+        onToggleDetails={() => setShowDetails((v) => !v)}
+        ttsSupported={ttsSupported}
+        autoRead={autoRead}
+        onToggleAutoRead={handleToggleAutoRead}
+        onRefresh={() => selectedAgentId && void loadHistory(selectedAgentId, false)}
+        loadingHistory={loadingHistory}
+      />
 
-        <div className="action-group">
-          {agentBadge ? <StatusBadge label={agentBadge.label} tone={agentBadge.tone} /> : null}
-          {activeRun ? (
-            <StatusBadge
-              label={`Run: ${activeRun.status}`}
-              tone={
-                activeRun.status === "completed"
-                  ? "ok"
-                  : activeRun.status === "failed" || activeRun.status === "timed_out"
-                    ? "error"
-                    : activeRun.status === "running" || activeRun.status === "queued"
-                      ? "warning"
-                      : "muted"
-              }
+      {showSearch ? (
+        <div className="chat-subbar">
+          <div className="search-box chat-search-bar">
+            <SearchIcon />
+            <input
+              type="search"
+              className="input-plain"
+              aria-label="Search messages"
+              placeholder="Filter messages…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
             />
-          ) : null}
-          <StatusBadge
-            label={`WS: ${wsStatus}`}
-            tone={wsStatus === "connected" ? "ok" : wsStatus === "reconnecting" ? "warning" : "muted"}
-          />
+          </div>
         </div>
+      ) : null}
+
+      {showDetails ? (
+        <RunDetails
+          agent={activeAgent}
+          run={activeRun}
+          executionState={executionState}
+          durationMs={runDurationMs}
+          totalTokens={runTokens}
+          toolCount={toolCount}
+          errorCode={runErrorCode}
+          errorMessage={runError}
+        />
+      ) : null}
+
+      {missingProvider ? (
+        <div className="chat-banner chat-banner-warn" role="status">
+          <AlertCircleIcon />
+          <span>No model provider is assigned to this agent. Edit configuration before sending.</span>
+        </div>
+      ) : null}
+
+      {wsStatus === "reconnecting" || wsStatus === "disconnected" ? (
+        <div className="chat-banner chat-banner-muted" role="status">
+          <AlertCircleIcon />
+          <span>
+            {wsStatus === "reconnecting"
+              ? "Reconnecting to live updates…"
+              : "Live updates paused — refresh to sync state."}
+          </span>
+        </div>
+      ) : null}
+
+      {/* Separate screen-reader status announcement (avoids announcing every token delta) */}
+      <div className="sr-only" aria-live="polite" role="status">
+        {currentStage ? `Status: ${currentStage}. ${currentStageMessage ?? ""}` : ""}
       </div>
 
-      {runDurationMs !== null || runTokens !== null ? (
-        <div className="agent-row-meta">
-          {runDurationMs !== null ? <span className="mono">Duration: {runDurationMs} ms</span> : null}
-          {runTokens !== null ? <span className="mono">· Tokens: {runTokens}</span> : null}
-        </div>
-      ) : null}
+      <div className={`chat-stage ${showRunsPanel ? "chat-stage-split" : ""}`}>
+        <div className="chat-thread-col">
+          <div
+            ref={messagesRef}
+            className="chat-scroll"
+            role="log"
+            aria-label="Conversation history"
+            onScroll={handleScroll}
+          >
+            <div className="chat-thread-inner">
+              {loadingHistory && messages.length === 0 ? (
+                <LoadingState label="Loading conversation…" />
+              ) : historyError ? (
+                <ErrorState
+                  message={historyError}
+                  onRetry={() => selectedAgentId && void loadHistory(selectedAgentId, false)}
+                />
+              ) : filteredMessages.length === 0 && !streamText && toolEvents.length === 0 ? (
+                <div className="chat-welcome">
+                  <div className="chat-welcome-icon" aria-hidden="true">
+                    <AgentsIcon width="22" height="22" />
+                  </div>
+                  <h2>{searchQuery ? "No matching messages" : activeAgent?.name ?? "Ready to chat"}</h2>
+                  <p>
+                    {searchQuery
+                      ? "Try another keyword or clear your search filter."
+                      : "Ask a question, request live research, or draft code. Responses stream in real time."}
+                  </p>
+                  {!searchQuery && !missingProvider ? (
+                    <div className="chat-starters">
+                      {PROMPT_STARTERS.map((starter) => (
+                        <button
+                          key={starter}
+                          type="button"
+                          className="chat-starter-chip"
+                          onClick={() => {
+                            setPrompt(starter);
+                            composerRef.current?.focus();
+                          }}
+                        >
+                          {starter}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {filteredMessages.map((msg) => (
+                    <ChatMessage
+                      key={msg.id}
+                      message={msg}
+                      agentName={activeAgent?.name ?? "Assistant"}
+                      isSpeaking={speakingMessageId === msg.id}
+                      onToggleSpeak={
+                        ttsSupported && msg.role === "assistant" && msg.content.trim()
+                          ? () => handleToggleSpeak(msg)
+                          : undefined
+                      }
+                      onRetry={
+                        msg.role === "assistant" && msg.id === lastAssistantId && canRetryActive
+                          ? () => void handleRetry(activeRun)
+                          : undefined
+                      }
+                    />
+                  ))}
 
-      {runError ? (
-        <div className="grouped-card">
-          <div className="state-card state-error" role="alert">
-            <h3>Execution Error</h3>
-            <p>{runError}</p>
+                  {toolEvents.map((item) => (
+                    <div key={item.id} className="chat-turn chat-turn-tool">
+                      <ToolActivityCard item={item} />
+                    </div>
+                  ))}
+
+                  {isRunning || currentStage ? (
+                    <ActivityTimeline
+                      currentStage={currentStage}
+                      currentMessage={currentStageMessage}
+                      isActive={Boolean(isRunning)}
+                      entries={activityEntries}
+                      replayGap={replayGap}
+                    />
+                  ) : null}
+
+                  {streamText ? (
+                    <article className="chat-turn chat-turn-assistant">
+                      <div className="chat-assistant-head">
+                        <span className="chat-assistant-avatar" aria-hidden="true">
+                          <AgentsIcon width="14" height="14" />
+                        </span>
+                        <span className="chat-assistant-name">{activeAgent?.name ?? "Assistant"}</span>
+                      </div>
+                      <div className="chat-assistant-body">
+                        <ChatMarkdown content={streamText} />
+                        <span className="chat-stream-cursor" aria-hidden="true" />
+                      </div>
+                    </article>
+                  ) : null}
+
+                  {runError ? (
+                    <FailurePanel
+                      errorCode={runErrorCode}
+                      errorMessage={runError}
+                      runId={activeRun?.id ?? null}
+                      maxToolSteps={activeAgent?.parameters.max_tool_steps ?? null}
+                      canRetry={canRetryActive}
+                      retrying={submitting}
+                      onRetry={() => void handleRetry(activeRun)}
+                    />
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      ) : null}
 
-      <div className="grouped-card console-card">
-        <div className="console-messages" role="log" aria-live="polite">
-          {loadingMessages ? (
-            <LoadingState label="Loading conversation history…" />
-          ) : messages.length === 0 && !streamText ? (
-            <EmptyState
-              title="No messages yet"
-              description="Send a prompt to stream live output from this agent's configured model provider."
-            />
-          ) : (
-            <>
-              {messages.map((msg) => (
-                <div key={msg.id} className={`console-msg console-msg-${msg.role}`}>
-                  <div className="console-msg-header">
-                    <span className="console-role">
-                      {msg.role}
-                      {msg.tool_name ? ` · ${msg.tool_name}` : ""}
-                    </span>
-                  </div>
-                  <p className="console-msg-body">{msg.content}</p>
-                </div>
-              ))}
-              {toolEvents.map((item) => (
-                <div key={item.id} className="console-msg console-msg-system">
-                  <div className="console-msg-header">
-                    <span className="console-role">
-                      {item.type === "call" ? `Tool Call: ${item.name}` : `Tool Result: ${item.name}`}
-                    </span>
-                  </div>
-                  <p className="console-msg-body mono">{item.summary}</p>
-                </div>
-              ))}
-              {streamText ? (
-                <div className="console-msg console-msg-assistant">
-                  <div className="console-msg-header">
-                    <span className="console-role">assistant</span>
-                    <StatusBadge label="Streaming" tone="warning" />
-                  </div>
-                  <p className="console-msg-body">{streamText}</p>
-                </div>
-              ) : null}
-            </>
-          )}
+          {showJumpToLatest ? (
+            <button
+              type="button"
+              className="chat-jump-btn"
+              onClick={() => scrollToBottom("smooth")}
+              aria-label="Jump to latest message"
+            >
+              <ArrowDownIcon width="14" height="14" />
+              <span>Latest</span>
+            </button>
+          ) : null}
+
+          <ChatComposer
+            value={prompt}
+            onChange={(next) => {
+              setPrompt(next);
+              if (promptError) setPromptError("");
+            }}
+            onSubmit={handleSend}
+            onCancel={() => void handleCancel()}
+            isRunning={Boolean(isRunning)}
+            submitting={submitting}
+            disabled={missingProvider}
+            placeholder={
+              missingProvider
+                ? "Assign a provider to this agent first…"
+                : `Message ${activeAgent?.name ?? "agent"}…`
+            }
+            error={promptError}
+            focusRef={composerRef}
+          />
         </div>
 
-        <form className="console-composer" onSubmit={handleSend} noValidate>
-          <div className="console-input-wrap">
-            <input
-              type="text"
-              className="input"
-              aria-label="Prompt message"
-              placeholder="Send a prompt to this agent…"
-              value={prompt}
-              onChange={(e) => {
-                setPrompt(e.target.value);
-                if (promptError) setPromptError("");
-              }}
-              disabled={isRunning}
-            />
-            {promptError ? (
-              <p className="field-error" role="alert">
-                {promptError}
-              </p>
-            ) : null}
-          </div>
-          {isRunning ? (
-            <button type="button" className="btn btn-danger" onClick={handleCancel}>
-              <StopIcon />
-              <span>Cancel</span>
-            </button>
-          ) : (
-            <button type="submit" className="btn btn-primary">
-              <SendIcon />
-              <span>Send</span>
-            </button>
-          )}
-        </form>
+        {showRunsPanel ? (
+          <RunsPanel
+            runs={runs}
+            activeRunId={activeRun?.id ?? null}
+            onSelectRun={handleSelectRunFromPanel}
+            onRetryRun={(run) => void handleRetry(run)}
+            disableRetry={Boolean(isRunning || submitting)}
+          />
+        ) : null}
       </div>
     </div>
   );

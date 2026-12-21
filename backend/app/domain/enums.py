@@ -23,6 +23,9 @@ class ProviderType(StrEnum):
     GEMINI = "gemini"
     OPENROUTER = "openrouter"
     DEEPSEEK = "deepseek"
+    ANTHROPIC = "anthropic"
+    OPENCODE = "opencode"
+    CUSTOM = "custom"
     LLAMACPP = "llamacpp"
 
 

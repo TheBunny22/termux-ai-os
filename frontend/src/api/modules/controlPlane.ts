@@ -10,6 +10,7 @@ import type {
   PluginRecord,
   ProviderConfig,
   ProviderInput,
+  ProviderOptions,
   ProviderType,
   RestartPolicy,
   RuntimeSettings,
@@ -84,6 +85,7 @@ interface BackendProvider {
   base_url: string;
   default_model: string | null;
   enabled: boolean;
+  options?: ProviderOptions;
   has_secret: boolean;
   masked_hint: string | null;
   last_test_status: "untested" | "ok" | "error";
@@ -145,6 +147,7 @@ export interface BackendTool {
   source_id: string | null;
   name: string;
   description: string;
+  permission_scope: string;
   risk_level: "low" | "medium" | "high";
   enabled: boolean;
   timeout_sec: number;
@@ -249,7 +252,11 @@ const mapProvider = (p: BackendProvider): ProviderConfig => ({
   lastTestLatencyMs: null,
   lastTestError: p.last_test_error,
   planned: p.provider_type === "llamacpp",
-  models: p.default_model ? [p.default_model] : [],
+  options: p.options ?? {},
+  models: [
+    ...(p.default_model ? [p.default_model] : []),
+    ...((p.options?.manual_models ?? []).map((m) => m.id)),
+  ],
   updatedAt: p.updated_at,
 });
 
@@ -381,6 +388,9 @@ export interface BackendModelInfo {
   name: string;
   provider_type: ProviderType;
   context_window: number | null;
+  source?: "discovered" | "manual";
+  supports_streaming?: boolean | null;
+  supports_tools?: boolean | null;
 }
 
 export interface BackendProviderTestResult {
@@ -389,6 +399,7 @@ export interface BackendProviderTestResult {
   latency_ms: number;
   message: string;
   model_count: number | null;
+  inference_verified?: boolean;
 }
 
 export const providersApi = {
@@ -401,6 +412,19 @@ export const providersApi = {
         base_url: input.baseUrl,
         default_model: input.defaultModel || null,
         enabled: input.enabled,
+        options: input.options ?? {},
+      }),
+    ),
+  update: async (id: string, input: Partial<ProviderInput>) =>
+    mapProvider(
+      await apiPatch<BackendProvider>(`/api/v1/providers/${id}`, {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.baseUrl !== undefined ? { base_url: input.baseUrl } : {}),
+        ...(input.defaultModel !== undefined
+          ? { default_model: input.defaultModel || null }
+          : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.options !== undefined ? { options: input.options } : {}),
       }),
     ),
   setSecret: async (id: string, apiKey: string) =>
@@ -408,7 +432,11 @@ export const providersApi = {
       await apiPut<BackendProvider>(`/api/v1/providers/${id}/secret`, { api_key: apiKey }),
     ),
   deleteSecret: (id: string) => apiDelete<void>(`/api/v1/providers/${id}/secret`),
-  test: (id: string) => apiPost<BackendProviderTestResult>(`/api/v1/providers/${id}/test`),
+  test: (id: string, opts?: { verifyInference?: boolean; model?: string }) =>
+    apiPost<BackendProviderTestResult>(`/api/v1/providers/${id}/test`, {
+      verify_inference: Boolean(opts?.verifyInference),
+      model: opts?.model || null,
+    }),
   listModels: (id: string) => apiGet<BackendModelInfo[]>(`/api/v1/providers/${id}/models`),
   remove: (id: string) => apiDelete<void>(`/api/v1/providers/${id}`),
 };
@@ -441,6 +469,19 @@ export interface BackendMessage {
   content: string;
   tool_name: string | null;
   tool_call_id: string | null;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface BackendRunLog {
+  id: number;
+  level: LogEntry["level"];
+  category: string;
+  agent_id: string | null;
+  run_id: string | null;
+  source: string;
+  message: string;
+  payload: Record<string, unknown>;
   created_at: string;
 }
 
@@ -448,9 +489,18 @@ export const runsApi = {
   create: (agentId: string, inputText: string) =>
     apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs`, { input_text: inputText }),
   list: (agentId: string) => apiGet<BackendRun[]>(`/api/v1/agents/${agentId}/runs`),
+  get: (agentId: string, runId: string) =>
+    apiGet<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}`),
   cancel: (agentId: string, runId: string) =>
     apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}/cancel`),
+  retry: (agentId: string, runId: string) =>
+    apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}/retry`),
   messages: (agentId: string) => apiGet<BackendMessage[]>(`/api/v1/agents/${agentId}/messages`),
+  activityLogs: (agentId: string, runId?: string, limit = 100) => {
+    const params = new URLSearchParams({ category: "run", limit: String(limit) });
+    if (runId) params.set("run_id", runId);
+    return apiGet<BackendRunLog[]>(`/api/v1/agents/${agentId}/logs?${params.toString()}`);
+  },
 };
 
 export const extensionsApi = {

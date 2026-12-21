@@ -54,6 +54,20 @@ class Settings(BaseSettings):
     login_max_attempts: int = Field(default=5, ge=3, le=20)
     allow_private_urls: bool = False
 
+    # Inbound MCP server (disabled by default; read-only Tier 1 tools only)
+    mcp_server_enabled: bool = False
+    mcp_rate_limit_per_min: int = Field(default=60, ge=5, le=600)
+    mcp_allowed_origins: str = ""
+    mcp_tool_timeout_sec: float = Field(default=15.0, ge=1.0, le=60.0)
+
+    # Public web research tools (read-only, SSRF-guarded)
+    web_search_provider: Literal["duckduckgo", "tavily", "brave", "searxng"] = "duckduckgo"
+    web_search_api_key: str | None = None
+    web_search_base_url: str | None = None
+    web_search_timeout_sec: float = Field(default=20.0, ge=2.0, le=60.0)
+    web_search_rate_limit_per_min: int = Field(default=20, ge=1, le=120)
+    github_token: str | None = None
+
     @field_validator("host")
     @classmethod
     def validate_host(cls, value: str) -> str:
@@ -112,6 +126,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def mcp_allowed_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.mcp_allowed_origins.split(",") if origin.strip()]
 
     @property
     def is_loopback(self) -> bool:

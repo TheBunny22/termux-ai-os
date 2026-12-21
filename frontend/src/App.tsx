@@ -31,7 +31,7 @@ function getHeaderMeta(route: RouteMatch): {
     case "agents":
       return {
         title: "Agent Manager",
-        subtitle: "SQLite agent registry & configuration (runtime execution: M5)",
+        subtitle: "Agent registry, supervision lifecycle & workspace configuration",
         activeNavId: "agents",
       };
     case "agent-new":

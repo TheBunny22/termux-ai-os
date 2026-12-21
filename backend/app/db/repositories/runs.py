@@ -58,11 +58,33 @@ class RunRepository:
         )
         return int(row["cnt"]) if row else 0
 
-    def mark_running(self, run_id: str) -> None:
-        self._db.execute(
-            "UPDATE agent_runs SET status = 'running', started_at = ? WHERE id = ?;",
-            (utc_now_iso(), run_id),
-        )
+    def mark_running(self, run_id: str) -> bool:
+        with self._db.write() as conn:
+            cur = conn.execute(
+                """
+                UPDATE agent_runs SET status = 'running', started_at = ?
+                WHERE id = ? AND status = 'queued';
+                """,
+                (utc_now_iso(), run_id),
+            )
+            return cur.rowcount > 0
+
+    def reconcile_orphaned_runs(self) -> int:
+        """Mark stale queued/running rows from an abrupt shutdown as failed."""
+        now = utc_now_iso()
+        with self._db.write() as conn:
+            cur = conn.execute(
+                """
+                UPDATE agent_runs
+                SET status = 'failed',
+                    error_code = 'CONTROL_PLANE_RESTART',
+                    error_message = 'Control plane restarted while this run was active.',
+                    completed_at = ?
+                WHERE status IN ('queued', 'running');
+                """,
+                (now,),
+            )
+            return cur.rowcount
 
     def request_cancel(self, run_id: str) -> bool:
         with self._db.write() as conn:
@@ -91,28 +113,31 @@ class RunRepository:
         latency_ms: int,
         error_code: str | None = None,
         error_message: str | None = None,
-    ) -> None:
-        self._db.execute(
-            """
-            UPDATE agent_runs
-            SET status = ?, output_text = ?, prompt_tokens = ?, completion_tokens = ?,
-                total_tokens = ?, latency_ms = ?, error_code = ?, error_message = ?,
-                completed_at = ?
-            WHERE id = ?;
-            """,
-            (
-                status,
-                redact_text(output_text) if output_text is not None else None,
-                prompt_tokens,
-                completion_tokens,
-                total_tokens,
-                latency_ms,
-                error_code,
-                redact_text(error_message) if error_message else None,
-                utc_now_iso(),
-                run_id,
-            ),
-        )
+    ) -> bool:
+        """Transition an active run to a terminal status (never overwrites terminal state)."""
+        with self._db.write() as conn:
+            cur = conn.execute(
+                """
+                UPDATE agent_runs
+                SET status = ?, output_text = ?, prompt_tokens = ?, completion_tokens = ?,
+                    total_tokens = ?, latency_ms = ?, error_code = ?, error_message = ?,
+                    completed_at = ?
+                WHERE id = ? AND status IN ('queued', 'running');
+                """,
+                (
+                    status,
+                    redact_text(output_text) if output_text is not None else None,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    latency_ms,
+                    error_code,
+                    redact_text(error_message) if error_message else None,
+                    utc_now_iso(),
+                    run_id,
+                ),
+            )
+            return cur.rowcount > 0
 
     def append_message(
         self,

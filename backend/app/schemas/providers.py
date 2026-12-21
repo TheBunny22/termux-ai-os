@@ -1,4 +1,4 @@
-"""Pydantic schemas for provider metadata and write-only secret rotation."""
+"""Pydantic schemas for provider metadata, manual models, and write-only secret rotation."""
 
 from __future__ import annotations
 
@@ -7,6 +7,21 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.domain.enums import ProviderType
+
+CustomProtocol = Literal["openai_compatible", "anthropic_compatible"]
+AuthMode = Literal["bearer", "x_api_key", "basic", "none"]
+
+
+class CustomModelSpec(BaseModel):
+    """Manually registered model entry stored under provider options_json."""
+
+    id: str = Field(min_length=1, max_length=160)
+    name: str = Field(default="", max_length=160)
+    context_window: int | None = Field(default=None, ge=256, le=4_000_000)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=256_000)
+    supports_streaming: bool = True
+    supports_tools: bool = False
+    enabled: bool = True
 
 
 class ProviderCreateRequest(BaseModel):
@@ -27,7 +42,12 @@ class ProviderUpdateRequest(BaseModel):
 
 
 class ProviderSecretWriteRequest(BaseModel):
-    api_key: str = Field(min_length=8, max_length=512)
+    api_key: str = Field(min_length=4, max_length=512)
+
+
+class ProviderTestRequest(BaseModel):
+    verify_inference: bool = False
+    model: str | None = Field(default=None, max_length=160)
 
 
 class ProviderResponse(BaseModel):
@@ -55,6 +75,9 @@ class ModelInfoResponse(BaseModel):
     name: str
     provider_type: ProviderType
     context_window: int | None = None
+    source: Literal["discovered", "manual"] = "discovered"
+    supports_streaming: bool | None = None
+    supports_tools: bool | None = None
 
 
 class ProviderTestResponse(BaseModel):
@@ -63,3 +86,4 @@ class ProviderTestResponse(BaseModel):
     latency_ms: int
     message: str
     model_count: int | None = None
+    inference_verified: bool = False

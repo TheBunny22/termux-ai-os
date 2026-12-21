@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Any, Literal
 
 from app.config import Settings
 from app.db.repositories.providers import ProviderRepository
@@ -16,10 +17,15 @@ from app.providers.base import (
     ChatMessage,
     CompletionRequest,
     CompletionResponse,
+    ProviderAdapter,
     StreamChunk,
+    ToolSpec,
 )
+from app.providers.custom_adapter import build_custom_adapter, sanitize_custom_headers
+from app.providers.opencode_adapter import OpenCodeAdapter
 from app.providers.registry import ProviderRegistry, create_default_provider_registry
 from app.schemas.providers import (
+    CustomModelSpec,
     ModelInfoResponse,
     ProviderCreateRequest,
     ProviderResponse,
@@ -32,6 +38,97 @@ from app.security.redaction import redact_text
 from app.security.url_guard import validate_outbound_url
 from app.security.vault import SecretVault
 from app.services.principal import Principal
+
+
+def _sanitize_options(raw: dict[str, Any], provider_type: ProviderType) -> dict[str, Any]:
+    """Validate and strip forbidden fields from provider options_json (never stores secrets)."""
+    cleaned: dict[str, Any] = {}
+    if provider_type == ProviderType.CUSTOM:
+        proto = str(raw.get("protocol", "openai_compatible")).strip().lower()
+        cleaned["protocol"] = (
+            proto if proto in ("openai_compatible", "anthropic_compatible") else "openai_compatible"
+        )
+    if provider_type in (ProviderType.CUSTOM, ProviderType.OPENCODE):
+        default_auth = "basic" if provider_type == ProviderType.OPENCODE else "bearer"
+        auth_mode = str(raw.get("auth_mode", default_auth)).strip().lower()
+        cleaned["auth_mode"] = (
+            auth_mode if auth_mode in ("bearer", "x_api_key", "basic", "none") else default_auth
+        )
+        cleaned["allow_loopback_http"] = bool(
+            raw.get("allow_loopback_http", provider_type == ProviderType.OPENCODE)
+        )
+        if provider_type == ProviderType.OPENCODE:
+            username = str(raw.get("username", "opencode")).strip()[:64]
+            cleaned["username"] = username or "opencode"
+        headers = sanitize_custom_headers(raw.get("custom_headers"))
+        if headers:
+            cleaned["custom_headers"] = headers
+
+    raw_models = raw.get("manual_models")
+    if isinstance(raw_models, list):
+        validated: list[dict[str, Any]] = []
+        for entry in raw_models[:100]:
+            if isinstance(entry, dict):
+                validated.append(CustomModelSpec.model_validate(entry).model_dump())
+        cleaned["manual_models"] = validated
+    return cleaned
+
+
+def _manual_models_from_options(
+    options: dict[str, Any], provider_type: ProviderType
+) -> list[ModelInfoResponse]:
+    raw_models = options.get("manual_models")
+    if not isinstance(raw_models, list):
+        return []
+    out: list[ModelInfoResponse] = []
+    for entry in raw_models:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        if entry.get("enabled") is False:
+            continue
+        mid = str(entry["id"])
+        out.append(
+            ModelInfoResponse(
+                id=mid,
+                name=str(entry.get("name") or mid),
+                provider_type=provider_type,
+                context_window=(
+                    int(entry["context_window"])
+                    if isinstance(entry.get("context_window"), int)
+                    else None
+                ),
+                source="manual",
+                supports_streaming=(
+                    bool(entry["supports_streaming"])
+                    if isinstance(entry.get("supports_streaming"), bool)
+                    else None
+                ),
+                supports_tools=(
+                    bool(entry["supports_tools"])
+                    if isinstance(entry.get("supports_tools"), bool)
+                    else None
+                ),
+            )
+        )
+    return out
+
+
+def _allows_loopback_http(provider_type: ProviderType, options: dict[str, Any]) -> bool:
+    if provider_type == ProviderType.LLAMACPP:
+        return True
+    if provider_type in (ProviderType.OPENCODE, ProviderType.CUSTOM):
+        return bool(options.get("allow_loopback_http", provider_type == ProviderType.OPENCODE))
+    return False
+
+
+def _secret_is_optional(provider_type: ProviderType, options: dict[str, Any]) -> bool:
+    if provider_type == ProviderType.LLAMACPP:
+        return True
+    if provider_type == ProviderType.OPENCODE:
+        return True
+    if provider_type == ProviderType.CUSTOM:
+        return str(options.get("auth_mode", "bearer")).lower() == "none"
+    return False
 
 
 def _provider_from_row(row: sqlite3.Row) -> ProviderResponse:
@@ -80,6 +177,33 @@ class ProviderService:
     def registry(self) -> ProviderRegistry:
         return self._registry
 
+    def _adapter_for(self, provider_type: ProviderType, options: dict[str, Any]) -> ProviderAdapter:
+        if provider_type == ProviderType.CUSTOM:
+            return build_custom_adapter(options, allow_private=self._settings.allow_private_urls)
+        if provider_type == ProviderType.OPENCODE:
+            return OpenCodeAdapter(
+                auth_mode=str(options.get("auth_mode", "basic")),
+                username=str(options.get("username", "opencode")),
+                extra_headers=sanitize_custom_headers(options.get("custom_headers")),
+                allow_loopback_http=_allows_loopback_http(provider_type, options),
+                allow_private=self._settings.allow_private_urls,
+            )
+        return self._registry.get(provider_type)
+
+    def _resolve_api_key(
+        self, provider_id: str, provider_type: ProviderType, options: dict[str, Any]
+    ) -> str:
+        if _secret_is_optional(provider_type, options):
+            secret_row = self._repo.get_encrypted_secret(provider_id)
+            if not secret_row:
+                return ""
+            return self._vault.decrypt(
+                bytes(secret_row["ciphertext"]),
+                bytes(secret_row["nonce"]),
+                provider_id,
+            )
+        return self._decrypt_key(provider_id)
+
     def _decrypt_key(self, provider_id: str) -> str:
         secret_row = self._repo.get_encrypted_secret(provider_id)
         if not secret_row:
@@ -113,9 +237,10 @@ class ProviderService:
         require_role(principal.role, UserRole.ADMIN)
         if self._repo.get_by_name(payload.name.strip()):
             raise conflict(f"Provider named '{payload.name.strip()}' already exists.")
+        safe_options = _sanitize_options(payload.options, payload.provider_type)
         safe_url = validate_outbound_url(
             payload.base_url,
-            allow_loopback_http=(payload.provider_type == ProviderType.LLAMACPP),
+            allow_loopback_http=_allows_loopback_http(payload.provider_type, safe_options),
             allow_private=self._settings.allow_private_urls,
             resolve_dns=True,
         )
@@ -125,7 +250,7 @@ class ProviderService:
             base_url=safe_url,
             default_model=payload.default_model.strip() if payload.default_model else None,
             enabled=payload.enabled,
-            options=payload.options,
+            options=safe_options,
         )
         result = _provider_from_row(row)
         self._system.append_audit(
@@ -156,10 +281,16 @@ class ProviderService:
         if new_name != str(existing["name"]) and self._repo.get_by_name(new_name):
             raise conflict(f"Provider named '{new_name}' already exists.")
 
+        merged_options = _sanitize_options(
+            payload.options
+            if payload.options is not None
+            else dict(json.loads(str(existing["options_json"]))),
+            provider_type,
+        )
         new_url = (
             validate_outbound_url(
                 payload.base_url,
-                allow_loopback_http=(provider_type == ProviderType.LLAMACPP),
+                allow_loopback_http=_allows_loopback_http(provider_type, merged_options),
                 allow_private=self._settings.allow_private_urls,
                 resolve_dns=True,
             )
@@ -176,11 +307,7 @@ class ProviderService:
                 else (str(existing["default_model"]) if existing["default_model"] else None)
             ),
             enabled=payload.enabled if payload.enabled is not None else bool(existing["enabled"]),
-            options=(
-                payload.options
-                if payload.options is not None
-                else dict(json.loads(str(existing["options_json"])))
-            ),
+            options=merged_options,
         )
         assert row is not None
         self._system.append_audit(
@@ -264,6 +391,9 @@ class ProviderService:
         self,
         principal: Principal,
         provider_id: str,
+        *,
+        verify_inference: bool = False,
+        model: str | None = None,
     ) -> ProviderTestResponse:
         require_role(principal.role, UserRole.OPERATOR)
         row = self._repo.get_provider(provider_id)
@@ -271,39 +401,76 @@ class ProviderService:
             raise not_found("Provider not found.")
 
         provider_type = ProviderType(str(row["provider_type"]))
-        adapter = self._registry.get(provider_type)
-        api_key = ""
-        if provider_type != ProviderType.LLAMACPP:
-            try:
-                api_key = self._decrypt_key(provider_id)
-            except AppError as exc:
-                self._repo.update_test_result(provider_id, status="error", error=exc.message)
-                return ProviderTestResponse(
-                    provider_id=provider_id,
-                    status="error",
-                    latency_ms=0,
-                    message=exc.message,
-                )
+        options = dict(json.loads(str(row["options_json"])))
+        adapter = self._adapter_for(provider_type, options)
+        try:
+            api_key = self._resolve_api_key(provider_id, provider_type, options)
+        except AppError as exc:
+            self._repo.update_test_result(provider_id, status="error", error=exc.message)
+            return ProviderTestResponse(
+                provider_id=provider_id,
+                status="error",
+                latency_ms=0,
+                message=exc.message,
+                inference_verified=False,
+            )
 
+        started = time.monotonic()
         result = await adapter.test_connection(
             base_url=str(row["base_url"]),
             api_key=api_key,
         )
-        safe_msg = redact_text(result.message, extra_secrets=(api_key,))
+        inference_verified = False
+        safe_msg = redact_text(result.message, extra_secrets=(api_key,) if api_key else ())
+        status = result.status
+        latency_ms = result.latency_ms
+
+        target_model = (
+            (model or "").strip()
+            or (str(row["default_model"]).strip() if row["default_model"] else "")
+        )
+        if verify_inference and status == "ok" and target_model:
+            try:
+                inf = await adapter.complete(
+                    CompletionRequest(
+                        model=target_model,
+                        messages=[ChatMessage(role="user", content="Reply with OK")],
+                        temperature=0.0,
+                        max_tokens=16,
+                        timeout_sec=20.0,
+                    ),
+                    base_url=str(row["base_url"]),
+                    api_key=api_key,
+                )
+                inference_verified = True
+                latency_ms = int((time.monotonic() - started) * 1000)
+                safe_msg = f"Connection & inference verified on '{inf.model}'."
+            except AppError as exc:
+                status = "error"
+                latency_ms = int((time.monotonic() - started) * 1000)
+                safe_msg = redact_text(
+                    f"Connected, but inference test failed: {exc.message}",
+                    extra_secrets=(api_key,) if api_key else (),
+                )
+
         self._repo.update_test_result(
             provider_id,
-            status=result.status,
-            error=None if result.status == "ok" else safe_msg,
+            status=status,
+            error=None if status == "ok" else safe_msg,
         )
         self._system.append_log(
-            level="info" if result.status == "ok" else "warning",
+            level="info" if status == "ok" else "warning",
             category="provider",
             source="provider.gateway",
             message=(
                 f"Provider probe '{row['name']}' ({provider_type.value}): "
-                f"{result.status} in {result.latency_ms}ms."
+                f"{status} in {latency_ms}ms."
             ),
-            payload={"provider_id": provider_id, "latency_ms": result.latency_ms},
+            payload={
+                "provider_id": provider_id,
+                "latency_ms": latency_ms,
+                "inference_verified": inference_verified,
+            },
         )
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
@@ -311,16 +478,17 @@ class ProviderService:
             action="provider.tested",
             target_type="provider",
             target_id=provider_id,
-            outcome="success" if result.status == "ok" else "failure",
+            outcome="success" if status == "ok" else "failure",
             request_id=principal.request_id,
             ip_address=principal.ip_address,
         )
         return ProviderTestResponse(
             provider_id=provider_id,
-            status=result.status,
-            latency_ms=result.latency_ms,
+            status=status,
+            latency_ms=latency_ms,
             message=safe_msg,
             model_count=result.model_count,
+            inference_verified=inference_verified,
         )
 
     async def list_models(
@@ -334,17 +502,34 @@ class ProviderService:
             raise not_found("Provider not found.")
 
         provider_type = ProviderType(str(row["provider_type"]))
-        adapter = self._registry.get(provider_type)
-        api_key = "" if provider_type == ProviderType.LLAMACPP else self._decrypt_key(provider_id)
-        models = await adapter.list_models(base_url=str(row["base_url"]), api_key=api_key)
+        options = dict(json.loads(str(row["options_json"])))
+        manual = _manual_models_from_options(options, provider_type)
+        adapter = self._adapter_for(provider_type, options)
+        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        try:
+            discovered_raw = await adapter.list_models(
+                base_url=str(row["base_url"]),
+                api_key=api_key,
+            )
+            discovered = [
+                ModelInfoResponse.model_validate({**m.model_dump(), "source": "discovered"})
+                for m in discovered_raw
+            ]
+        except AppError:
+            if manual:
+                return manual
+            raise
+
+        seen_ids = {m.id for m in manual}
+        merged = [*manual, *(m for m in discovered if m.id not in seen_ids)]
         self._system.append_log(
             level="info",
             category="provider",
             source="provider.gateway",
-            message=f"Discovered {len(models)} model(s) from '{row['name']}'.",
-            payload={"provider_id": provider_id, "model_count": len(models)},
+            message=f"Discovered {len(merged)} model(s) from '{row['name']}'.",
+            payload={"provider_id": provider_id, "model_count": len(merged)},
         )
-        return [ModelInfoResponse.model_validate(m.model_dump()) for m in models]
+        return merged
 
     async def complete_with_provider(
         self,
@@ -364,8 +549,9 @@ class ProviderService:
             raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
 
         provider_type = ProviderType(str(row["provider_type"]))
-        adapter = self._registry.get(provider_type)
-        api_key = "" if provider_type == ProviderType.LLAMACPP else self._decrypt_key(provider_id)
+        options = dict(json.loads(str(row["options_json"])))
+        adapter = self._adapter_for(provider_type, options)
+        api_key = self._resolve_api_key(provider_id, provider_type, options)
         req = CompletionRequest(
             model=model,
             messages=messages,
@@ -400,18 +586,25 @@ class ProviderService:
         messages: list[ChatMessage],
         temperature: float,
         max_tokens: int,
+        timeout_sec: float = 120.0,
+        tools: list[ToolSpec] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         row = self._repo.get_provider(provider_id)
         if not row:
             raise not_found("Referenced provider not found.")
+        if not bool(row["enabled"]):
+            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
         provider_type = ProviderType(str(row["provider_type"]))
-        adapter = self._registry.get(provider_type)
-        api_key = "" if provider_type == ProviderType.LLAMACPP else self._decrypt_key(provider_id)
+        options = dict(json.loads(str(row["options_json"])))
+        adapter = self._adapter_for(provider_type, options)
+        api_key = self._resolve_api_key(provider_id, provider_type, options)
         req = CompletionRequest(
             model=model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
+            timeout_sec=max(1.0, min(300.0, timeout_sec)),
+            tools=tools or None,
         )
         async for chunk in adapter.stream(req, base_url=str(row["base_url"]), api_key=api_key):
             yield chunk

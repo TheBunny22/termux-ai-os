@@ -170,6 +170,7 @@ class SystemService:
         level: str | None = None,
         category: str | None = None,
         agent_id: str | None = None,
+        run_id: str | None = None,
         query: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
@@ -179,6 +180,7 @@ class SystemService:
             level=level,
             category=category,
             agent_id=agent_id,
+            run_id=run_id,
             query=query,
             before_id=before_id,
             limit=limit,
@@ -196,6 +198,29 @@ class SystemService:
         require_role(principal.role, UserRole.ADMIN)
         rows = self._system.query_audit(action=action, before_id=before_id, limit=limit)
         return [_audit_from_row(r) for r in rows]
+
+    def record_audit(
+        self,
+        principal: Principal,
+        *,
+        action: str,
+        target_type: str,
+        target_id: str | None,
+        outcome: str,
+        metadata: dict[str, object] | None = None,
+    ) -> None:
+        """Record a transport-level audit entry without exposing the repository layer."""
+        self._system.append_audit(
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            outcome=outcome,
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+            metadata=metadata,
+        )
 
     def get_settings(self, principal: Principal) -> SystemSettingsResponse:
         require_role(principal.role, UserRole.VIEWER)

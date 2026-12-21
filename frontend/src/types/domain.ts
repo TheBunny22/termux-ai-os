@@ -11,7 +11,34 @@ export type AgentLifecycleState =
 
 export type RestartPolicy = "never" | "on_failure" | "always";
 
-export type ProviderType = "openai" | "gemini" | "openrouter" | "deepseek" | "llamacpp";
+export type ProviderType =
+  | "openai"
+  | "gemini"
+  | "openrouter"
+  | "deepseek"
+  | "anthropic"
+  | "opencode"
+  | "custom"
+  | "llamacpp";
+
+export interface CustomModelEntry {
+  id: string;
+  name: string;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  supports_streaming?: boolean;
+  supports_tools?: boolean;
+  enabled?: boolean;
+}
+
+export interface ProviderOptions {
+  protocol?: "openai_compatible" | "anthropic_compatible";
+  auth_mode?: "bearer" | "x_api_key" | "basic" | "none";
+  username?: string;
+  allow_loopback_http?: boolean;
+  custom_headers?: Record<string, string>;
+  manual_models?: CustomModelEntry[];
+}
 
 export type LogLevel = "debug" | "info" | "warning" | "error" | "critical";
 
@@ -93,6 +120,7 @@ export interface ProviderConfig {
   lastTestLatencyMs: number | null;
   lastTestError: string | null;
   planned?: boolean;
+  options?: ProviderOptions;
   models: string[];
   updatedAt: string;
 }
@@ -103,6 +131,7 @@ export interface ProviderInput {
   baseUrl: string;
   defaultModel: string;
   enabled: boolean;
+  options?: ProviderOptions;
 }
 
 export interface PluginRecord {

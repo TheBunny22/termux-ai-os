@@ -10,6 +10,7 @@ from app.schemas.providers import (
     ProviderCreateRequest,
     ProviderResponse,
     ProviderSecretWriteRequest,
+    ProviderTestRequest,
     ProviderTestResponse,
     ProviderUpdateRequest,
 )
@@ -95,10 +96,16 @@ async def delete_provider_secret(
 async def test_provider(
     request: Request,
     provider_id: str,
+    payload: ProviderTestRequest | None = None,
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("providers:read")),
 ) -> ProviderTestResponse:
-    return await get_provider_service(request).test_provider(principal, provider_id)
+    return await get_provider_service(request).test_provider(
+        principal,
+        provider_id,
+        verify_inference=bool(payload.verify_inference) if payload else False,
+        model=payload.model if payload else None,
+    )
 
 
 @router.get("/{provider_id}/models", response_model=list[ModelInfoResponse])

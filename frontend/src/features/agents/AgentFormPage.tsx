@@ -313,7 +313,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
                 <option value="">None (assign later)</option>
                 {availableProviders.map((provider) => (
                   <option key={provider.id} value={provider.id}>
-                    {provider.name} ({provider.providerType})
+                    {provider.name} ({provider.providerType}){provider.enabled ? "" : " — disabled"}
                   </option>
                 ))}
               </select>

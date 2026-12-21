@@ -10,7 +10,7 @@ import pytest
 
 from app.domain.enums import ProviderType
 from app.domain.errors import AppError
-from app.providers.base import ChatMessage, CompletionRequest
+from app.providers.base import ChatMessage, CompletionRequest, ToolSpec
 from app.providers.deepseek_adapter import DeepSeekAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.llamacpp_adapter import LlamaCppAdapter
@@ -213,6 +213,104 @@ async def test_llamacpp_adapter_is_clean_extensible_stub() -> None:
     with pytest.raises(AppError) as exc_info:
         await adapter.list_models(base_url="http://127.0.0.1:8081/v1", api_key="")
     assert exc_info.value.status_code == 501
+
+
+async def test_stream_timeout_and_empty_http_error_are_descriptive() -> None:
+    def raise_timeout(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("")
+
+    def raise_connect(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("")
+
+    req = CompletionRequest(
+        model="gemini-3.5-flash",
+        messages=[ChatMessage(role="user", content="Hi")],
+        timeout_sec=12.0,
+    )
+    assert CompletionRequest(
+        model="gemini-3.5-flash",
+        messages=[ChatMessage(role="user", content="Hi")],
+    ).timeout_sec == 120.0
+
+    for adapter, base in (
+        (GeminiAdapter(transport=httpx.MockTransport(raise_timeout)), "https://generativelanguage.googleapis.com"),
+        (OpenAIAdapter(transport=httpx.MockTransport(raise_timeout)), "https://api.openai.com/v1"),
+    ):
+        chunks = [c async for c in adapter.stream(req, base_url=base, api_key="k")]
+        assert len(chunks) == 1
+        assert chunks[0].type == "error"
+        assert chunks[0].error_code == "PROVIDER_TIMEOUT"
+        assert chunks[0].error_message == "Provider request timed out after 12s."
+
+    for adapter, base in (
+        (GeminiAdapter(transport=httpx.MockTransport(raise_connect)), "https://generativelanguage.googleapis.com"),
+        (OpenAIAdapter(transport=httpx.MockTransport(raise_connect)), "https://api.openai.com/v1"),
+    ):
+        chunks = [c async for c in adapter.stream(req, base_url=base, api_key="k")]
+        assert chunks[0].type == "error"
+        assert chunks[0].error_message == "ConnectError"
+
+
+async def test_gemini_and_openai_tool_call_streaming() -> None:
+    def gemini_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["tools"][0]["functionDeclarations"][0]["name"] == "web_search"
+        sse = (
+            'data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"web_search",'
+            '"args":{"query":"AI news"}},"thoughtSignature":"sig-abc"}]},'
+            '"finishReason":"STOP"}]}\n\n'
+        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=sse)
+
+    def openai_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["tools"][0]["function"]["name"] == "web_search"
+        sse = (
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+            '"function":{"name":"web_search","arguments":"{\\"query\\": "}}]}}]}\n\n'
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            '"function":{"arguments":"\\"AI news\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=sse)
+
+    req = CompletionRequest(
+        model="test-model",
+        messages=[ChatMessage(role="user", content="search")],
+        tools=[
+            ToolSpec(
+                name="web_search",
+                description="Search web",
+                input_schema={
+                    "type": "object",
+                    "required": ["query"],
+                    "properties": {"query": {"type": "string"}},
+                },
+            )
+        ],
+    )
+    g_chunks = [
+        c
+        async for c in GeminiAdapter(transport=httpx.MockTransport(gemini_handler)).stream(
+            req, base_url="https://generativelanguage.googleapis.com", api_key="k"
+        )
+    ]
+    g_tcs = [c.tool_call for c in g_chunks if c.type == "tool_call" and c.tool_call]
+    assert len(g_tcs) == 1
+    assert g_tcs[0].name == "web_search"
+    assert g_tcs[0].arguments == {"query": "AI news"}
+    assert g_tcs[0].metadata.get("thought_signature") == "sig-abc"
+
+    o_chunks = [
+        c
+        async for c in OpenAIAdapter(transport=httpx.MockTransport(openai_handler)).stream(
+            req, base_url="https://api.openai.com/v1", api_key="k"
+        )
+    ]
+    o_tcs = [c.tool_call for c in o_chunks if c.type == "tool_call" and c.tool_call]
+    assert len(o_tcs) == 1
+    assert o_tcs[0].id == "call_1"
+    assert o_tcs[0].arguments == {"query": "AI news"}
 
 
 @pytest.mark.skipif(

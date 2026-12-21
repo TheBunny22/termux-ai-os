@@ -57,3 +57,8 @@ export function useWebSocketEvents(
     };
   }, [client, key, handler]);
 }
+
+export function useWebSocketReconnect(handler: () => void): void {
+  const { client } = useContext(WebSocketContext);
+  useEffect(() => client.onReconnect(handler), [client, handler]);
+}

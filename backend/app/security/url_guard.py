@@ -25,10 +25,11 @@ def validate_outbound_url(
     url: str,
     *,
     allow_loopback_http: bool = False,
+    allow_public_http: bool = False,
     allow_private: bool = False,
     resolve_dns: bool = False,
 ) -> str:
-    """Validate provider/MCP URLs against scheme and IP SSRF rules."""
+    """Validate provider/MCP/research URLs against scheme and IP SSRF rules."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
@@ -38,7 +39,9 @@ def validate_outbound_url(
         raise policy_denied("URL must include a valid hostname.")
 
     is_loopback_host = host in _LOOPBACK_NAMES
-    allowed_http = scheme == "http" and allow_loopback_http and is_loopback_host
+    allowed_http = scheme == "http" and (
+        allow_public_http or (allow_loopback_http and is_loopback_host)
+    )
     if scheme != "https" and not allowed_http:
         raise policy_denied(
             "Only https:// URLs are permitted (loopback http:// allowed only where configured)."

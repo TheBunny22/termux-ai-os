@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -19,6 +20,7 @@ from app.providers.base import (
     ProviderTestResult,
     StreamChunk,
     TokenUsage,
+    ToolCallRequest,
 )
 from app.providers.http_utils import make_client, request_json_with_retry, sanitize_provider_error
 
@@ -42,6 +44,39 @@ def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
     for msg in request.messages:
         if msg.role == "system":
             system_parts.append({"text": msg.content})
+        elif msg.role == "tool":
+            try:
+                parsed_resp: Any = json.loads(msg.content)
+                if not isinstance(parsed_resp, dict):
+                    parsed_resp = {"result": parsed_resp}
+            except (json.JSONDecodeError, TypeError):
+                parsed_resp = {"result": msg.content}
+            contents.append(
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": msg.tool_name or "tool",
+                                "response": parsed_resp,
+                            }
+                        }
+                    ],
+                }
+            )
+        elif msg.role == "assistant" and msg.tool_calls:
+            parts: list[dict[str, Any]] = []
+            if msg.content:
+                parts.append({"text": msg.content})
+            for tc in msg.tool_calls:
+                part: dict[str, Any] = {
+                    "functionCall": {"name": tc.name, "args": tc.arguments}
+                }
+                sig = tc.metadata.get("thought_signature")
+                if isinstance(sig, str) and sig:
+                    part["thoughtSignature"] = sig
+                parts.append(part)
+            contents.append({"role": "model", "parts": parts})
         else:
             role = "model" if msg.role == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": msg.content}]})
@@ -55,27 +90,60 @@ def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
     }
     if system_parts:
         payload["systemInstruction"] = {"parts": system_parts}
+    if request.tools:
+        payload["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.input_schema,
+                    }
+                    for tool in request.tools
+                ]
+            }
+        ]
     return payload
 
 
-def _extract_gemini_text(data: dict[str, Any]) -> tuple[str, str | None]:
+def _extract_gemini_parts(
+    data: dict[str, Any],
+) -> tuple[str, list[ToolCallRequest], str | None]:
     candidates = data.get("candidates", [])
     if not isinstance(candidates, list) or not candidates:
-        return "", None
+        return "", [], None
     first = candidates[0] if isinstance(candidates[0], dict) else {}
     content = first.get("content", {}) if isinstance(first, dict) else {}
     parts = content.get("parts", []) if isinstance(content, dict) else []
-    text = "".join(
-        str(part.get("text", ""))
-        for part in parts
-        if isinstance(part, dict) and part.get("text") is not None
-    )
+    text_chunks: list[str] = []
+    tool_calls: list[ToolCallRequest] = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("text") is not None:
+            text_chunks.append(str(part.get("text", "")))
+        fc = part.get("functionCall")
+        if isinstance(fc, dict) and fc.get("name"):
+            raw_args = fc.get("args")
+            args_dict = dict(raw_args) if isinstance(raw_args, dict) else {}
+            meta: dict[str, Any] = {}
+            sig = part.get("thoughtSignature")
+            if isinstance(sig, str) and sig:
+                meta["thought_signature"] = sig
+            tool_calls.append(
+                ToolCallRequest(
+                    id=str(fc.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                    name=str(fc["name"]),
+                    arguments=args_dict,
+                    metadata=meta,
+                )
+            )
     finish = (
         str(first.get("finishReason"))
         if isinstance(first, dict) and first.get("finishReason")
         else None
     )
-    return text, finish
+    return "".join(text_chunks), tool_calls, finish
 
 
 class GeminiAdapter(ProviderAdapter):
@@ -191,13 +259,14 @@ class GeminiAdapter(ProviderAdapter):
                 api_key=api_key,
                 max_retries=self._max_retries,
             )
-        text, finish = _extract_gemini_text(data)
+        text, tool_calls, finish = _extract_gemini_parts(data)
         return CompletionResponse(
             text=text,
             model=model_id,
             provider_type=ProviderType.GEMINI,
             usage=_parse_gemini_usage(data.get("usageMetadata")),
             finish_reason=finish,
+            tool_calls=tool_calls,
         )
 
     async def stream(
@@ -250,9 +319,11 @@ class GeminiAdapter(ProviderAdapter):
                         continue
                     if not isinstance(chunk, dict):
                         continue
-                    text, finish = _extract_gemini_text(chunk)
+                    text, tool_calls, finish = _extract_gemini_parts(chunk)
                     if text:
                         yield StreamChunk(type="text_delta", delta=text)
+                    for tc in tool_calls:
+                        yield StreamChunk(type="tool_call", tool_call=tc)
                     if chunk.get("usageMetadata"):
                         yield StreamChunk(
                             type="usage",
@@ -260,6 +331,12 @@ class GeminiAdapter(ProviderAdapter):
                         )
                     if finish:
                         yield StreamChunk(type="done", finish_reason=finish)
+        except httpx.TimeoutException:
+            yield StreamChunk(
+                type="error",
+                error_code="PROVIDER_TIMEOUT",
+                error_message=f"Provider request timed out after {request.timeout_sec:.0f}s.",
+            )
         except httpx.HTTPError as exc:
-            err = sanitize_provider_error(str(exc), api_key=api_key)
+            err = sanitize_provider_error(str(exc) or type(exc).__name__, api_key=api_key)
             yield StreamChunk(type="error", error_code=err.code, error_message=err.message)

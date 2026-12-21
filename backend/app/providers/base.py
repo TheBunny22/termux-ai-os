@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,9 +20,29 @@ class ModelInfo(BaseModel):
     context_window: int | None = None
 
 
+class ToolSpec(BaseModel):
+    """Provider-neutral function/tool schema passed to models."""
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object"})
+
+
+class ToolCallRequest(BaseModel):
+    """Normalized tool invocation emitted by an LLM adapter."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class ChatMessage(BaseModel):
-    role: Literal["system", "user", "assistant"]
-    content: str
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    tool_calls: list[ToolCallRequest] | None = None
+    tool_call_id: str | None = None
+    tool_name: str | None = None
 
 
 class CompletionRequest(BaseModel):
@@ -30,7 +50,8 @@ class CompletionRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=128000)
-    timeout_sec: float = Field(default=60.0, ge=1.0, le=300.0)
+    timeout_sec: float = Field(default=120.0, ge=1.0, le=300.0)
+    tools: list[ToolSpec] | None = None
 
 
 class TokenUsage(BaseModel):
@@ -45,11 +66,13 @@ class CompletionResponse(BaseModel):
     provider_type: ProviderType
     usage: TokenUsage = Field(default_factory=TokenUsage)
     finish_reason: str | None = None
+    tool_calls: list[ToolCallRequest] = Field(default_factory=list)
 
 
 class StreamChunk(BaseModel):
-    type: Literal["text_delta", "usage", "done", "error"]
+    type: Literal["text_delta", "tool_call", "usage", "done", "error"]
     delta: str = ""
+    tool_call: ToolCallRequest | None = None
     usage: TokenUsage | None = None
     finish_reason: str | None = None
     error_code: str | None = None

@@ -95,9 +95,10 @@ export function AppShell({
   const primaryMobile = NAV_ITEMS.filter((i) => i.mobilePrimary);
   const secondaryMobile = NAV_ITEMS.filter((i) => !i.mobilePrimary);
   const isSecondaryActive = secondaryMobile.some((i) => i.id === activeNavId);
+  const isConsole = activeNavId === "console";
 
   return (
-    <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""}`}>
+    <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""} ${isConsole ? "app-shell-console" : ""}`}>
       <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""}`} aria-label="Primary navigation">
         <div className="sidebar-top">
           <a
@@ -159,8 +160,8 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="main-area">
-        <header className="topbar">
+      <div className={`main-area ${isConsole ? "main-area-console" : ""}`}>
+        <header className={`topbar ${isConsole ? "topbar-compact" : ""}`}>
           <div className="topbar-inner">
             <div className="topbar-title-group">
               <div className="topbar-mobile-brand" aria-hidden="true">
@@ -168,7 +169,7 @@ export function AppShell({
               </div>
               <div className="topbar-headings">
                 <h1>{title}</h1>
-                <p className="topbar-subtitle">{subtitle}</p>
+                {!isConsole ? <p className="topbar-subtitle">{subtitle}</p> : null}
               </div>
             </div>
             <div className="topbar-actions">
@@ -205,7 +206,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="content">{children}</main>
+        <main className={`content ${isConsole ? "content-console" : ""}`}>{children}</main>
       </div>
 
       <nav className="mobile-tabbar" aria-label="Mobile navigation">

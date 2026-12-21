@@ -20,11 +20,24 @@ from app.tools.base import ToolExecutionContext, ToolInvocationResult
 from app.tools.registry import ToolRegistry
 
 
-def _validate_args(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
-    """Validate that tool arguments are a dict and contain all required top-level keys.
+def _matches_json_type(value: Any, expected: str) -> bool:
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    return True
 
-    Note: per-property JSON Schema type checks are not yet enforced here.
-    """
+
+def _validate_args(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
+    """Validate that tool arguments are a dict matching required keys and basic property types."""
     if not isinstance(arguments, dict):
         raise validation_error("Tool arguments must be a JSON object.")
 
@@ -33,6 +46,19 @@ def _validate_args(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
         missing = [str(k) for k in required if k not in arguments]
         if missing:
             raise validation_error(f"Missing required tool argument(s): {', '.join(missing)}.")
+
+    properties = schema.get("properties", {})
+    if isinstance(properties, dict):
+        for key, prop_schema in properties.items():
+            if key not in arguments or not isinstance(prop_schema, dict):
+                continue
+            expected_type = prop_schema.get("type")
+            if isinstance(expected_type, str) and not _matches_json_type(
+                arguments[key], expected_type
+            ):
+                raise validation_error(
+                    f"Tool argument '{key}' must be of type '{expected_type}'."
+                )
 
 
 class ToolExecutor:

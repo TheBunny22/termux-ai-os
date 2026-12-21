@@ -1,0 +1,73 @@
+# Changelog
+
+## Unreleased — Interactive Console & Inbound MCP Upgrade (2026-12-21)
+
+### Added
+- **Agent Core Infrastructure (`0003_agent_core.sql`):**
+  - Added `backend/app/core/` (`intelligence.py`, `token_budget.py`, `memory_manager.py`, `planner.py`, `loop_controller.py`), `AgentCoreRepository`, `AgentCoreService`, and REST routes (`/execution-profiles`, `/agents/{id}/intelligence`, `/agents/{id}/memory*`, `/agents/{id}/runs/{run_id}/state`, `/recover`).
+  - Integrated memory retrieval (wrapped as untrusted data), token-budgeted context compaction, structured task planning, `AgenticLoopController` safeguards, episodic auto-memory extraction, and interrupted-state tracking directly into `RunService`.
+  - Added `AgentIntelligenceSection.tsx` (Basic/Advanced view, execution profile selector, manual memory manager) in `AgentDetailsPage.tsx`, and surfaced estimated context usage, memory refs, iteration count, completion reason, and task plan in `RunDetails.tsx`.
+  - Added `docs/AGENT_CORE.md`, `backend/tests/unit/test_agent_core.py`, `backend/tests/integration/test_agent_core_api.py`, and `frontend/src/test/AgentCore.test.tsx`.
+- **Console Browser TTS Auto-Read:** Added zero-dependency Web Speech API helper (`tts.ts`), per-message Read/Stop button, and toolbar Auto-read toggle (`TtsAutoRead.test.tsx`).
+- **OpenCode Provider, Custom AI Provider Manager & Anthropic Adapter:**
+  - Added migration `0002_opencode_custom_providers.sql` widening `provider_configs.provider_type` CHECK constraint to include `anthropic`, `opencode`, and `custom` without data loss.
+  - Added `backend/app/providers/anthropic_adapter.py` (native Anthropic Messages API `/v1/messages` complete, SSE stream, tool use, `/v1/models`).
+  - Added `backend/app/providers/opencode_adapter.py` (dedicated `opencode serve` HTTP adapter using `/global/health`, `/config/providers`, isolated `POST /session` + `POST /session/{id}/message`, and best-effort `/abort`; never invokes `/shell` and strips private `reasoning` parts).
+  - Added `backend/app/providers/custom_adapter.py` (`openai_compatible` and `anthropic_compatible` protocol dispatch, `sanitize_custom_headers()` blocking auth/hop-by-hop/CRLF headers, per-provider `allow_loopback_http` opt-in).
+  - Extended `ProviderService`, schemas, and `POST /api/v1/providers/{id}/test` with `manual_models` merging/fallback, separate `verify_inference` testing, `min_length=4` secret validation for short local OpenCode passwords, and `PROVIDER_DISABLED` enforcement in `stream_with_provider()`.
+  - Updated `ProvidersPage.tsx` with `All | Built-in | OpenCode | Custom` filter tabs, Add/Edit modal for OpenCode/Custom/Anthropic, manual model list editor, Enable/Disable toggle, `Test` vs `Verify Inference` buttons, and `· manual` model badges; updated `AgentFormPage.tsx` to label disabled providers.
+  - Fixed empty-state bug in `ProvidersPage.tsx` where creating the first provider from `state.status === "empty"` left the empty state visible.
+  - Added `backend/tests/unit/test_new_providers.py` and `frontend/src/test/ProvidersPage.test.tsx`.
+  - Added `docs/OPENCODE_INTEGRATION.md` and `docs/CUSTOM_PROVIDER.md`.
+- **Agent Execution Edge Cases, Tool Activity Grouping & Failure Recovery:**
+  - Root-cause fix for `TOOL_STEP_LIMIT` run `6f49f643-2dac-4e42-9cec-bedb7194c463` (4× repeated `web_search` DuckDuckGo HTTP 202 errors exhausting the 6-step budget):
+    - Added duplicate identical call blocker (`TOOL_LOOP_DETECTED`, max 2 identical calls/run) and repeated-failure circuit breaker (`TOOL_CIRCUIT_OPEN`, skips a tool after 2 consecutive failures) in `RunService`.
+    - Added graceful final tool-less synthesis pass (`tools=None`) at `max_tool_steps` so collected tool results are summarized instead of discarded.
+  - Redesigned `ActivityTimeline.tsx` to intelligently group executions by tool/phase (`web_search · 3 executions · 2 failed`, `Processing results`) with expandable per-call details, auto-expanded error groups, and bounded mobile drawer scroll (`max-height: 32dvh`).
+  - Added compact category-aware `FailurePanel.tsx` (`TOOL_STEP_LIMIT`, `TOOL_LOOP_DETECTED`, `PROVIDER_RATE_LIMITED`, `PROVIDER_AUTH_ERROR`, `TOOL_TIMEOUT`, `RUN_TIMEOUT`, `TOOL_ERROR`, `POLICY_DENIED`, `CONTROL_PLANE_RESTART`, etc.) with tailored recovery guidance and collapsible diagnostics.
+  - Added synchronous retry lock (`retryInFlightRef`) and strict active `run_id` stale-event filtering in `ConsolePage.tsx`.
+- **Mobile Overflow Hardening & Interactive Mermaid Diagram Viewer:**
+  - Added lazy-loaded `mermaid` dependency and `MermaidDiagram.tsx` viewer (`securityLevel: "strict"` + DOM attribute/script sanitization, no `dangerouslySetInnerHTML`) supporting zoom in/out, mouse-wheel zoom, 2-finger pinch-to-zoom, pointer/touch pan, Fit-to-view, Reset (`100%`), Fullscreen (`Escape` close, Android safe-area insets), source code toggle + Copy, full original **SVG export**, and high-DPI theme-matched **PNG export** (capped at `4096 px`).
+  - Kept unclosed streaming ```` ```mermaid ```` fences as streaming code blocks until closed, with graceful syntax-error fallback.
+  - Hardened independent horizontal & vertical scrolling (`overflow: auto`, `max-width: 100%`, `overscroll-behavior: contain`) across wide Markdown tables, tall/wide code & JSON blocks, tool JSON payloads, and responsive images.
+  - Added `MermaidDiagram.test.tsx`.
+- **AI-First Interactive Console UI/UX Redesign:**
+  - Compact console chrome mode in `AppShell.tsx` removing redundant header height/subtitle on mobile and maximizing conversation area.
+  - New modular console components: `AgentSelector.tsx` (compact avatar + status dot popover), `ConsoleToolbar.tsx` (single compact row, single non-contradictory run status chip, no duplicate `WS:` badge), `RunDetails.tsx` (collapsible metadata panel), `ChatMessage.tsx` (open-canvas assistant messages, compact right-aligned user bubbles, `ToolActivityCard` for persisted `role="tool"` messages, unobtrusive hover/touch actions), and `ChatComposer.tsx` (integrated pill composer with circular Send/Stop, narrow-touch Return newline behavior, and `visualViewport` Android keyboard offset).
+  - Refined `ActivityTimeline.tsx` grouping repetitive consecutive events into a lightweight inline disclosure row.
+  - Added cohesive chat surface/bubble/composer design tokens in `frontend/src/index.css` (light/dark, ≥ 4.5:1 contrast, `prefers-reduced-motion`, compact mobile bottom tab bar).
+- **Read-Only Web Research Tools & Automatic Tool-Calling Loop:**
+  - Added `backend/app/tools/builtins/research.py` registering `web_search` (modular `duckduckgo` / `tavily` / `brave` / `searxng`), `web_fetch` (SSRF-guarded public HTML text extraction), `research_search` (arXiv Atom API), and `github_search` (GitHub repos & releases) through the existing `ToolRegistry` / `ToolExecutor`.
+  - Added bounded automatic tool-calling loop in `RunService` plus native `tools` / `tool_call` / `functionResponse` serialization in `GeminiAdapter` and `OpenAICompatibleAdapter`.
+  - Added basic JSON Schema property type checks in `ToolExecutor._validate_args()`.
+  - Granted ONLY the 4 read-only research tools to `Global AI Research Intelligence Agent` (`dfd5fade-77c8-473c-ba65-d5a21e75108b`).
+  - Added `permission_scope` to `BackendTool` and displayed `source_type · permission_scope · risk_level` in `AgentDetailsPage.tsx`.
+- **Termux Backend Development Tooling:**
+  - Installed `pytest 8.4.2`, `pytest-asyncio 0.26.0`, and `mypy 1.18.2` inside `backend/.venv`, and native ARM64 `ruff 0.17.8` via Termux `pkg`.
+  - Added unit/security tests (`backend/tests/unit/test_research_tools.py`), tool-calling integration test (`test_chat_runs.py`), and Gemini/OpenAI tool-call streaming tests (`test_providers.py`).
+- **New Documentation:** `docs/TERMUX_SETUP.md`, `docs/AGENT_TOOLS.md`, `docs/WEB_RESEARCH_INTEGRATION.md`, and `docs/AGENT_CONFIGURATION.md`.
+- **Interactive Console Chat Interface:**
+  - Pure-React GFM Markdown renderer (`ChatMarkdown.tsx`) with headings (H1–H6), bold/italic/strikethrough, nested & task lists, aligned tables, blockquotes, horizontal rules, safe `http(s)` links, escaped chars, raw HTML escaping, and streaming unclosed-fence handling.
+  - Lightweight tokenizer syntax highlighter (`codeHighlight.tsx`) for Python, JS/TS, JSON, Shell, SQL, and YAML/TOML with one-click Copy button.
+  - Expandable real-time `ActivityTimeline` backed by persisted `event_logs` (`category="run"`).
+  - Collapsible `RunsPanel` with status badges, metrics, selection, and one-click `Retry`.
+  - Auto-growing multiline composer (`Enter` send, `Shift+Enter` newline, preserves prompt on error, Stop button when running, prompt starter chips).
+  - Smart auto-scroll with `el.scrollTo` fallback for older WebViews and floating `Jump to latest` button; message search filter; separate `.sr-only` `aria-live` stage announcer.
+- **Backend Run Lifecycle & Event Reliability:**
+  - Versioned `DomainEvent` envelopes (`version: 1`, monotonic per-run `sequence`).
+  - Real lifecycle events: `run.queued`, `run.status` (`initializing`, `connecting_provider`, `generating_response`, `saving`), `run.cancel_requested`, `run.completed`, `run.failed`, `run.cancelled`.
+  - Persisted discrete non-token run events in `event_logs` + optional `?run_id=` / `?category=` filters on `GET /api/v1/agents/{agent_id}/logs`.
+  - Run timeout enforcement (`RUN_TIMEOUT`, default `120s`), terminal-state DB overwrite guard, startup `reconcile_orphaned_runs()`, and `POST /api/v1/agents/{agent_id}/runs/{run_id}/retry`.
+  - WebSocket client hardening (`MAX_RECONNECT_ATTEMPTS = 10`, stop on `4401`, `online`/`offline` listeners, duplicate event-ID suppression, `onReconnect` REST resync).
+- **Opt-in Inbound MCP Server (`POST /mcp`, Tier 1 read-only)** & modular read-only **Ponytail adapter** (zero new dependencies).
+- **Documentation:** `docs/CHAT_INTERFACE_ASSESSMENT.md`, `docs/CHAT_INTERFACE.md`, `docs/WEBSOCKET_EVENTS.md`, `docs/CHAT_INTERFACE_CHANGELOG.md`, `docs/CHAT_INTERFACE_IMPLEMENTATION_REPORT.md`, and updates to existing specs.
+
+### Fixed
+- Fixed `RunService` `AGENT_NOT_FOUND` SQLite FK failure on `event_logs` (caught immediately by `pytest`).
+- Fixed `RunService` tool execution `audit_logs` `actor_type` check constraint (`"system"` instead of `"agent"`).
+- Fixed Gemini/OpenAI `httpx.TimeoutException` empty-string masking and raised default completion timeout (`60s` -> `120s`).
+- Cleared stale run metrics/status when switching to an agent with zero runs.
+- Preserved unsent composer prompt on API error; added `ErrorState` with Retry on history load failures.
+- Fixed `scripts/termux/start.sh` foreground `exec` trap cleanup bug.
+- Fixed Node 26 `localStorage` test stub in `frontend/src/test/setup.ts`.
+- Updated stale `App.tsx` subtitle (`(runtime execution: M5)`).

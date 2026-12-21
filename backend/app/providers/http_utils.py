@@ -90,7 +90,10 @@ async def request_json_with_retry(
                 continue
             raise last_error from None
         except httpx.HTTPError as exc:
-            last_error = sanitize_provider_error(str(exc), api_key=api_key)
+            last_error = sanitize_provider_error(
+                str(exc) or type(exc).__name__,
+                api_key=api_key,
+            )
             if attempt < max_retries:
                 await asyncio.sleep(backoff_base_sec * (2**attempt))
                 continue

@@ -174,12 +174,20 @@ async def list_processes(
 async def list_agent_logs(
     request: Request,
     agent_id: str,
+    run_id: str | None = None,
+    category: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("logs:read")),
 ) -> list[LogEntryResponse]:
     get_agent_service(request).get_agent(principal, agent_id)
-    return get_system_service(request).query_logs(principal, agent_id=agent_id, limit=limit)
+    return get_system_service(request).query_logs(
+        principal,
+        agent_id=agent_id,
+        run_id=run_id,
+        category=category,
+        limit=limit,
+    )
 
 
 @router.post("/{agent_id}/tools/invoke", response_model=ToolInvocationResponse)

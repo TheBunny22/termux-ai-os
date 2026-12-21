@@ -19,8 +19,59 @@ from app.providers.base import (
     ProviderTestResult,
     StreamChunk,
     TokenUsage,
+    ToolCallRequest,
 )
 from app.providers.http_utils import make_client, request_json_with_retry, sanitize_provider_error
+
+
+def _serialize_openai_messages(request: CompletionRequest) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for msg in request.messages:
+        if msg.role == "tool":
+            out.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": msg.tool_call_id or "call_0",
+                    "content": msg.content,
+                }
+            )
+        elif msg.role == "assistant" and msg.tool_calls:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": msg.content or None,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": json.dumps(tc.arguments),
+                            },
+                        }
+                        for tc in msg.tool_calls
+                    ],
+                }
+            )
+        else:
+            out.append({"role": msg.role, "content": msg.content})
+    return out
+
+
+def _serialize_openai_tools(request: CompletionRequest) -> list[dict[str, Any]] | None:
+    if not request.tools:
+        return None
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description,
+                "parameters": t.input_schema,
+            },
+        }
+        for t in request.tools
+    ]
 
 
 def _parse_usage(raw: Any) -> TokenUsage:
@@ -62,10 +113,11 @@ class OpenAICompatibleAdapter(ProviderAdapter):
 
     def _headers(self, api_key: str) -> dict[str, str]:
         headers = {
-            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         headers.update(self._extra_headers)
         return headers
 
@@ -150,11 +202,14 @@ class OpenAICompatibleAdapter(ProviderAdapter):
     ) -> CompletionResponse:
         body: dict[str, Any] = {
             "model": request.model,
-            "messages": [m.model_dump() for m in request.messages],
+            "messages": _serialize_openai_messages(request),
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
             "stream": False,
         }
+        serialized_tools = _serialize_openai_tools(request)
+        if serialized_tools:
+            body["tools"] = serialized_tools
         async with self._client(base_url, request.timeout_sec) as client:
             data = await request_json_with_retry(
                 lambda: client.post("/chat/completions", headers=self._headers(api_key), json=body),
@@ -165,7 +220,37 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         choices = data.get("choices", [])
         first = choices[0] if isinstance(choices, list) and choices else {}
         message = first.get("message", {}) if isinstance(first, dict) else {}
-        text = str(message.get("content", "")) if isinstance(message, dict) else ""
+        raw_content = message.get("content") if isinstance(message, dict) else ""
+        text = str(raw_content) if isinstance(raw_content, str) else ""
+        tool_calls: list[ToolCallRequest] = []
+        raw_tcs = message.get("tool_calls", []) if isinstance(message, dict) else []
+        if isinstance(raw_tcs, list):
+            for idx, item in enumerate(raw_tcs):
+                if not isinstance(item, dict):
+                    continue
+                fn = item.get("function", {})
+                if not isinstance(fn, dict) or not fn.get("name"):
+                    continue
+                raw_args = fn.get("arguments", "{}")
+                try:
+                    parsed_args = (
+                        json.loads(raw_args)
+                        if isinstance(raw_args, str)
+                        else dict(raw_args)
+                        if isinstance(raw_args, dict)
+                        else {}
+                    )
+                except json.JSONDecodeError:
+                    parsed_args = {}
+                if not isinstance(parsed_args, dict):
+                    parsed_args = {}
+                tool_calls.append(
+                    ToolCallRequest(
+                        id=str(item.get("id") or f"call_{idx}"),
+                        name=str(fn["name"]),
+                        arguments=parsed_args,
+                    )
+                )
         finish_reason = (
             str(first.get("finish_reason"))
             if isinstance(first, dict) and first.get("finish_reason")
@@ -177,6 +262,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             provider_type=self._provider_type,
             usage=_parse_usage(data.get("usage")),
             finish_reason=finish_reason,
+            tool_calls=tool_calls,
         )
 
     async def stream(
@@ -188,14 +274,41 @@ class OpenAICompatibleAdapter(ProviderAdapter):
     ) -> AsyncIterator[StreamChunk]:
         body: dict[str, Any] = {
             "model": request.model,
-            "messages": [m.model_dump() for m in request.messages],
+            "messages": _serialize_openai_messages(request),
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        serialized_tools = _serialize_openai_tools(request)
+        if serialized_tools:
+            body["tools"] = serialized_tools
         headers = self._headers(api_key)
         headers["Accept"] = "text/event-stream"
+        pending_tool_calls: dict[int, dict[str, str]] = {}
+
+        def _flush_tool_calls() -> list[ToolCallRequest]:
+            flushed: list[ToolCallRequest] = []
+            for idx in sorted(pending_tool_calls):
+                entry = pending_tool_calls[idx]
+                name = entry.get("name", "")
+                if not name:
+                    continue
+                try:
+                    args = json.loads(entry.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                flushed.append(
+                    ToolCallRequest(
+                        id=entry.get("id") or f"call_{idx}",
+                        name=name,
+                        arguments=args,
+                    )
+                )
+            pending_tool_calls.clear()
+            return flushed
 
         try:
             async with (
@@ -222,6 +335,8 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                     data_text = line[5:].strip()
                     if not data_text or data_text == "[DONE]":
                         if data_text == "[DONE]":
+                            for tc in _flush_tool_calls():
+                                yield StreamChunk(type="tool_call", tool_call=tc)
                             yield StreamChunk(type="done")
                         continue
                     try:
@@ -239,11 +354,36 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                         content = delta.get("content") if isinstance(delta, dict) else None
                         if isinstance(content, str) and content:
                             yield StreamChunk(type="text_delta", delta=content)
+                        delta_tcs = delta.get("tool_calls") if isinstance(delta, dict) else None
+                        if isinstance(delta_tcs, list):
+                            for tc_delta in delta_tcs:
+                                if not isinstance(tc_delta, dict):
+                                    continue
+                                idx = int(tc_delta.get("index", 0))
+                                slot = pending_tool_calls.setdefault(
+                                    idx, {"id": "", "name": "", "arguments": ""}
+                                )
+                                if tc_delta.get("id"):
+                                    slot["id"] = str(tc_delta["id"])
+                                fn = tc_delta.get("function")
+                                if isinstance(fn, dict):
+                                    if fn.get("name"):
+                                        slot["name"] += str(fn["name"])
+                                    if fn.get("arguments"):
+                                        slot["arguments"] += str(fn["arguments"])
                         if isinstance(first, dict) and first.get("finish_reason"):
+                            for tc in _flush_tool_calls():
+                                yield StreamChunk(type="tool_call", tool_call=tc)
                             yield StreamChunk(
                                 type="done",
                                 finish_reason=str(first["finish_reason"]),
                             )
+        except httpx.TimeoutException:
+            yield StreamChunk(
+                type="error",
+                error_code="PROVIDER_TIMEOUT",
+                error_message=f"Provider request timed out after {request.timeout_sec:.0f}s.",
+            )
         except httpx.HTTPError as exc:
-            err = sanitize_provider_error(str(exc), api_key=api_key)
+            err = sanitize_provider_error(str(exc) or type(exc).__name__, api_key=api_key)
             yield StreamChunk(type="error", error_code=err.code, error_message=err.message)
