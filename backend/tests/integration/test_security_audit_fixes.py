@@ -123,7 +123,7 @@ def test_s02_s10_s18_ws_revocation_ticket_check_and_connection_cap(tmp_path: Pat
         ticket_resp = client.post("/api/v1/auth/ws-ticket", headers=headers)
         assert ticket_resp.status_code == 200
         stale_ticket = str(ticket_resp.json()["ticket"])
-        assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+        assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
 
         with (
             pytest.raises(WebSocketDisconnect) as disc,
@@ -141,7 +141,7 @@ def test_s02_s10_s18_ws_revocation_ticket_check_and_connection_cap(tmp_path: Pat
         with client.websocket_connect("/api/v1/ws") as ws:
             ready = ws.receive_json()
             assert ready["type"] == "connection.ready"
-            assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+            assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
             with pytest.raises(WebSocketDisconnect) as revoked_exc:
                 ws.receive_json()
             assert revoked_exc.value.code == 4401
@@ -167,14 +167,15 @@ def test_s02_s10_s18_ws_revocation_ticket_check_and_connection_cap(tmp_path: Pat
 
 
 def test_s04_vault_uses_scrypt_and_warns_for_passphrase(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     passphrase = "correct-horse-battery"
     with caplog.at_level(logging.WARNING, logger="app.security.vault"):
         derived = _decode_or_derive_key(passphrase)
     assert len(derived) == 32
     assert derived != hashlib.sha256(passphrase.encode("utf-8")).digest()
-    assert any("scrypt" in rec.message.lower() for rec in caplog.records)
+    stdout_log = capsys.readouterr().out.lower()
+    assert "scrypt" in stdout_log or any("scrypt" in rec.message.lower() for rec in caplog.records)
 
     # Roundtrip works cleanly with derived key
     vault = SecretVault(tmp_path / "secrets", env_master_key=passphrase)

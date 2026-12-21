@@ -50,7 +50,9 @@ def _payload_too_large_response(request: Request, request_id: str) -> JSONRespon
         content={
             "error": {
                 "code": "PAYLOAD_TOO_LARGE",
-                "message": f"Request body exceeds maximum allowed size ({MAX_REQUEST_BODY_BYTES} bytes).",
+                "message": (
+                    f"Request body exceeds maximum allowed size ({MAX_REQUEST_BODY_BYTES} bytes)."
+                ),
                 "details": {},
                 "request_id": request_id,
             }

@@ -28,6 +28,7 @@ class WsConnectionRegistry:
         self._by_session: dict[str, set[WebSocket]] = defaultdict(set)
         self._by_token: dict[str, set[WebSocket]] = defaultdict(set)
         self._meta: dict[WebSocket, tuple[str, str | None, str | None]] = {}
+        self._bg_tasks: set[asyncio.Task[None]] = set()
 
     def can_accept(self, user_id: str) -> bool:
         if len(self._all) >= self._max_global:
@@ -85,7 +86,9 @@ class WsConnectionRegistry:
             return
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self._close_sockets(sockets, reason))
+            task = loop.create_task(self._close_sockets(sockets, reason))
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
         except RuntimeError:
             pass
 

@@ -126,9 +126,9 @@ class AuthService:
             row = self._auth.get_api_token_by_id(principal.token_id)
             if not row or row["revoked_at"] is not None or not bool(row["is_active"]):
                 return False
-            if row["expires_at"] and _parse_iso(str(row["expires_at"])) <= datetime.now(UTC):
-                return False
-            return True
+            return not (
+                row["expires_at"] and _parse_iso(str(row["expires_at"])) <= datetime.now(UTC)
+            )
         return True
 
     @property

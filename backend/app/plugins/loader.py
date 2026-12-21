@@ -18,7 +18,6 @@ from app.security.path_guard import resolve_within_root
 from app.tools.base import ToolDefinition, ToolExecutionContext
 from app.tools.registry import ToolRegistry
 
-
 _IGNORED_DIR_NAMES = frozenset({"__pycache__", ".git"})
 _IGNORED_SUFFIXES = frozenset({".pyc", ".pyo"})
 
