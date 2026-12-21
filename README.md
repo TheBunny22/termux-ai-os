@@ -2,7 +2,7 @@
 
 Android-hosted multi-agent AI management platform powered by **FastAPI**, **React + TypeScript + Vite**, and **SQLite**, designed to run inside **Termux** and provide a responsive web dashboard for managing independent AI agents.
 
-> **Current Status:** Phase 1 — Project Foundation (runnable backend & frontend skeletons, health endpoint, tooling, tests, and safe configuration). Agent, provider, database, auth, and runtime features are planned in later milestones — see [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+> **Current Status:** Phases 1–8 implemented (backend, SQLite, auth, supervisor, multi-provider gateway, WebSocket/JSON-RPC 2.0, plugin/MCP registry, and Android/Termux production scripts & docs). Physical Android/Termux device testing is pending — see [docs/ANDROID_TERMUX_DEPLOYMENT.md](docs/ANDROID_TERMUX_DEPLOYMENT.md) and [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ---
 

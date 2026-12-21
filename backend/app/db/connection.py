@@ -98,3 +98,14 @@ class Database:
             finally:
                 dst.close()
                 src.close()
+
+    def restore_from(self, source: Path) -> None:
+        """Atomically overwrite the active database from a verified SQLite backup."""
+        with self._write_lock:
+            src = sqlite3.connect(str(source))
+            dst = self._open_connection()
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()

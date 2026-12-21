@@ -43,7 +43,9 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="text-muted-sm">This action applies to the active preview workspace state.</p>
+      <p className="text-muted-sm">
+        This action is persisted immediately to the live SQLite control plane.
+      </p>
     </Modal>
   );
 }

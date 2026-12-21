@@ -60,7 +60,31 @@ export function SystemPage() {
         <div className="kpi-card">
           <span className="kpi-label">Active Runs</span>
           <span className="kpi-value">{metrics.active_runs}</span>
-          <span className="kpi-meta">Execution lands in M5/M6</span>
+          <span className="kpi-meta">Streaming runs active</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Host Memory</span>
+          <span className="kpi-value">
+            {metrics.memory_used_bytes !== null && metrics.memory_total_bytes
+              ? `${Math.round((metrics.memory_used_bytes / metrics.memory_total_bytes) * 100)}%`
+              : "N/A"}
+          </span>
+          <span className="kpi-meta">
+            {metrics.memory_used_bytes !== null && metrics.memory_total_bytes !== null
+              ? `${formatBytes(metrics.memory_used_bytes)} / ${formatBytes(metrics.memory_total_bytes)}`
+              : "Linux/Termux /proc only"}
+          </span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Control Plane RSS</span>
+          <span className="kpi-value">
+            {metrics.process_rss_bytes !== null ? formatBytes(metrics.process_rss_bytes) : "N/A"}
+          </span>
+          <span className="kpi-meta">
+            {metrics.load_average_1m !== null
+              ? `1m load avg ${metrics.load_average_1m.toFixed(2)}`
+              : "Unavailable on host"}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Disk Used</span>

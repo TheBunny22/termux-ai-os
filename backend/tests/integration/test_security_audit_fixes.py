@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import logging
 import socket
 import subprocess
 from pathlib import Path
@@ -167,15 +166,18 @@ def test_s02_s10_s18_ws_revocation_ticket_check_and_connection_cap(tmp_path: Pat
 
 
 def test_s04_vault_uses_scrypt_and_warns_for_passphrase(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from app.security import vault as vault_mod
+
+    warnings: list[str] = []
+    monkeypatch.setattr(vault_mod.logger, "warning", lambda msg, *args: warnings.append(msg))
+
     passphrase = "correct-horse-battery"
-    with caplog.at_level(logging.WARNING, logger="app.security.vault"):
-        derived = _decode_or_derive_key(passphrase)
+    derived = _decode_or_derive_key(passphrase)
     assert len(derived) == 32
     assert derived != hashlib.sha256(passphrase.encode("utf-8")).digest()
-    stdout_log = capsys.readouterr().out.lower()
-    assert "scrypt" in stdout_log or any("scrypt" in rec.message.lower() for rec in caplog.records)
+    assert any("scrypt" in msg.lower() for msg in warnings)
 
     # Roundtrip works cleanly with derived key
     vault = SecretVault(tmp_path / "secrets", env_master_key=passphrase)

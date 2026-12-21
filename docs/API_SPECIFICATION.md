@@ -298,6 +298,15 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `GET /api/v1/tools/history` | `viewer` | Query persisted `event_logs` tool execution history (`category="tool"`, optional `agent_id`, `limit`). |
 | `POST /api/v1/agents/{agent_id}/tools/invoke` | `operator` | Execute an approved builtin/plugin/MCP tool through `ToolExecutor` (default-deny tool + plugin/MCP assignment, timeout, output cap, redaction, WS events). |
 
+### Phase 8 System Monitoring & Backup/Restore Endpoints (Live)
+
+| Method & Path | Min Role / Scope | Description |
+|---------------|------------------|-------------|
+| `GET /api/v1/system/metrics` | `viewer` / `settings:read` | Returns SQLite size, agent/run counts, disk usage, Linux/Termux `/proc/meminfo` memory, control-plane RSS, and 1-minute load average. |
+| `GET /api/v1/system/backups` | `viewer` / `settings:read` | Lists `.db` backups inside `backups_dir` with `PRAGMA integrity_check` status. |
+| `POST /api/v1/system/backups` | `admin` / `settings:control` | Creates a verified online SQLite backup (`0600`). |
+| `POST /api/v1/system/backups/{filename}/restore` | `admin` / `settings:control` | Verifies backup integrity, takes an automatic `pre-restore-*.db` safety backup, and restores via SQLite online backup API. |
+
 ---
 
 ## 5. WebSocket Protocol (`/api/v1/ws`)

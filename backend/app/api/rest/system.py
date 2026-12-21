@@ -8,6 +8,7 @@ from app.api.dependencies import get_system_service, require_principal, require_
 from app.schemas.system import (
     AuditEntryResponse,
     BackupResponse,
+    BackupRestoreResponse,
     LogEntryResponse,
     SystemInfoResponse,
     SystemMetricsResponse,
@@ -106,6 +107,15 @@ async def update_settings(
     return get_system_service(request).update_settings(principal, payload)
 
 
+@router.get("/system/backups", response_model=list[BackupResponse])
+async def list_backups(
+    request: Request,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:read")),
+) -> list[BackupResponse]:
+    return get_system_service(request).list_backups(principal)
+
+
 @router.post("/system/backups", response_model=BackupResponse, status_code=201)
 async def create_backup(
     request: Request,
@@ -113,3 +123,13 @@ async def create_backup(
     _: None = Depends(require_scope("settings:control")),
 ) -> BackupResponse:
     return get_system_service(request).create_backup(principal)
+
+
+@router.post("/system/backups/{filename}/restore", response_model=BackupRestoreResponse)
+async def restore_backup(
+    request: Request,
+    filename: str,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:control")),
+) -> BackupRestoreResponse:
+    return get_system_service(request).restore_backup(principal, filename)

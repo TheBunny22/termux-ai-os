@@ -75,6 +75,8 @@ class SystemMetricsResponse(BaseModel):
     active_runs: int
     memory_total_bytes: int | None = None
     memory_used_bytes: int | None = None
+    process_rss_bytes: int | None = None
+    load_average_1m: float | None = None
     disk_total_bytes: int | None = None
     disk_used_bytes: int | None = None
     collected_at: str
@@ -101,3 +103,10 @@ class BackupResponse(BaseModel):
     size_bytes: int
     integrity_ok: bool
     created_at: str
+
+
+class BackupRestoreResponse(BaseModel):
+    restored_from: str
+    safety_backup: str
+    integrity_ok: bool
+    restored_at: str

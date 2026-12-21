@@ -205,9 +205,18 @@ export interface BackendSystemMetrics {
   active_runs: number;
   memory_total_bytes: number | null;
   memory_used_bytes: number | null;
+  process_rss_bytes: number | null;
+  load_average_1m: number | null;
   disk_total_bytes: number | null;
   disk_used_bytes: number | null;
   collected_at: string;
+}
+
+export interface BackendBackupRestoreResult {
+  restored_from: string;
+  safety_backup: string;
+  integrity_ok: boolean;
+  restored_at: string;
 }
 
 interface BackendSettings {
@@ -495,8 +504,21 @@ export const systemApi = {
   getOverview: () => apiGet<BackendOverview>("/api/v1/system/overview"),
   getInfo: () => apiGet<BackendSystemInfo>("/api/v1/system/info"),
   getMetrics: () => apiGet<BackendSystemMetrics>("/api/v1/system/metrics"),
-  queryLogs: async (): Promise<LogEntry[]> => {
-    const rows = await apiGet<BackendLog[]>("/api/v1/logs?limit=100");
+  queryLogs: async (filters?: {
+    level?: LogEntry["level"] | "all";
+    q?: string;
+    limit?: number;
+  }): Promise<LogEntry[]> => {
+    const params = new URLSearchParams();
+    params.set("limit", String(filters?.limit ?? 100));
+    if (filters?.level && filters.level !== "all") {
+      params.set("level", filters.level);
+    }
+    const trimmed = filters?.q?.trim();
+    if (trimmed) {
+      params.set("q", trimmed);
+    }
+    const rows = await apiGet<BackendLog[]>(`/api/v1/logs?${params.toString()}`);
     return rows.map((r) => ({
       id: r.id,
       level: r.level,
@@ -548,6 +570,23 @@ export const systemApi = {
       allowNonLoopbackWarningAck: false,
     };
   },
+  listBackups: async (): Promise<BackupRecord[]> => {
+    const rows = await apiGet<
+      Array<{
+        filename: string;
+        size_bytes: number;
+        integrity_ok: boolean;
+        created_at: string;
+      }>
+    >("/api/v1/system/backups");
+    return rows.map((b) => ({
+      id: b.filename,
+      filename: b.filename,
+      sizeKb: Math.round(b.size_bytes / 1024),
+      integrityOk: b.integrity_ok,
+      createdAt: b.created_at,
+    }));
+  },
   createBackup: async (): Promise<BackupRecord> => {
     const b = await apiPost<{
       filename: string;
@@ -563,4 +602,8 @@ export const systemApi = {
       createdAt: b.created_at,
     };
   },
+  restoreBackup: (filename: string) =>
+    apiPost<BackendBackupRestoreResult>(
+      `/api/v1/system/backups/${encodeURIComponent(filename)}/restore`,
+    ),
 };

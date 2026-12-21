@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { authApi, systemApi } from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { FormField } from "../../components/ui/FormField";
 import { KeyIcon, PlusIcon, TrashIcon } from "../../components/ui/Icons";
 import { Modal } from "../../components/ui/Modal";
@@ -25,15 +26,20 @@ export function SettingsPage() {
   const { notify } = useToast();
 
   const loader = useCallback(async () => {
-    const [settings, tokens] = await Promise.all([systemApi.getSettings(), authApi.listTokens()]);
-    return { settings, tokens };
+    const [settings, tokens, backups] = await Promise.all([
+      systemApi.getSettings(),
+      authApi.listTokens(),
+      systemApi.listBackups(),
+    ]);
+    return { settings, tokens, backups };
   }, []);
   const { state, reload, setData } = useAsyncResource(loader);
 
   const [draft, setDraft] = useState<RuntimeSettings | null>(null);
-  const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenName, setTokenName] = useState("");
@@ -108,10 +114,25 @@ export function SettingsPage() {
   const handleBackup = async () => {
     try {
       const bak = await systemApi.createBackup();
-      setBackups((prev) => [bak, ...prev]);
+      setData((prev) => ({ ...prev, backups: [bak, ...prev.backups] }));
       notify(`Created verified SQLite backup ${bak.filename}.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Backup failed.", "error");
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      const res = await systemApi.restoreBackup(restoreTarget.filename);
+      notify(`Restored ${res.restored_from} (safety backup: ${res.safety_backup}).`);
+      setRestoreTarget(null);
+      await reload();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Restore failed.", "error");
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -287,14 +308,14 @@ export function SettingsPage() {
           </button>
         </div>
         <div className="grouped-card">
-          {backups.length === 0 ? (
+          {state.data.backups.length === 0 ? (
             <div className="state-card">
-              <h3>No backups created in this session</h3>
+              <h3>No backups found</h3>
               <p>Trigger an online backup verified by PRAGMA integrity_check.</p>
             </div>
           ) : (
             <ul className="grouped-list">
-              {backups.map((bak) => (
+              {state.data.backups.map((bak) => (
                 <li key={bak.id} className="grouped-row grouped-row-inline">
                   <div className="row-main">
                     <span className="row-title mono">{bak.filename}</span>
@@ -302,16 +323,37 @@ export function SettingsPage() {
                       {bak.sizeKb} KB · {formatRelativeTime(bak.createdAt)}
                     </span>
                   </div>
-                  <StatusBadge
-                    label={bak.integrityOk ? "Integrity OK" : "Failed"}
-                    tone={bak.integrityOk ? "ok" : "error"}
-                  />
+                  <div className="action-group">
+                    <StatusBadge
+                      label={bak.integrityOk ? "Integrity OK" : "Failed"}
+                      tone={bak.integrityOk ? "ok" : "error"}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-compact"
+                      disabled={!bak.integrityOk}
+                      onClick={() => setRestoreTarget(bak)}
+                    >
+                      Restore
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(restoreTarget)}
+        title={`Restore ${restoreTarget?.filename ?? ""}?`}
+        description="A pre-restore safety backup of the current SQLite database will be created automatically first."
+        confirmLabel="Restore Backup"
+        destructive
+        busy={restoring}
+        onCancel={() => setRestoreTarget(null)}
+        onConfirm={handleRestore}
+      />
 
       <Modal
         open={tokenOpen}
