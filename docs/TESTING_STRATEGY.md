@@ -144,3 +144,11 @@ Before marking any milestone complete:
 - **Frontend `tsc -p tsconfig.app.json --noEmit`:** Passed.
 - **Frontend `vitest`:** `9 passed (9)` files, `33 passed (33)` tests (**0 warnings**; includes `AgentCore.test.tsx` and `TtsAutoRead.test.tsx`).
 - **Frontend `vite build`:** Passed (`dist/assets/index-B2xYVTNd.js`).
+
+---
+
+## Latest Verification Snapshot (2026-12-21 — AI Agent Control Center)
+
+- **Backend `pytest`:** `88 passed, 1 skipped` (**0 warnings**; includes `workforce-stats` and `parallel_tools` read-only batch tests).
+- **Backend `ruff check .` / `mypy app`:** Passed (`All checks passed!`, 114 source files).
+- **Live Gemini verification:** `Gemini` probe passed (`984 ms`) and `Global AI Research Intelligence Agent` completed a live research run (`10139 ms`, `13448` tokens, episodic memory saved) with `workspace.write_file` revoked.

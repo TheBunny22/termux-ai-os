@@ -425,3 +425,25 @@ export function VolumeOffIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function WorkflowIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="6" height="5" rx="1.5" />
+      <rect x="15" y="4" width="6" height="5" rx="1.5" />
+      <rect x="9" y="15" width="6" height="5" rx="1.5" />
+      <path d="M9 6.5h6" />
+      <path d="M6 9v3a2 2 0 0 0 2 2h4v1" />
+      <path d="M18 9v3a2 2 0 0 1-2 2h-4" />
+    </BaseIcon>
+  );
+}
+
+export function BrainIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 4.5a3 3 0 0 0-3 3c0 .4.1.8.2 1.1A3 3 0 0 0 5 11.5a3 3 0 0 0 1.4 2.5A3 3 0 0 0 9.5 19h1V4.5h-1z" />
+      <path d="M14.5 4.5a3 3 0 0 1 3 3c0 .4-.1.8-.2 1.1A3 3 0 0 1 19 11.5a3 3 0 0 1-1.4 2.5A3 3 0 0 1 14.5 19h-1V4.5h1z" />
+    </BaseIcon>
+  );
+}

@@ -56,6 +56,49 @@ class SystemOverviewResponse(BaseModel):
     recent_logs: list[LogEntryResponse]
 
 
+class WorkforceAgentSnapshot(BaseModel):
+    agent_id: str
+    slug: str
+    name: str
+    description: str
+    lifecycle_state: str
+    provider_id: str | None = None
+    provider_name: str | None = None
+    provider_status: str | None = None
+    model: str
+    latest_run_id: str | None = None
+    latest_run_status: str | None = None
+    current_phase: str | None = None
+    current_task: str | None = None
+    context_window: int
+    estimated_input_tokens: int | None = None
+    memory_count: int
+    tool_count: int
+    tools: list[str]
+    profile_id: str | None = None
+
+
+class WorkforceStatsResponse(BaseModel):
+    agents_total: int
+    agents_active: int
+    agents_idle: int
+    agents_queued: int
+    agents_failed: int
+    runs_active: int
+    runs_completed: int
+    runs_failed: int
+    avg_duration_ms: int | None = None
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_tokens: int
+    tool_calls_total: int
+    tool_failures_total: int
+    memories_total: int
+    tools_registered: int
+    tools_enabled: int
+    agents: list[WorkforceAgentSnapshot]
+
+
 class SystemInfoResponse(BaseModel):
     service: str
     environment: str

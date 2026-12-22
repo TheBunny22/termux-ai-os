@@ -51,6 +51,7 @@ from app.services.health_service import HealthService
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
 from app.services.system_service import SystemService
+from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
@@ -146,6 +147,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mcp_manager,
     )
     agent_core_service = AgentCoreService(agent_core_repo, agent_repo, system_repo)
+    for definition, handler in get_memory_tools(agent_core_service):
+        tool_registry.register(definition, handler)
     run_service = RunService(
         runs_repo,
         agent_repo,

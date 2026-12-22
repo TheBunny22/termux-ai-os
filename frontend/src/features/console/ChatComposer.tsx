@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { SendIcon, StopIcon } from "../../components/ui/Icons";
 
 interface ChatComposerProps {
@@ -27,6 +27,16 @@ export function ChatComposer({
   focusRef,
 }: ChatComposerProps) {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 899px)");
+    const update = () => setIsNarrowViewport(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   const setRef = (el: HTMLTextAreaElement | null) => {
     localRef.current = el;
@@ -74,9 +84,10 @@ export function ChatComposer({
           <button
             type="button"
             className="chat-composer-btn chat-composer-stop"
+            style={{ transition: "opacity 150ms ease, transform 150ms ease, background-color 150ms ease" }}
             onClick={onCancel}
             aria-label="Stop generation"
-            title="Stop"
+            title="Stop generation"
           >
             <StopIcon width="15" height="15" />
           </button>
@@ -84,21 +95,27 @@ export function ChatComposer({
           <button
             type="submit"
             className="chat-composer-btn chat-composer-send"
+            style={{ transition: "opacity 150ms ease, transform 150ms ease, background-color 150ms ease" }}
             disabled={submitting || disabled}
+            aria-busy={submitting}
             aria-label="Send"
-            title="Send message"
+            title={submitting ? "Sending message…" : "Send message"}
           >
             <SendIcon width="16" height="16" />
           </button>
         )}
       </form>
 
-      {error || value.length > 1000 ? (
+      {error || value.length > 1000 || !isNarrowViewport ? (
         <div className="chat-composer-status">
           {error ? (
             <p className="field-error" role="alert">
               {error}
             </p>
+          ) : !isNarrowViewport ? (
+            <span className="chat-turn-time" style={{ opacity: 0.78 }}>
+              Enter to send · Shift+Enter for new line
+            </span>
           ) : (
             <span />
           )}

@@ -21,6 +21,11 @@ interface ChatMessageProps {
   onToggleSpeak?: (() => void) | undefined;
 }
 
+function formatIsoTimestamp(value: string): string {
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? value : new Date(parsed).toISOString();
+}
+
 function CopyIconButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -38,6 +43,7 @@ function CopyIconButton({ text }: { text: string }) {
     <button
       type="button"
       className="chat-action-icon"
+      style={{ minWidth: "32px", minHeight: "32px" }}
       onClick={handleCopy}
       aria-label={copied ? "Message copied" : "Copy message"}
       title={copied ? "Copied" : "Copy"}
@@ -79,8 +85,10 @@ export function ChatMessage({
         <div className="chat-user-bubble">
           <p className="chat-user-text">{message.content}</p>
         </div>
-        <div className="chat-turn-footer chat-turn-footer-user">
-          <span className="chat-turn-time">{formatRelativeTime(message.created_at)}</span>
+        <div className="chat-turn-footer chat-turn-footer-user" style={{ gap: "8px", minHeight: "32px" }}>
+          <span className="chat-turn-time" title={formatIsoTimestamp(message.created_at)}>
+            {formatRelativeTime(message.created_at)}
+          </span>
           {message.content ? <CopyIconButton text={message.content} /> : null}
         </div>
       </article>
@@ -106,7 +114,9 @@ export function ChatMessage({
         </span>
         <span className="chat-assistant-name">{agentName}</span>
         {isPartial ? <StatusBadge label="Partial" tone="warning" /> : null}
-        <span className="chat-turn-time">{formatRelativeTime(message.created_at)}</span>
+        <span className="chat-turn-time" title={formatIsoTimestamp(message.created_at)}>
+          {formatRelativeTime(message.created_at)}
+        </span>
       </div>
 
       <div className="chat-assistant-body">
@@ -118,12 +128,13 @@ export function ChatMessage({
       </div>
 
       {(message.content || onRetry || onToggleSpeak) ? (
-        <div className="chat-turn-footer chat-turn-footer-assistant">
+        <div className="chat-turn-footer chat-turn-footer-assistant" style={{ gap: "8px", minHeight: "32px" }}>
           {message.content ? <CopyIconButton text={message.content} /> : null}
           {message.content && onToggleSpeak ? (
             <button
               type="button"
               className="chat-action-icon"
+              style={{ minWidth: "32px", minHeight: "32px" }}
               onClick={onToggleSpeak}
               aria-label={isSpeaking ? "Stop reading response" : "Read response aloud"}
               aria-pressed={isSpeaking}
@@ -136,6 +147,7 @@ export function ChatMessage({
             <button
               type="button"
               className="chat-action-icon"
+              style={{ minWidth: "32px", minHeight: "32px" }}
               onClick={onRetry}
               aria-label="Retry response"
               title="Retry"

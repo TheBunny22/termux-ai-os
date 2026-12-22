@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from httpx import AsyncClient
 
 from app.domain.enums import ProviderType
-from app.providers.base import ChatMessage, StreamChunk, TokenUsage, ToolSpec
+from app.providers.base import ChatMessage, StreamChunk, TokenUsage, ToolCallRequest, ToolSpec
 from app.services.agent_core_service import AgentCoreService
 from app.services.provider_service import ProviderService
 
@@ -243,3 +243,113 @@ async def test_profiles_intelligence_memory_isolation_and_run_state(
     assert fail_state.json()["current_phase"] == "failed"
     assert fail_state.json()["completion_reason"] == "PROVIDER_TIMEOUT"
     assert fail_state.json()["resumable"] is True
+
+
+async def test_parallel_read_only_tools_execute_when_enabled(
+    admin_session: tuple[AsyncClient, str],
+    monkeypatch: object,
+) -> None:
+    client, csrf = admin_session
+    headers = {"X-CSRF-Token": csrf}
+
+    prov = await client.post(
+        "/api/v1/providers",
+        headers=headers,
+        json={
+            "name": "Parallel Mock",
+            "provider_type": ProviderType.OPENAI.value,
+            "base_url": "https://api.openai.com/v1",
+            "default_model": "gpt-4o-mini",
+        },
+    )
+    prov_id = str(prov.json()["id"])
+    await client.put(
+        f"/api/v1/providers/{prov_id}/secret",
+        headers=headers,
+        json={"api_key": "sk-parallel-test-secret-012345"},
+    )
+    ag = await client.post(
+        "/api/v1/agents",
+        headers=headers,
+        json={
+            "slug": "parallel-agent",
+            "name": "Parallel Agent",
+            "provider_id": prov_id,
+            "model": "gpt-4o-mini",
+        },
+    )
+    aid = str(ag.json()["id"])
+    await client.put(
+        f"/api/v1/agents/{aid}/permissions",
+        headers=headers,
+        json=[
+            {"scope_type": "tool", "resource_id": "time.now", "action": "invoke", "allowed": True},
+            {
+                "scope_type": "tool",
+                "resource_id": "workspace.list_files",
+                "action": "invoke",
+                "allowed": True,
+            },
+        ],
+    )
+    cfg = (await client.get(f"/api/v1/agents/{aid}/intelligence")).json()["config"]
+    cfg["loop"]["parallel_tools"] = True
+    await client.put(f"/api/v1/agents/{aid}/intelligence", headers=headers, json={"config": cfg})
+
+    app = client._transport.app  # type: ignore[attr-defined]
+    prov_service: ProviderService = app.state.provider_service
+    round_num = 0
+
+    async def two_tool_stream(
+        *,
+        provider_id: str,
+        model: str,
+        messages: list[ChatMessage],
+        temperature: float,
+        max_tokens: int,
+        timeout_sec: float = 120.0,
+        tools: list[ToolSpec] | None = None,
+    ) -> AsyncIterator[StreamChunk]:
+        nonlocal round_num
+        round_num += 1
+        if round_num == 1:
+            yield StreamChunk(
+                type="tool_call",
+                tool_call=ToolCallRequest(id="tc_1", name="time.now", arguments={}),
+            )
+            yield StreamChunk(
+                type="tool_call",
+                tool_call=ToolCallRequest(id="tc_2", name="workspace.list_files", arguments={}),
+            )
+            yield StreamChunk(type="done", finish_reason="tool_calls")
+            return
+        yield StreamChunk(type="text_delta", delta="Both read-only tools completed.")
+        yield StreamChunk(type="done", finish_reason="stop")
+
+    monkeypatch.setattr(prov_service, "stream_with_provider", two_tool_stream)  # type: ignore[attr-defined]
+
+    run_resp = await client.post(
+        f"/api/v1/agents/{aid}/runs",
+        headers=headers,
+        json={"input_text": "Check time and workspace files"},
+    )
+    assert run_resp.status_code == 202
+    rid = str(run_resp.json()["id"])
+    for _ in range(40):
+        st = await client.get(f"/api/v1/agents/{aid}/runs/{rid}")
+        if st.json()["status"] == "completed":
+            break
+        await asyncio.sleep(0.05)
+    assert st.json()["status"] == "completed"
+    msgs = (await client.get(f"/api/v1/agents/{aid}/messages")).json()
+    tool_msgs = [m for m in msgs if m["role"] == "tool" and m["run_id"] == rid]
+    assert [m["tool_name"] for m in tool_msgs] == ["time.now", "workspace.list_files"]
+
+    # Workforce live stats endpoint aggregates real SQLite rows
+    stats = await client.get("/api/v1/system/workforce-stats")
+    assert stats.status_code == 200
+    sbody = stats.json()
+    assert sbody["agents_total"] >= 1
+    assert sbody["runs_completed"] >= 1
+    assert sbody["tools_registered"] >= 6
+    assert any(a["agent_id"] == aid for a in sbody["agents"])

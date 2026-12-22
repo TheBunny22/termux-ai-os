@@ -15,6 +15,7 @@ from app.schemas.system import (
     SystemOverviewResponse,
     SystemSettingsResponse,
     SystemSettingsUpdateRequest,
+    WorkforceStatsResponse,
 )
 from app.services.principal import Principal
 
@@ -68,6 +69,15 @@ async def get_system_overview(
     _: None = Depends(require_scope("settings:read")),
 ) -> SystemOverviewResponse:
     return get_system_service(request).get_overview(principal)
+
+
+@router.get("/system/workforce-stats", response_model=WorkforceStatsResponse)
+async def get_workforce_stats(
+    request: Request,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:read")),
+) -> WorkforceStatsResponse:
+    return get_system_service(request).get_workforce_stats(principal)
 
 
 @router.get("/system/info", response_model=SystemInfoResponse)

@@ -348,6 +348,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-temp"
                 type="number"
+                inputMode="decimal"
                 step="0.1"
                 min="0"
                 max="2"
@@ -360,6 +361,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-tokens"
                 type="number"
+                inputMode="numeric"
                 className="input"
                 value={maxTokens}
                 onChange={(e) => setMaxTokens(e.target.value)}
@@ -369,6 +371,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-steps"
                 type="number"
+                inputMode="numeric"
                 className="input"
                 value={maxToolSteps}
                 onChange={(e) => setMaxToolSteps(e.target.value)}
@@ -400,6 +403,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-restarts"
                 type="number"
+                inputMode="numeric"
                 className="input"
                 value={maxRestarts}
                 onChange={(e) => setMaxRestarts(e.target.value)}
@@ -413,6 +417,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-heartbeat"
                 type="number"
+                inputMode="numeric"
                 className="input"
                 value={heartbeatIntervalSec}
                 onChange={(e) => setHeartbeatIntervalSec(e.target.value)}
@@ -426,6 +431,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
               <input
                 id="agent-concurrent"
                 type="number"
+                inputMode="numeric"
                 className="input"
                 value={maxConcurrentRuns}
                 onChange={(e) => setMaxConcurrentRuns(e.target.value)}

@@ -107,6 +107,15 @@ class RunService:
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
 
+    def _read_only_tool_names(self) -> set[str]:
+        if self._ext is None:
+            return set()
+        return {
+            str(row["name"])
+            for row in self._ext.list_tools()
+            if str(row["permission_scope"]) == "read_only" and bool(row["enabled"])
+        }
+
     def _allowed_tool_specs(self, agent_id: str) -> list[ToolSpec]:
         """Return ToolSpecs explicitly granted to this agent, enabled, and loaded."""
         if self._ext is None or self._tool_registry is None or self._tool_executor is None:
@@ -679,6 +688,7 @@ class RunService:
         consecutive_tool_errors: dict[str, int] = {}
         last_tool_error: dict[str, str] = {}
         disabled_tools_for_run: set[str] = set()
+        read_only_tools = self._read_only_tool_names()
         max_iters = max(max_tool_steps, effective_loop.max_iterations)
 
         self._emit_stage(
@@ -826,6 +836,47 @@ class RunService:
                         tool_calls=step_tool_calls,
                     )
                 )
+                parallel_results: dict[str, Any] = {}
+                if (
+                    effective_loop.parallel_tools
+                    and len(step_tool_calls) > 1
+                    and all(
+                        tc.name in read_only_tools
+                        and tc.name not in disabled_tools_for_run
+                        and seen_call_counts.get(
+                            f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, default=str)}",
+                            0,
+                        )
+                        < effective_loop.max_repeated_calls
+                        for tc in step_tool_calls
+                    )
+                ):
+                    for tc in step_tool_calls:
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="tool_running",
+                            message=f"Executing tool '{tc.name}' in parallel…",
+                            extra={"tool_name": tc.name},
+                        )
+                    gathered = await asyncio.gather(
+                        *(
+                            self._tool_executor.execute(
+                                agent_id=agent_id,
+                                tool_name=tc.name,
+                                arguments=tc.arguments,
+                                actor_type="system",
+                                actor_id=agent_id,
+                                run_id=run_id,
+                            )
+                            for tc in step_tool_calls
+                        ),
+                        return_exceptions=True,
+                    )
+                    parallel_results = {
+                        tc.id: res for tc, res in zip(step_tool_calls, gathered, strict=True)
+                    }
+
                 for tc in step_tool_calls:
                     if self._runs.is_cancel_requested(run_id):
                         return False
@@ -835,7 +886,7 @@ class RunService:
                     seen_call_counts[sig_key] = prior_count + 1
 
                     # Loop / repeated-failure circuit breakers (avoids wasting budget).
-                    if tc.name in disabled_tools_for_run:
+                    if tc.id not in parallel_results and tc.name in disabled_tools_for_run:
                         tool_payload_text = json.dumps(
                             {
                                 "error": "TOOL_CIRCUIT_OPEN",
@@ -855,7 +906,10 @@ class RunService:
                             message=f"Skipped '{tc.name}' after repeated failures.",
                             extra={"tool_name": tc.name},
                         )
-                    elif prior_count >= effective_loop.max_repeated_calls:
+                    elif (
+                        tc.id not in parallel_results
+                        and prior_count >= effective_loop.max_repeated_calls
+                    ):
                         tool_payload_text = json.dumps(
                             {
                                 "error": "TOOL_LOOP_DETECTED",
@@ -876,22 +930,29 @@ class RunService:
                         )
                     else:
                         tool_calls_made += 1
-                        self._emit_stage(
-                            run_id=run_id,
-                            agent_id=agent_id,
-                            stage="tool_running",
-                            message=f"Executing tool '{tc.name}'…",
-                            extra={"tool_name": tc.name},
-                        )
-                        try:
-                            tool_res = await self._tool_executor.execute(
-                                agent_id=agent_id,
-                                tool_name=tc.name,
-                                arguments=tc.arguments,
-                                actor_type="system",
-                                actor_id=agent_id,
+                        if tc.id not in parallel_results:
+                            self._emit_stage(
                                 run_id=run_id,
+                                agent_id=agent_id,
+                                stage="tool_running",
+                                message=f"Executing tool '{tc.name}'…",
+                                extra={"tool_name": tc.name},
                             )
+                        try:
+                            if tc.id in parallel_results:
+                                raw_res = parallel_results[tc.id]
+                                if isinstance(raw_res, BaseException):
+                                    raise raw_res
+                                tool_res = raw_res
+                            else:
+                                tool_res = await self._tool_executor.execute(
+                                    agent_id=agent_id,
+                                    tool_name=tc.name,
+                                    arguments=tc.arguments,
+                                    actor_type="system",
+                                    actor_id=agent_id,
+                                    run_id=run_id,
+                                )
                             tool_payload_text = (
                                 tool_res.output
                                 if tool_res.status == "ok"
@@ -1019,7 +1080,6 @@ class RunService:
                 error_info=error_info,
             )
 
-        # shortcut: parallel_tools runs sequentially until tools declare a side-effect-free flag.
         try:
             finished = await asyncio.wait_for(_consume_stream(), timeout=timeout_sec)
             if not finished:

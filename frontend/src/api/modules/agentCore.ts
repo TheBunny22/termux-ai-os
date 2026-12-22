@@ -123,7 +123,58 @@ export interface ExecutionState {
   updated_at: string;
 }
 
+export interface WorkforceAgentSnapshot {
+  agent_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  lifecycle_state: string;
+  provider_id: string | null;
+  provider_name: string | null;
+  provider_status: string | null;
+  model: string;
+  latest_run_id: string | null;
+  latest_run_status: string | null;
+  current_phase: string | null;
+  current_task: string | null;
+  context_window: number;
+  estimated_input_tokens: number | null;
+  memory_count: number;
+  tool_count: number;
+  tools: string[];
+  profile_id: string | null;
+}
+
+export interface WorkforceStats {
+  agents_total: number;
+  agents_active: number;
+  agents_idle: number;
+  agents_queued: number;
+  agents_failed: number;
+  runs_active: number;
+  runs_completed: number;
+  runs_failed: number;
+  avg_duration_ms: number | null;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  tool_calls_total: number;
+  tool_failures_total: number;
+  memories_total: number;
+  tools_registered: number;
+  tools_enabled: number;
+  agents: WorkforceAgentSnapshot[];
+}
+
+export interface MemorySummary {
+  agent_id: string;
+  total_entries: number;
+  by_type: Record<string, number>;
+  summary_text: string;
+}
+
 export const agentCoreApi = {
+  getWorkforceStats: () => apiGet<WorkforceStats>("/api/v1/system/workforce-stats"),
   listProfiles: () => apiGet<ExecutionProfile[]>("/api/v1/execution-profiles"),
   getIntelligence: (agentId: string) =>
     apiGet<AgentIntelligenceResponse>(`/api/v1/agents/${agentId}/intelligence`),
@@ -138,9 +189,23 @@ export const agentCoreApi = {
     ),
   storeMemory: (
     agentId: string,
-    payload: { memory_type: MemoryTypeName; content: string; importance?: number },
+    payload: {
+      memory_type: MemoryTypeName;
+      content: string;
+      summary?: string;
+      importance?: number;
+    },
   ) =>
     apiPost<MemoryEntry>(`/api/v1/agents/${agentId}/memory`, payload),
+  updateMemory: (
+    agentId: string,
+    memoryId: string,
+    payload: { content?: string; summary?: string; importance?: number },
+  ) => apiPut<MemoryEntry>(`/api/v1/agents/${agentId}/memory/${memoryId}`, payload),
+  searchMemories: (agentId: string, query: string, limit = 12) =>
+    apiPost<MemoryEntry[]>(`/api/v1/agents/${agentId}/memory/search`, { query, limit }),
+  summarizeMemories: (agentId: string) =>
+    apiGet<MemorySummary>(`/api/v1/agents/${agentId}/memory/summary`),
   deleteMemory: (agentId: string, memoryId: string) =>
     apiDelete<void>(`/api/v1/agents/${agentId}/memory/${memoryId}`),
   clearMemories: (agentId: string) =>

@@ -3,6 +3,14 @@
 ## Unreleased — Interactive Console & Inbound MCP Upgrade (2026-12-21)
 
 ### Added
+- **AI Agent Control Center UX Redesign:**
+  - Added `GET /api/v1/system/workforce-stats` (`system.py`, `system_service.py`) aggregating real SQLite workforce, run, token, tool, and memory metrics.
+  - Added agent-scoped `memory_search` and `memory_store` built-in tools (`backend/app/tools/builtins/memory.py`) and wired `parallel_tools` for concurrent `read_only` tool execution in `RunService`.
+  - Added **AI Workforce Office** (`WorkforceOffice.tsx`) with state-driven SVG desk doodles and live inspector on `OverviewPage.tsx`.
+  - Added **Live Workflows** (`WorkflowsPage.tsx`, `LiveWorkflowCanvas.tsx`) with zoom/pan/pinch/fullscreen and infrastructure connector cards.
+  - Added **Memory & Context Center** (`MemoryContextPage.tsx`) with segmented token budget bar, compaction toggle, search, pin, and CRUD.
+  - Added **Guided 7-Step Agent Setup Wizard** (`AgentWizardPage.tsx`) on `/agents/new` prioritizing Gemini and least-privilege tool recommendations.
+  - Configured & live-verified `Global AI Research Intelligence Agent` (`research-agent` profile, research-only tools, `gemini-3.5-flash-lite` live run + episodic memory capture).
 - **Agent Core Infrastructure (`0003_agent_core.sql`):**
   - Added `backend/app/core/` (`intelligence.py`, `token_budget.py`, `memory_manager.py`, `planner.py`, `loop_controller.py`), `AgentCoreRepository`, `AgentCoreService`, and REST routes (`/execution-profiles`, `/agents/{id}/intelligence`, `/agents/{id}/memory*`, `/agents/{id}/runs/{run_id}/state`, `/recover`).
   - Integrated memory retrieval (wrapped as untrusted data), token-budgeted context compaction, structured task planning, `AgenticLoopController` safeguards, episodic auto-memory extraction, and interrupted-state tracking directly into `RunService`.

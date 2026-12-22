@@ -10,6 +10,8 @@ export type RouteMatch =
   | { page: "plugins" }
   | { page: "mcp" }
   | { page: "console"; agentId?: string }
+  | { page: "workflows"; agentId?: string }
+  | { page: "memory"; agentId?: string }
   | { page: "logs" }
   | { page: "system" }
   | { page: "settings" };
@@ -38,6 +40,8 @@ export function parseRoute(pathname: string): RouteMatch {
   if (clean === "/plugins") return { page: "plugins" };
   if (clean === "/mcp") return { page: "mcp" };
   if (clean === "/console") return { page: "console" };
+  if (clean === "/workflows") return { page: "workflows" };
+  if (clean === "/memory") return { page: "memory" };
   if (clean === "/logs") return { page: "logs" };
   if (clean === "/system") return { page: "system" };
   if (clean === "/settings") return { page: "settings" };

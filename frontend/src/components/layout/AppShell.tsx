@@ -3,6 +3,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useWebSocketStatus } from "../../hooks/useWebSocket";
 import {
   AgentsIcon,
+  BrainIcon,
   ConsoleIcon,
   LogsIcon,
   McpIcon,
@@ -15,6 +16,7 @@ import {
   SettingsIcon,
   SunIcon,
   SystemIcon,
+  WorkflowIcon,
 } from "../ui/Icons";
 import { Modal } from "../ui/Modal";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -33,11 +35,13 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { id: "overview", label: "Overview", shortLabel: "Overview", path: "/", icon: OverviewIcon, mobilePrimary: true },
   { id: "agents", label: "Agents", shortLabel: "Agents", path: "/agents", icon: AgentsIcon, mobilePrimary: true },
+  { id: "workflows", label: "Workflows", shortLabel: "Workflows", path: "/workflows", icon: WorkflowIcon, mobilePrimary: true },
+  { id: "memory", label: "Memory & Context", shortLabel: "Memory", path: "/memory", icon: BrainIcon },
+  { id: "console", label: "Console", shortLabel: "Console", path: "/console", icon: ConsoleIcon, mobilePrimary: true },
+  { id: "logs", label: "Activity", shortLabel: "Activity", path: "/logs", icon: LogsIcon },
   { id: "providers", label: "Providers", shortLabel: "Providers", path: "/providers", icon: ProvidersIcon },
   { id: "plugins", label: "Plugins", shortLabel: "Plugins", path: "/plugins", icon: PluginsIcon },
   { id: "mcp", label: "MCP Servers", shortLabel: "MCP", path: "/mcp", icon: McpIcon },
-  { id: "console", label: "Console", shortLabel: "Console", path: "/console", icon: ConsoleIcon, mobilePrimary: true },
-  { id: "logs", label: "Logs & Events", shortLabel: "Logs", path: "/logs", icon: LogsIcon, mobilePrimary: true },
   { id: "system", label: "System", shortLabel: "System", path: "/system", icon: SystemIcon },
   { id: "settings", label: "Settings", shortLabel: "Settings", path: "/settings", icon: SettingsIcon },
 ];
@@ -254,6 +258,7 @@ export function AppShell({
                   <a
                     href={item.path}
                     className={`sheet-nav-link ${isActive ? "sheet-nav-link-active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
                     onClick={(e) => handleNavClick(item.path, e)}
                   >
                     <Icon />

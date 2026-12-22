@@ -69,6 +69,8 @@ export function ConsoleToolbar({
     effectiveStage !== null &&
     effectiveStage !== "completed" &&
     Object.prototype.hasOwnProperty.call(STAGE_CHIP_LABELS, effectiveStage);
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0] ?? null;
+  const modelSuffix = selectedAgent?.model ? ` · ${selectedAgent.model}` : "";
 
   return (
     <div className="chat-toolbar">
@@ -98,7 +100,7 @@ export function ConsoleToolbar({
             className={`chat-tool-btn ${autoRead ? "chat-tool-btn-active" : ""}`}
             aria-label={autoRead ? "Disable auto-read responses" : "Enable auto-read responses"}
             aria-pressed={autoRead}
-            title={autoRead ? "Auto-read on" : "Auto-read off"}
+            title={autoRead ? "Auto-read responses: On" : "Auto-read responses: Off"}
             onClick={onToggleAutoRead}
           >
             {autoRead ? <VolumeIcon width="16" height="16" /> : <VolumeOffIcon width="16" height="16" />}
@@ -109,7 +111,7 @@ export function ConsoleToolbar({
           className={`chat-tool-btn ${showDetails ? "chat-tool-btn-active" : ""}`}
           aria-label="Toggle run details"
           aria-pressed={showDetails}
-          title="Run details"
+          title={showDetails ? `Hide run details${modelSuffix}` : `Show run details${modelSuffix}`}
           onClick={onToggleDetails}
         >
           <InfoIcon width="16" height="16" />
@@ -119,7 +121,7 @@ export function ConsoleToolbar({
           className={`chat-tool-btn ${showSearch ? "chat-tool-btn-active" : ""}`}
           aria-label="Toggle search"
           aria-pressed={showSearch}
-          title="Search messages"
+          title={showSearch ? "Hide message search" : "Search messages"}
           onClick={onToggleSearch}
         >
           <SearchIcon width="16" height="16" />
@@ -129,7 +131,7 @@ export function ConsoleToolbar({
           className={`chat-tool-btn ${showRunsPanel ? "chat-tool-btn-active" : ""}`}
           aria-label="Toggle run history"
           aria-pressed={showRunsPanel}
-          title="Run history"
+          title={showRunsPanel ? "Hide run history" : "Show run history"}
           onClick={onToggleRunsPanel}
         >
           <HistoryIcon width="16" height="16" />
@@ -138,7 +140,8 @@ export function ConsoleToolbar({
           type="button"
           className="chat-tool-btn"
           aria-label="Refresh conversation"
-          title="Refresh"
+          aria-busy={loadingHistory}
+          title={loadingHistory ? "Refreshing conversation…" : "Refresh conversation"}
           onClick={onRefresh}
           disabled={loadingHistory}
         >

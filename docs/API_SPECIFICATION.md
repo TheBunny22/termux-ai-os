@@ -404,3 +404,4 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 - `GET /agents/{agent_id}/intelligence` · `PUT /agents/{agent_id}/intelligence`.
 - `GET /agents/{agent_id}/memory` · `POST /agents/{agent_id}/memory` · `POST /agents/{agent_id}/memory/search` · `GET /agents/{agent_id}/memory/summary` · `PATCH /agents/{agent_id}/memory/{memory_id}` · `DELETE /agents/{agent_id}/memory/{memory_id}` · `DELETE /agents/{agent_id}/memory`.
 - `GET /agents/{agent_id}/runs/{run_id}/state` · `POST /agents/{agent_id}/runs/{run_id}/recover`.
+- `GET /system/workforce-stats` — real SQLite-aggregated workforce, run, token, tool, and memory statistics plus per-agent live snapshots.

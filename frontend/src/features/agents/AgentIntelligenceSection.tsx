@@ -161,6 +161,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
         </div>
         <button
           type="button"
+          aria-expanded={advanced}
           className="btn btn-secondary btn-compact"
           onClick={() => setAdvanced((v) => !v)}
         >
@@ -212,6 +213,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
             <input
               id="intel-ctx-win"
               type="number"
+              inputMode="numeric"
               className="input mono"
               min={2048}
               max={2000000}
@@ -231,6 +233,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
             <input
               id="intel-max-tools"
               type="number"
+              inputMode="numeric"
               className="input mono"
               min={0}
               max={30}
@@ -255,6 +258,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
                 <input
                   id="intel-max-iters"
                   type="number"
+                  inputMode="numeric"
                   className="input mono"
                   min={1}
                   max={25}
@@ -274,6 +278,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
                 <input
                   id="intel-noprogress"
                   type="number"
+                  inputMode="numeric"
                   className="input mono"
                   min={1}
                   max={10}
@@ -293,6 +298,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
                 <input
                   id="intel-mem-limit"
                   type="number"
+                  inputMode="numeric"
                   className="input mono"
                   min={0}
                   max={25}
@@ -312,6 +318,7 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
                 <input
                   id="intel-hist-budget"
                   type="number"
+                  inputMode="numeric"
                   className="input mono"
                   min={0}
                   max={256000}

@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { agentCoreApi } from "../../api/modules/agentCore";
 import { systemApi } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
@@ -7,7 +8,9 @@ import { PlusIcon, RefreshIcon } from "../../components/ui/Icons";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { useHealthStatus } from "../../hooks/useHealthStatus";
+import { useWebSocketEvents } from "../../hooks/useWebSocket";
 import { formatRelativeTime } from "../../utils/format";
+import { WorkforceOffice } from "./WorkforceOffice";
 
 interface OverviewPageProps {
   onNavigate?: (path: string) => void;
@@ -17,6 +20,18 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
   const { state, retry } = useHealthStatus();
   const overviewLoader = useCallback(() => systemApi.getOverview(), []);
   const overview = useAsyncResource(overviewLoader);
+  const workforceLoader = useCallback(
+    () => agentCoreApi.getWorkforceStats().catch(() => null),
+    [],
+  );
+  const workforce = useAsyncResource(workforceLoader);
+
+  useWebSocketEvents(["*"], (evt) => {
+    if (evt.type.startsWith("run.")) {
+      workforce.reload();
+      overview.reload();
+    }
+  });
 
   return (
     <div className="overview-stack">
@@ -81,6 +96,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
                   onClick={() => {
                     retry();
                     overview.reload();
+                    workforce.reload();
                   }}
                 >
                   <RefreshIcon />
@@ -153,6 +169,61 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
               </div>
             </div>
           </section>
+
+          {workforce.state.status === "success" && workforce.state.data ? (
+            <>
+              <section className="section-block" aria-labelledby="workforce-stats-heading">
+                <div className="section-header">
+                  <h2 id="workforce-stats-heading">Live Execution & Usage</h2>
+                </div>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <span className="kpi-label">Workforce</span>
+                    <span className="kpi-value">{workforce.state.data.agents_active} active</span>
+                    <span className="kpi-meta">
+                      {workforce.state.data.agents_idle} idle · {workforce.state.data.agents_queued} queued ·{" "}
+                      {workforce.state.data.agents_failed} failed
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Runs</span>
+                    <span className="kpi-value">{workforce.state.data.runs_completed}</span>
+                    <span className="kpi-meta">
+                      {workforce.state.data.runs_active} active · {workforce.state.data.runs_failed} failed
+                      {workforce.state.data.avg_duration_ms !== null
+                        ? ` · avg ${workforce.state.data.avg_duration_ms} ms`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Provider Tokens</span>
+                    <span className="kpi-value">
+                      {workforce.state.data.total_tokens.toLocaleString()}
+                    </span>
+                    <span className="kpi-meta">
+                      {workforce.state.data.total_prompt_tokens.toLocaleString()} in ·{" "}
+                      {workforce.state.data.total_completion_tokens.toLocaleString()} out
+                    </span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Tools & Memory</span>
+                    <span className="kpi-value">{workforce.state.data.tool_calls_total} calls</span>
+                    <span className="kpi-meta">
+                      {workforce.state.data.tool_failures_total} failed ·{" "}
+                      {workforce.state.data.memories_total} memories
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <WorkforceOffice
+                agents={workforce.state.data.agents}
+                memoriesTotal={workforce.state.data.memories_total}
+                toolsEnabled={workforce.state.data.tools_enabled}
+                onNavigate={onNavigate}
+              />
+            </>
+          ) : null}
 
           <section className="section-block" aria-labelledby="recent-events-heading">
             <div className="section-header">

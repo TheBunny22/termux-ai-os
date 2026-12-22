@@ -92,6 +92,11 @@ export function ProvidersPage() {
   const [customHeadersText, setCustomHeadersText] = useState("");
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
+  const healthyCount = useMemo(() => {
+    if (state.status !== "success") return 0;
+    return state.data.filter((p) => p.enabled && p.lastTestStatus === "ok").length;
+  }, [state]);
+
   const filteredProviders = useMemo(() => {
     if (state.status !== "success") return [];
     if (tab === "opencode") return state.data.filter((p) => p.providerType === "opencode");
@@ -329,26 +334,33 @@ export function ProvidersPage() {
   return (
     <div className="page-stack">
       <div className="toolbar-row">
-        <div className="provider-tabs" role="tablist" aria-label="Filter providers">
-          {(
-            [
-              ["all", "All"],
-              ["builtin", "Built-in"],
-              ["opencode", "OpenCode"],
-              ["custom", "Custom"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`provider-tab ${tab === id ? "provider-tab-active" : ""}`}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="action-group">
+          <div className="provider-tabs" role="tablist" aria-label="Filter providers">
+            {(
+              [
+                ["all", "All"],
+                ["builtin", "Built-in"],
+                ["opencode", "OpenCode"],
+                ["custom", "Custom"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={`provider-tab ${tab === id ? "provider-tab-active" : ""}`}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {state.status === "success" && state.data.length > 0 ? (
+            <span className="badge badge-muted" aria-live="polite">
+              {healthyCount} healthy · {state.data.length} total
+            </span>
+          ) : null}
         </div>
         <div className="action-group">
           <button
