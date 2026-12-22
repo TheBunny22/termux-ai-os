@@ -352,7 +352,7 @@ Structured operational logs and lifecycle events for the dashboard.
 |--------|------|-------------|-------------|
 | `id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | Monotonic cursor for pagination |
 | `level` | `TEXT` | `NOT NULL CHECK(level IN ('debug','info','warning','error','critical'))` | Severity |
-| `category` | `TEXT` | `NOT NULL` | `system`, `agent`, `supervisor`, `provider`, `plugin`, `mcp`, `tool`, `ws` |
+| `category` | `TEXT` | `NOT NULL` | `system`, `agent`, `supervisor`, `provider`, `plugin`, `mcp`, `tool`, `ws`, `run` (persisted discrete run lifecycle events) |
 | `agent_id` | `TEXT` | `NULL REFERENCES agents(id) ON DELETE SET NULL` | Related agent |
 | `run_id` | `TEXT` | `NULL REFERENCES agent_runs(id) ON DELETE SET NULL` | Related run |
 | `source` | `TEXT` | `NOT NULL` | Logger/component name |
@@ -424,3 +424,24 @@ Bounded rolling system metrics for sparklines in System Monitoring.
 - **`agent_processes`:** Retain latest 100 entries per agent (configurable).
 - **`audit_logs`:** Retained by default (90+ days configurable); never auto-purged silently for recent security history.
 - **Backups:** Use SQLite's online backup API (`sqlite3.Connection.backup()`) rather than raw file copying while WAL is active, writing to `$TERMUX_AI_OS_DATA_DIR/backups/` with mode `0600`.
+
+---
+
+## Migration `0002_opencode_custom_providers.sql`
+
+Widens `provider_configs.provider_type` CHECK constraint via atomic table rebuild (`PRAGMA foreign_keys = OFF` → create `provider_configs_new` → copy all rows → drop old → rename → `PRAGMA foreign_keys = ON`) to allow:
+
+- `openai`, `gemini`, `openrouter`, `deepseek`, `anthropic`, `opencode`, `custom`, `llamacpp`
+
+All existing provider rows, encrypted secrets (`provider_secrets`), and agent foreign keys (`agents.provider_id`) are preserved without data loss. Non-secret provider configuration (`protocol`, `auth_mode`, `username`, `allow_loopback_http`, sanitized `custom_headers`, `manual_models`) is stored in `provider_configs.options_json`; credentials remain strictly in `provider_secrets`.
+
+---
+
+## Migration `0003_agent_core.sql`
+
+Adds 4 SQLite-native Agent Core tables without altering existing tables or rows:
+
+- `agent_execution_profiles` — built-in (`basic-assistant`, `research-agent`, `coding-agent`, `autonomous-agent`) and custom reusable templates (never grant tool permissions).
+- `agent_intelligence_configs` — per-agent JSON overrides (`memory`, `context`, `loop`, `planning`) + optional `profile_id`.
+- `agent_memories` — isolated per-agent persistent memories (`working`, `short_term`, `long_term`, `episodic`, `semantic`) with importance, version, SHA-256 `content_hash` deduplication, `access_count`, and optional `expires_at` pruning.
+- `agent_execution_states` — per-run persisted state (`current_phase`, `plan_json`, `completed_steps_json`, `pending_steps_json`, `memory_refs_json`, `saved_memory_refs_json`, `context_summary`, `context_metrics_json`, iteration/tool/retry/no-progress counters, `resumable`, `completion_reason`).

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { systemApi } from "../../api/modules/controlPlane";
+import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { RefreshIcon } from "../../components/ui/Icons";
@@ -23,12 +24,22 @@ export function SystemPage() {
     );
   }
 
-  if (res.state.status === "error" || res.state.status === "empty") {
+  if (res.state.status === "error") {
     return (
       <div className="grouped-card">
-        <ErrorState
-          message={res.state.status === "error" ? res.state.message : "No metrics available."}
-          onRetry={res.reload}
+        <ErrorState message={res.state.message} onRetry={res.reload} />
+      </div>
+    );
+  }
+
+  if (res.state.status === "empty") {
+    return (
+      <div className="grouped-card">
+        <EmptyState
+          title="No system metrics available"
+          description="Live FastAPI and SQLite telemetry has not been reported yet."
+          actionLabel="Refresh"
+          onAction={res.reload}
         />
       </div>
     );
@@ -37,32 +48,34 @@ export function SystemPage() {
   const { info, metrics } = res.state.data;
 
   return (
-    <div className="page-stack">
-      <div className="toolbar-row">
-        <p className="text-muted-sm">Live FastAPI & SQLite telemetry (no simulated charts).</p>
+    <div className="page-stack" style={{ minWidth: 0 }}>
+      <div className="toolbar-row" style={{ minWidth: 0, flexWrap: "wrap", gap: "0.75rem" }}>
+        <p className="text-muted-sm" style={{ minWidth: 0 }}>
+          Live FastAPI & SQLite telemetry (no simulated charts).
+        </p>
         <button type="button" className="btn btn-secondary btn-compact" onClick={res.reload}>
           <RefreshIcon />
           <span>Refresh</span>
         </button>
       </div>
 
-      <div className="kpi-grid">
-        <div className="kpi-card">
+      <div className="kpi-grid" style={{ minWidth: 0 }}>
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">SQLite DB Size</span>
           <span className="kpi-value">{formatBytes(metrics.sqlite_size_bytes)}</span>
           <span className="kpi-meta">WAL mode enabled</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">Registered Agents</span>
           <span className="kpi-value">{metrics.agents_total}</span>
           <span className="kpi-meta">{metrics.agents_running} running</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">Active Runs</span>
           <span className="kpi-value">{metrics.active_runs}</span>
           <span className="kpi-meta">Streaming runs active</span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">Host Memory</span>
           <span className="kpi-value">
             {metrics.memory_used_bytes !== null && metrics.memory_total_bytes
@@ -75,7 +88,7 @@ export function SystemPage() {
               : "Linux/Termux /proc only"}
           </span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">Control Plane RSS</span>
           <span className="kpi-value">
             {metrics.process_rss_bytes !== null ? formatBytes(metrics.process_rss_bytes) : "N/A"}
@@ -86,7 +99,7 @@ export function SystemPage() {
               : "Unavailable on host"}
           </span>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ minWidth: 0 }}>
           <span className="kpi-label">Disk Used</span>
           <span className="kpi-value">
             {metrics.disk_used_bytes !== null && metrics.disk_total_bytes
@@ -101,31 +114,45 @@ export function SystemPage() {
         </div>
       </div>
 
-      <section className="section-block">
+      <section className="section-block" style={{ minWidth: 0 }}>
         <div className="section-header">
           <h2>Runtime Environment</h2>
         </div>
-        <div className="grouped-card">
+        <div className="grouped-card" style={{ minWidth: 0 }}>
           <dl className="grouped-list">
             <div className="grouped-row">
               <dt className="row-label">Service</dt>
-              <dd className="row-value">{info.service}</dd>
+              <dd className="row-value" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {info.service}
+              </dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Environment</dt>
-              <dd className="row-value">{info.environment}</dd>
+              <dd className="row-value" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {info.environment}
+              </dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Python Version</dt>
-              <dd className="row-value row-value-mono">{info.python_version}</dd>
+              <dd
+                className="row-value row-value-mono"
+                style={{ minWidth: 0, overflowWrap: "anywhere" }}
+              >
+                {info.python_version}
+              </dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Platform</dt>
-              <dd className="row-value">{info.platform}</dd>
+              <dd className="row-value" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {info.platform}
+              </dd>
             </div>
             <div className="grouped-row">
               <dt className="row-label">Bind Address</dt>
-              <dd className="row-value row-value-mono">
+              <dd
+                className="row-value row-value-mono"
+                style={{ minWidth: 0, overflowWrap: "anywhere" }}
+              >
                 {info.bind_host}:{info.bind_port}
               </dd>
             </div>

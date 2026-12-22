@@ -153,17 +153,17 @@ export function McpPage() {
   };
 
   return (
-    <div className="page-stack">
-      <div className="trust-notice" role="note">
+    <div className="page-stack" style={{ minWidth: 0 }}>
+      <div className="trust-notice" role="note" style={{ minWidth: 0 }}>
         <ShieldIcon />
-        <span>
+        <span style={{ minWidth: 0 }}>
           MCP auth tokens are encrypted backend-side in memory (write-only, never returned).
           Synced tools remain blocked until explicitly assigned to an agent.
         </span>
       </div>
 
-      <div className="toolbar-row">
-        <p className="text-muted-sm">
+      <div className="toolbar-row" style={{ minWidth: 0, flexWrap: "wrap", gap: "0.75rem" }}>
+        <p className="text-muted-sm" style={{ minWidth: 0 }}>
           Executable allowlists (stdio) and SSRF validation (https) are enforced server-side.
         </p>
         <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>
@@ -199,10 +199,12 @@ export function McpPage() {
         <div className="grouped-card">
           <ul className="grouped-list">
             {state.data.map((server) => (
-              <li key={server.id} className="agent-row">
-                <div className="agent-row-info">
-                  <div className="agent-row-title-line">
-                    <span className="row-title">{server.name}</span>
+              <li key={server.id} className="agent-row" style={{ minWidth: 0 }}>
+                <div className="agent-row-info" style={{ minWidth: 0 }}>
+                  <div className="agent-row-title-line" style={{ minWidth: 0, flexWrap: "wrap" }}>
+                    <span className="row-title" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      {server.name}
+                    </span>
                     <StatusBadge
                       label={server.status}
                       tone={
@@ -214,10 +216,10 @@ export function McpPage() {
                       }
                     />
                   </div>
-                  <div className="agent-row-meta">
+                  <div className="agent-row-meta" style={{ minWidth: 0, flexWrap: "wrap" }}>
                     <span className="mono">{server.transport}</span>
                     <span>·</span>
-                    <span className="mono">
+                    <span className="mono" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                       {server.endpoint} {server.args.join(" ")}
                     </span>
                     <span>·</span>
@@ -229,7 +231,7 @@ export function McpPage() {
                     </p>
                   ) : null}
                 </div>
-                <div className="action-group">
+                <div className="action-group" style={{ flexWrap: "wrap" }}>
                   {server.status === "connected" ? (
                     <>
                       <button
@@ -362,6 +364,9 @@ export function McpPage() {
             <input
               id="mcp-timeout"
               type="number"
+              inputMode="numeric"
+              min={1}
+              max={300}
               className="input"
               value={timeoutSec}
               onChange={(e) => setTimeoutSec(e.target.value)}
@@ -435,9 +440,13 @@ export function McpPage() {
           <ul className="grouped-list">
             {syncedTools.map((tool) => (
               <li key={tool.id} className="grouped-row">
-                <div className="row-main">
-                  <span className="row-title mono">{tool.name}</span>
-                  <span className="row-sub">{tool.description}</span>
+                <div className="row-main" style={{ minWidth: 0 }}>
+                  <span className="row-title mono" style={{ overflowWrap: "anywhere" }}>
+                    {tool.name}
+                  </span>
+                  <span className="row-sub" style={{ overflowWrap: "anywhere" }}>
+                    {tool.description}
+                  </span>
                 </div>
               </li>
             ))}

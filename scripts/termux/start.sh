@@ -59,12 +59,25 @@ if [ "${1:-}" = "--daemon" ]; then
   echo "[termux-ai-os] Started in background (PID $!, http://${HOST}:${PORT})."
   echo "[termux-ai-os] Logs: ${LOG_FILE}"
 else
-  echo "$$" >"${PID_FILE}"
-  trap 'rm -f "${PID_FILE}"; if command -v termux-wake-unlock >/dev/null 2>&1; then termux-wake-unlock || true; fi' EXIT INT TERM
-  echo "[termux-ai-os] Starting on http://${HOST}:${PORT} (env=${TERMUX_AI_OS_ENV})..."
-  exec "${VENV_PYTHON}" -m uvicorn app.asgi:app \
+  "${VENV_PYTHON}" -m uvicorn app.asgi:app \
     --host "${HOST}" \
     --port "${PORT}" \
     --no-access-log \
-    --timeout-graceful-shutdown 15
+    --timeout-graceful-shutdown 15 &
+  CHILD_PID="$!"
+  echo "${CHILD_PID}" >"${PID_FILE}"
+  cleanup() {
+    if kill -0 "${CHILD_PID}" 2>/dev/null; then
+      kill -TERM "${CHILD_PID}" 2>/dev/null || true
+      wait "${CHILD_PID}" 2>/dev/null || true
+    fi
+    rm -f "${PID_FILE}"
+    if command -v termux-wake-unlock >/dev/null 2>&1; then
+      termux-wake-unlock || true
+    fi
+  }
+  trap cleanup INT TERM
+  trap 'rm -f "${PID_FILE}"; if command -v termux-wake-unlock >/dev/null 2>&1; then termux-wake-unlock || true; fi' EXIT
+  echo "[termux-ai-os] Starting on http://${HOST}:${PORT} (env=${TERMUX_AI_OS_ENV}, PID=${CHILD_PID})..."
+  wait "${CHILD_PID}"
 fi

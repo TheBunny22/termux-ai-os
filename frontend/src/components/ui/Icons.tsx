@@ -298,3 +298,152 @@ export function DownloadIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.8" {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </BaseIcon>
+  );
+}
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="2.1" {...props}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </BaseIcon>
+  );
+}
+
+export function ArrowDownIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="2" {...props}>
+      <path d="M12 5v14" />
+      <path d="M6.5 13.5L12 19l5.5-5.5" />
+    </BaseIcon>
+  );
+}
+
+export function HistoryIcon(props: IconProps) {
+  return (
+    <BaseIcon width="16" height="16" strokeWidth="1.8" {...props}>
+      <path d="M3 12a9 9 0 1 0 2.64-6.36L3 8.5" />
+      <path d="M3 3.5v5h5" />
+      <path d="M12 7.5V12l3 2" />
+    </BaseIcon>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="2" {...props}>
+      <path d="M6 9l6 6 6-6" />
+    </BaseIcon>
+  );
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <BaseIcon width="16" height="16" strokeWidth="1.8" {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <circle cx="12" cy="8" r="0.75" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function ZoomInIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.9" {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.8-3.8" />
+      <path d="M11 8v6" />
+      <path d="M8 11h6" />
+    </BaseIcon>
+  );
+}
+
+export function ZoomOutIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.9" {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.8-3.8" />
+      <path d="M8 11h6" />
+    </BaseIcon>
+  );
+}
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.9" {...props}>
+      <path d="M15 3h6v6" />
+      <path d="M9 21H3v-6" />
+      <path d="M21 3l-7 7" />
+      <path d="M3 21l7-7" />
+    </BaseIcon>
+  );
+}
+
+export function FitIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.9" {...props}>
+      <path d="M4 9V4h5" />
+      <path d="M20 9V4h-5" />
+      <path d="M4 15v5h5" />
+      <path d="M20 15v5h-5" />
+    </BaseIcon>
+  );
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.9" {...props}>
+      <path d="M8 9l-4 3 4 3" />
+      <path d="M16 9l4 3-4 3" />
+      <path d="M13.5 6l-3 12" />
+    </BaseIcon>
+  );
+}
+
+export function VolumeIcon(props: IconProps) {
+  return (
+    <BaseIcon width="16" height="16" strokeWidth="1.8" {...props}>
+      <path d="M11 5L6 9H3v6h3l5 4V5z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+    </BaseIcon>
+  );
+}
+
+export function VolumeOffIcon(props: IconProps) {
+  return (
+    <BaseIcon width="16" height="16" strokeWidth="1.8" {...props}>
+      <path d="M11 5L6 9H3v6h3l5 4V5z" />
+      <path d="M22 9l-6 6" />
+      <path d="M16 9l6 6" />
+    </BaseIcon>
+  );
+}
+
+export function WorkflowIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="6" height="5" rx="1.5" />
+      <rect x="15" y="4" width="6" height="5" rx="1.5" />
+      <rect x="9" y="15" width="6" height="5" rx="1.5" />
+      <path d="M9 6.5h6" />
+      <path d="M6 9v3a2 2 0 0 0 2 2h4v1" />
+      <path d="M18 9v3a2 2 0 0 1-2 2h-4" />
+    </BaseIcon>
+  );
+}
+
+export function BrainIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 4.5a3 3 0 0 0-3 3c0 .4.1.8.2 1.1A3 3 0 0 0 5 11.5a3 3 0 0 0 1.4 2.5A3 3 0 0 0 9.5 19h1V4.5h-1z" />
+      <path d="M14.5 4.5a3 3 0 0 1 3 3c0 .4-.1.8-.2 1.1A3 3 0 0 1 19 11.5a3 3 0 0 1-1.4 2.5A3 3 0 0 1 14.5 19h-1V4.5h1z" />
+    </BaseIcon>
+  );
+}

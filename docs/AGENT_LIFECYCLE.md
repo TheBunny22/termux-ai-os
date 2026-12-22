@@ -154,3 +154,26 @@ Progression: ~2 s -> 4 s -> 8 s -> 16 s -> 32 s -> 60 s (capped with jitter).
 - **Orphan cleanup:** Workers exit immediately if `stdin` hits EOF (control plane died), preventing zombie Python processes eating Android battery.
 - **Process group cleanup:** POSIX `start_new_session=True` allows terminating stubborn trees cleanly.
 - **Memory sampling:** Uses `/proc/<pid>/status` (`VmRSS`) on Termux/Linux with graceful fallback to `null` if unavailable (no mandatory `psutil` C build dependency).
+
+---
+
+## 8. Agent Run Lifecycle (`services/run_service.py`)
+
+Note: LLM runs currently execute inside the FastAPI control plane (`asyncio.create_task`) rather than inside the heartbeat-only worker subprocess.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued : create_run()
+    queued --> running : _execute_run() / mark_running()
+    queued --> cancelled : cancel_run() before start
+    running --> completed : stream finished + persisted
+    running --> failed : provider/config error or CONTROL_PLANE_RESTART
+    running --> cancelled : cooperative cancel / shutdown
+    running --> timed_out : run_timeout_sec exceeded (RUN_TIMEOUT)
+```
+
+- **Real stage milestones (`run.status`):** `queued` -> `initializing` -> `connecting_provider` -> `generating_response` (on first token delta) -> `saving` -> terminal status.
+- **Terminal-state guard:** `RunRepository.complete_run()` updates rows strictly `WHERE id = ? AND status IN ('queued', 'running')`, preventing late or duplicate writes from clobbering terminal state.
+- **Startup orphan recovery:** `RunService.reconcile_orphaned_runs()` runs during FastAPI lifespan startup and marks stale `queued`/`running` rows as `failed` (`CONTROL_PLANE_RESTART`).
+- **Retry:** `POST /api/v1/agents/{agent_id}/runs/{run_id}/retry` creates a fresh run from any terminal run's prompt using the exact same RBAC (`operator`), scope (`runs:execute`), concurrency cap, and audit checks.
+- **Activity persistence:** Discrete non-token lifecycle events persist in `event_logs` (`category="run"`, redacted).

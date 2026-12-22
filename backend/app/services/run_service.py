@@ -1,4 +1,4 @@
-"""Streaming run execution service broadcasting real-time events over EventBus."""
+"""Streaming run execution service broadcasting sequenced events over EventBus."""
 
 from __future__ import annotations
 
@@ -10,18 +10,31 @@ import time
 import uuid
 from typing import Any
 
+from app.core.intelligence import AgentIntelligenceConfig, PlanStepSchema
+from app.core.loop_controller import AgenticLoopController
+from app.core.memory_manager import wrap_untrusted_memories
+from app.core.planner import PlanningEngine
+from app.core.token_budget import TokenBudgetManager
 from app.db.repositories.agents import AgentRepository
+from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
 from app.db.repositories.system import SystemRepository
-from app.domain.enums import UserRole
-from app.domain.errors import AppError, not_found
+from app.domain.enums import PermissionScopeType, UserRole
+from app.domain.errors import AppError, conflict, not_found
 from app.events.bus import EventBus
-from app.providers.base import ChatMessage
+from app.providers.base import ChatMessage, ToolCallRequest, ToolSpec
 from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
 from app.security.rbac import require_role
+from app.security.redaction import redact_mapping, redact_text
+from app.services.agent_core_service import AgentCoreService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
+from app.tools.executor import ToolExecutor
+from app.tools.registry import ToolRegistry
+
+_DEFAULT_RUN_TIMEOUT_SEC = 120.0
+_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
 def _run_from_row(row: sqlite3.Row) -> RunResponse:
@@ -63,7 +76,7 @@ def _msg_from_row(row: sqlite3.Row) -> AgentMessageResponse:
 
 
 class RunService:
-    """Orchestrates persisted runs, streaming model output, cancellation, and WS events."""
+    """Orchestrates persisted runs, streaming output, timeouts, retries, and WS events."""
 
     def __init__(
         self,
@@ -73,6 +86,11 @@ class RunService:
         provider_service: ProviderService,
         system_repo: SystemRepository,
         event_bus: EventBus,
+        *,
+        ext_repo: ExtensionRepository | None = None,
+        tool_registry: ToolRegistry | None = None,
+        tool_executor: ToolExecutor | None = None,
+        agent_core: AgentCoreService | None = None,
     ) -> None:
         self._runs = runs_repo
         self._agents = agent_repo
@@ -80,7 +98,67 @@ class RunService:
         self._provider_service = provider_service
         self._system = system_repo
         self._bus = event_bus
+        self._ext = ext_repo
+        self._tool_registry = tool_registry
+        self._tool_executor = tool_executor
+        self._agent_core = agent_core
+        self._token_budget = TokenBudgetManager()
+        self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
+        self._run_sequences: dict[str, int] = {}
+
+    def _read_only_tool_names(self) -> set[str]:
+        if self._ext is None:
+            return set()
+        return {
+            str(row["name"])
+            for row in self._ext.list_tools()
+            if str(row["permission_scope"]) == "read_only" and bool(row["enabled"])
+        }
+
+    def _allowed_tool_specs(self, agent_id: str) -> list[ToolSpec]:
+        """Return ToolSpecs explicitly granted to this agent, enabled, and loaded."""
+        if self._ext is None or self._tool_registry is None or self._tool_executor is None:
+            return []
+        perms = self._agents.list_permissions(agent_id)
+        allowed_names = {
+            str(p["resource_id"])
+            for p in perms
+            if str(p["scope_type"]) == PermissionScopeType.TOOL.value and bool(p["allowed"])
+        }
+        if not allowed_names:
+            return []
+        specs: list[ToolSpec] = []
+        for row in self._ext.list_tools():
+            name = str(row["name"])
+            if name not in allowed_names or not bool(row["enabled"]):
+                continue
+            if self._tool_registry.get_handler(name) is None:
+                continue
+            try:
+                schema = dict(json.loads(str(row["input_schema_json"])))
+            except (json.JSONDecodeError, TypeError):
+                schema = {"type": "object"}
+            specs.append(
+                ToolSpec(
+                    name=name,
+                    description=str(row["description"]),
+                    input_schema=schema,
+                )
+            )
+        return specs
+
+    def reconcile_orphaned_runs(self) -> int:
+        """Mark stale active runs from an abrupt control-plane exit as failed."""
+        count = self._runs.reconcile_orphaned_runs()
+        if self._agent_core is not None:
+            self._agent_core.mark_interrupted_states()
+        return count
+
+    def _next_sequence(self, run_id: str) -> int:
+        seq = self._run_sequences.get(run_id, 0) + 1
+        self._run_sequences[run_id] = seq
+        return seq
 
     def _emit_run_event(
         self,
@@ -89,10 +167,133 @@ class RunService:
         run_id: str,
         agent_id: str,
         payload: dict[str, Any],
+        persist_message: str | None = None,
+        persist_level: str = "info",
+        persist_agent_id: bool = True,
     ) -> None:
-        full_payload = {"run_id": run_id, "agent_id": agent_id, **payload}
-        self._bus.publish(event_type=event_type, channel=f"run:{run_id}", payload=full_payload)
-        self._bus.publish(event_type=event_type, channel=f"agent:{agent_id}", payload=full_payload)
+        seq = self._next_sequence(run_id)
+        full_payload = {"run_id": run_id, "agent_id": agent_id, "sequence": seq, **payload}
+        self._bus.publish(
+            event_type=event_type,
+            channel=f"run:{run_id}",
+            payload=full_payload,
+            version=1,
+            sequence=seq,
+        )
+        self._bus.publish(
+            event_type=event_type,
+            channel=f"agent:{agent_id}",
+            payload=full_payload,
+            version=1,
+            sequence=seq,
+        )
+        if persist_message is not None:
+            self._system.append_log(
+                level=persist_level,
+                category="run",
+                source=event_type,
+                message=persist_message,
+                agent_id=agent_id if persist_agent_id else None,
+                run_id=run_id,
+                payload={
+                    "stage": payload.get("stage") or payload.get("status"),
+                    "sequence": seq,
+                    "error_code": payload.get("error_code"),
+                    "latency_ms": payload.get("latency_ms"),
+                    "total_tokens": payload.get("total_tokens"),
+                    "model": payload.get("model"),
+                    "tool_name": payload.get("tool_name"),
+                },
+            )
+
+    def _emit_stage(
+        self,
+        *,
+        run_id: str,
+        agent_id: str,
+        stage: str,
+        message: str,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"status": "running", "stage": stage, "message": message}
+        if extra:
+            payload.update(extra)
+        self._emit_run_event(
+            "run.status",
+            run_id=run_id,
+            agent_id=agent_id,
+            payload=payload,
+            persist_message=message,
+        )
+
+    def _finalize_run(
+        self,
+        *,
+        run_id: str,
+        agent_id: str,
+        status: str,
+        event_type: str,
+        output_text: str | None,
+        prompt_tokens: int | None,
+        completion_tokens: int | None,
+        total_tokens: int | None,
+        latency_ms: int,
+        message: str,
+        level: str = "info",
+        error_code: str | None = None,
+        error_message: str | None = None,
+        save_assistant_message: bool = False,
+        message_metadata: dict[str, Any] | None = None,
+    ) -> None:
+        transitioned = self._runs.complete_run(
+            run_id,
+            status=status,
+            output_text=output_text,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            latency_ms=latency_ms,
+            error_code=error_code,
+            error_message=error_message,
+        )
+        if not transitioned:
+            self._run_sequences.pop(run_id, None)
+            return
+
+        if save_assistant_message and output_text is not None:
+            self._runs.append_message(
+                agent_id=agent_id,
+                run_id=run_id,
+                role="assistant",
+                content=output_text,
+                metadata=message_metadata,
+            )
+
+        payload: dict[str, Any] = {
+            "status": status,
+            "stage": status,
+            "message": message,
+            "latency_ms": latency_ms,
+            "total_tokens": total_tokens,
+        }
+        if error_code:
+            payload["error_code"] = error_code
+        if error_message:
+            payload["error_message"] = error_message
+        if status == "completed":
+            payload["output_text"] = output_text or ""
+            payload["empty_response"] = not bool(output_text)
+
+        self._emit_run_event(
+            event_type,
+            run_id=run_id,
+            agent_id=agent_id,
+            payload=payload,
+            persist_message=message,
+            persist_level=level,
+            persist_agent_id=(error_code != "AGENT_NOT_FOUND"),
+        )
+        self._run_sequences.pop(run_id, None)
 
     def list_runs(self, principal: Principal, agent_id: str) -> list[RunResponse]:
         require_role(principal.role, UserRole.VIEWER)
@@ -163,18 +364,72 @@ class RunService:
             request_id=principal.request_id,
             ip_address=principal.ip_address,
         )
+        self._emit_run_event(
+            "run.queued",
+            run_id=run_id,
+            agent_id=agent_id,
+            payload={
+                "status": "queued",
+                "stage": "queued",
+                "message": "Run queued for execution.",
+                "model": model,
+            },
+            persist_message=f"Run queued for model '{model}'.",
+        )
 
         task = asyncio.create_task(self._execute_run(run_id, agent_id, payload.input_text))
         self._active_tasks[run_id] = task
         task.add_done_callback(lambda _t: self._active_tasks.pop(run_id, None))
         return _run_from_row(row)
 
+    def retry_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
+        """Start a fresh run using the prompt from a terminal run."""
+        require_role(principal.role, UserRole.OPERATOR)
+        existing = self._runs.get_run(run_id)
+        if not existing or str(existing["agent_id"]) != agent_id:
+            raise not_found("Run not found.")
+        status = str(existing["status"])
+        if status not in _TERMINAL_STATUSES:
+            raise conflict("Only completed, failed, cancelled, or timed-out runs can be retried.")
+        retried = self.create_run(
+            principal,
+            agent_id,
+            RunCreateRequest(input_text=str(existing["input_text"])),
+        )
+        self._system.append_audit(
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            action="run.retried",
+            target_type="run",
+            target_id=retried.id,
+            outcome="success",
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+            metadata={"previous_run_id": run_id},
+        )
+        return retried
+
     def cancel_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         require_role(principal.role, UserRole.OPERATOR)
         row = self._runs.get_run(run_id)
         if not row or str(row["agent_id"]) != agent_id:
             raise not_found("Run not found.")
-        self._runs.request_cancel(run_id)
+        if self._runs.request_cancel(run_id):
+            self._emit_run_event(
+                "run.cancel_requested",
+                run_id=run_id,
+                agent_id=agent_id,
+                payload={
+                    "status": str(row["status"]),
+                    "stage": "cancel_requested",
+                    "message": "Cancellation requested.",
+                },
+                persist_message="Cancellation requested by operator.",
+                persist_level="warning",
+            )
+            task = self._active_tasks.get(run_id)
+            if task is not None and not task.done():
+                task.cancel()
         return self.get_run(principal, agent_id, run_id)
 
     async def shutdown(self) -> None:
@@ -187,26 +442,42 @@ class RunService:
 
     async def _execute_run(self, run_id: str, agent_id: str, input_text: str) -> None:
         started = time.monotonic()
-        self._runs.mark_running(run_id)
-        agent_row = self._agents.get_agent(agent_id)
-        if not agent_row:
-            # No agent — mark failed immediately; nothing to strand.
-            self._runs.complete_run(
-                run_id,
-                status="failed",
+        if self._runs.is_cancel_requested(run_id):
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
+                status="cancelled",
+                event_type="run.cancelled",
                 output_text=None,
                 prompt_tokens=None,
                 completion_tokens=None,
                 total_tokens=None,
                 latency_ms=0,
-                error_code="AGENT_NOT_FOUND",
-                error_message="Agent not found.",
+                message="Run cancelled before execution started.",
+                level="warning",
             )
-            self._emit_run_event(
-                "run.failed",
+            return
+
+        if not self._runs.mark_running(run_id):
+            self._run_sequences.pop(run_id, None)
+            return
+
+        agent_row = self._agents.get_agent(agent_id)
+        if not agent_row:
+            self._finalize_run(
                 run_id=run_id,
                 agent_id=agent_id,
-                payload={"status": "failed", "error_code": "AGENT_NOT_FOUND"},
+                status="failed",
+                event_type="run.failed",
+                output_text=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                total_tokens=None,
+                latency_ms=0,
+                message="Agent not found.",
+                level="error",
+                error_code="AGENT_NOT_FOUND",
+                error_message="Agent not found.",
             )
             return
 
@@ -215,22 +486,20 @@ class RunService:
         try:
             params = json.loads(str(agent_row["parameters_json"]))
         except (json.JSONDecodeError, TypeError):
-            self._runs.complete_run(
-                run_id,
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
                 status="failed",
+                event_type="run.failed",
                 output_text=None,
                 prompt_tokens=None,
                 completion_tokens=None,
                 total_tokens=None,
                 latency_ms=0,
+                message="Agent parameters are not valid JSON.",
+                level="error",
                 error_code="INVALID_PARAMETERS",
                 error_message="Agent parameters are not valid JSON.",
-            )
-            self._emit_run_event(
-                "run.failed",
-                run_id=run_id,
-                agent_id=agent_id,
-                payload={"status": "failed", "error_code": "INVALID_PARAMETERS"},
             )
             return
 
@@ -238,182 +507,735 @@ class RunService:
             "run.started",
             run_id=run_id,
             agent_id=agent_id,
-            payload={"status": "running", "model": model},
+            payload={
+                "status": "running",
+                "stage": "initializing",
+                "message": "Initializing run context…",
+                "model": model,
+            },
+            persist_message=f"Initializing run with model '{model}'.",
         )
 
         if not provider_id:
             latency_ms = int((time.monotonic() - started) * 1000)
             msg = "No provider is assigned to this agent. Edit agent configuration first."
-            self._runs.complete_run(
-                run_id,
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
                 status="failed",
+                event_type="run.failed",
                 output_text=None,
                 prompt_tokens=None,
                 completion_tokens=None,
                 total_tokens=None,
                 latency_ms=latency_ms,
+                message=msg,
+                level="error",
                 error_code="PROVIDER_NOT_ASSIGNED",
                 error_message=msg,
             )
-            self._emit_run_event(
-                "run.failed",
-                run_id=run_id,
-                agent_id=agent_id,
-                payload={
-                    "status": "failed",
-                    "error_code": "PROVIDER_NOT_ASSIGNED",
-                    "error_message": msg,
-                    "latency_ms": latency_ms,
-                },
-            )
             return
 
-        messages: list[ChatMessage] = []
+        intel = (
+            self._agent_core.get_effective_config(agent_id)
+            if self._agent_core is not None
+            else AgentIntelligenceConfig()
+        )
+        raw_timeout = params.get(
+            "run_timeout_sec", intel.loop.timeout_sec or _DEFAULT_RUN_TIMEOUT_SEC
+        )
+        try:
+            timeout_sec = max(5.0, min(1800.0, float(raw_timeout)))
+        except (TypeError, ValueError):
+            timeout_sec = _DEFAULT_RUN_TIMEOUT_SEC
+
+        tool_specs = self._allowed_tool_specs(agent_id)
+        try:
+            legacy_steps = int(params.get("max_tool_steps", intel.loop.max_tool_calls))
+        except (TypeError, ValueError):
+            legacy_steps = intel.loop.max_tool_calls
+        max_tool_steps = max(1, min(25, legacy_steps))
+        # Apply configured Agent Core loop bounds server-side.
+        effective_loop = intel.loop.model_copy(
+            update={"max_tool_calls": max_tool_steps}
+            if "max_tool_steps" in params and self._agent_core is None
+            else {}
+        )
+        if self._agent_core is not None and effective_loop.max_tool_calls > 0:
+            max_tool_steps = (
+                min(max_tool_steps, effective_loop.max_tool_calls)
+                if "max_tool_steps" in params
+                else effective_loop.max_tool_calls
+            )
+        loop_ctrl = AgenticLoopController(effective_loop)
+
+        # ── Agent Core: Memory Retrieval ────────────────────────────────
+        memory_refs: list[str] = []
+        saved_memory_refs: list[str] = []
+        memory_block = ""
+        if (
+            self._agent_core is not None
+            and intel.memory.enabled
+            and intel.memory.retrieval_limit > 0
+        ):
+            self._emit_stage(
+                run_id=run_id,
+                agent_id=agent_id,
+                stage="retrieving_memory",
+                message="Retrieving relevant agent memory…",
+            )
+            retrieved = self._agent_core.retrieve_relevant_memories(
+                agent_id=agent_id,
+                query=input_text,
+                memory_types=intel.memory.types,
+                limit=intel.memory.retrieval_limit,
+                importance_threshold=intel.memory.importance_threshold,
+            )
+            memory_refs = [m.id for m in retrieved]
+            memory_block = wrap_untrusted_memories(retrieved)
+
+        # ── Agent Core: Planning ────────────────────────────────────────
+        plan: list[PlanStepSchema] = []
+        if intel.planning.enabled:
+            plan = self._planner.build_initial_plan(
+                task=input_text,
+                config=intel.planning,
+                has_tools=bool(tool_specs),
+            )
+            if plan:
+                self._emit_stage(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    stage="planning",
+                    message=f"Prepared {len(plan)}-step task plan.",
+                )
+
+        # ── Agent Core: Context Window & Token Budgeting ────────────────
+        self._emit_stage(
+            run_id=run_id,
+            agent_id=agent_id,
+            stage="building_context",
+            message="Building token-budgeted prompt context…",
+        )
+        prior_history: list[ChatMessage] = []
+        if self._agent_core is not None and intel.context.history_budget > 0:
+            for row in self._runs.list_messages(agent_id, limit=40):
+                if str(row["run_id"] or "") == run_id:
+                    continue
+                role = str(row["role"])
+                if role in ("user", "assistant", "tool"):
+                    prior_history.append(
+                        ChatMessage(
+                            role=role,
+                            content=str(row["content"]),
+                            tool_name=str(row["tool_name"]) if row["tool_name"] else None,
+                            tool_call_id=str(row["tool_call_id"]) if row["tool_call_id"] else None,
+                        )
+                    )
         system_prompt = str(agent_row["system_prompt"]).strip()
-        if system_prompt:
-            messages.append(ChatMessage(role="system", content=system_prompt))
-        messages.append(ChatMessage(role="user", content=input_text))
+        built_ctx = self._token_budget.build(
+            config=intel.context,
+            system_prompt=system_prompt,
+            memory_block=memory_block,
+            history=prior_history,
+            current_user=input_text,
+            tools=tool_specs,
+            completed_steps=[s.title for s in plan if s.status == "completed"],
+            pending_steps=[s.title for s in plan if s.status in ("pending", "in_progress")],
+        )
+        messages: list[ChatMessage] = built_ctx.messages
+        context_metrics_dict = built_ctx.metrics.to_dict()
+        context_summary = built_ctx.summary
+        if built_ctx.metrics.compactions > 0:
+            self._emit_stage(
+                run_id=run_id,
+                agent_id=agent_id,
+                stage="context_compaction",
+                message=(
+                    f"Compacted context ({built_ctx.metrics.compactions} step(s), "
+                    f"est. {built_ctx.metrics.estimated_input_tokens} tokens)."
+                ),
+            )
+        plan = self._planner.mark_phase(plan, "context_ready")
+        if self._agent_core is not None:
+            self._agent_core.save_execution_state(
+                run_id=run_id,
+                agent_id=agent_id,
+                current_phase="executing",
+                current_task=input_text,
+                plan=plan,
+                memory_refs=memory_refs,
+                saved_memory_refs=saved_memory_refs,
+                context_summary=context_summary,
+                context_metrics=context_metrics_dict,
+                iteration_count=0,
+                tool_call_count=0,
+                retry_count=0,
+                no_progress_count=0,
+                resumable=False,
+                last_successful_op="context_ready",
+            )
 
         parts: list[str] = []
         prompt_tokens: int | None = None
         completion_tokens: int | None = None
         total_tokens: int | None = None
+        first_token_seen = False
+        tool_calls_made = 0
+        tool_step_limit_hit = False
+        completion_reason = "completed"
+        seen_call_counts: dict[str, int] = {}
+        consecutive_tool_errors: dict[str, int] = {}
+        last_tool_error: dict[str, str] = {}
+        disabled_tools_for_run: set[str] = set()
+        read_only_tools = self._read_only_tool_names()
+        max_iters = max(max_tool_steps, effective_loop.max_iterations)
 
-        try:
-            async for chunk in self._provider_service.stream_with_provider(
-                provider_id=provider_id,
-                model=model,
-                messages=messages,
-                temperature=float(params.get("temperature", 0.2)),
-                max_tokens=int(params.get("max_tokens", 1024)),
-            ):
-                if self._runs.is_cancel_requested(run_id):
-                    latency_ms = int((time.monotonic() - started) * 1000)
-                    partial = "".join(parts)
-                    self._runs.complete_run(
-                        run_id,
-                        status="cancelled",
-                        output_text=partial,
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        total_tokens=total_tokens,
-                        latency_ms=latency_ms,
-                    )
-                    if partial:
-                        self._runs.append_message(
-                            agent_id=agent_id,
-                            run_id=run_id,
-                            role="assistant",
-                            content=partial,
+        self._emit_stage(
+            run_id=run_id,
+            agent_id=agent_id,
+            stage="connecting_provider",
+            message=(
+                f"Connecting to configured model provider ({len(tool_specs)} tool(s) available)…"
+                if tool_specs
+                else "Connecting to configured model provider…"
+            ),
+            extra={"model": model},
+        )
+
+        async def _consume_stream() -> bool:
+            nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
+            nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
+            for _step in range(max_iters + 1):
+                loop_ctrl.iteration_count = _step + 1
+                force_final, force_reason = loop_ctrl.should_force_finalize()
+                is_final_budget_pass = (_step >= max_tool_steps or force_final) and bool(tool_specs)
+                if is_final_budget_pass:
+                    tool_step_limit_hit = True
+                    completion_reason = force_reason or "tool_budget_reached"
+                    messages.append(
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                f"Tool step budget ({max_tool_steps}) or loop safeguard reached. "
+                                "Do not request any more tools. Summarize what you verified "
+                                "from the collected tool outputs and clearly state any gaps "
+                                "or unavailable tools."
+                            ),
                         )
-                    self._emit_run_event(
-                        "run.cancelled",
+                    )
+                    self._emit_stage(
                         run_id=run_id,
                         agent_id=agent_id,
-                        payload={"status": "cancelled", "latency_ms": latency_ms},
+                        stage="processing_results",
+                        message=(
+                            f"Tool budget reached ({max_tool_steps}); "
+                            "summarizing collected results…"
+                        ),
                     )
-                    return
+                step_text_parts: list[str] = []
+                step_tool_calls: list[ToolCallRequest] = []
+                step_prompt_tokens: int | None = None
+                step_completion_tokens: int | None = None
+                step_total_tokens: int | None = None
+                async for chunk in self._provider_service.stream_with_provider(
+                    provider_id=provider_id,
+                    model=model,
+                    messages=messages,
+                    temperature=float(params.get("temperature", 0.2)),
+                    max_tokens=int(params.get("max_tokens", 1024)),
+                    timeout_sec=timeout_sec,
+                    tools=None if is_final_budget_pass else (tool_specs if tool_specs else None),
+                ):
+                    if self._runs.is_cancel_requested(run_id):
+                        return False
 
-                if chunk.type == "text_delta" and chunk.delta:
-                    parts.append(chunk.delta)
-                    self._emit_run_event(
-                        "run.token",
-                        run_id=run_id,
-                        agent_id=agent_id,
-                        payload={"delta": chunk.delta},
-                    )
-                elif chunk.type == "usage" and chunk.usage:
-                    prompt_tokens = chunk.usage.prompt_tokens
-                    completion_tokens = chunk.usage.completion_tokens
-                    total_tokens = chunk.usage.total_tokens
-                    self._emit_run_event(
-                        "run.usage",
-                        run_id=run_id,
-                        agent_id=agent_id,
-                        payload={
-                            "prompt_tokens": prompt_tokens,
-                            "completion_tokens": completion_tokens,
-                            "total_tokens": total_tokens,
-                        },
-                    )
-                elif chunk.type == "error":
+                    if chunk.type == "text_delta" and chunk.delta:
+                        if not first_token_seen:
+                            first_token_seen = True
+                            self._emit_stage(
+                                run_id=run_id,
+                                agent_id=agent_id,
+                                stage="generating_response",
+                                message="Generating response…",
+                            )
+                        step_text_parts.append(chunk.delta)
+                        parts.append(chunk.delta)
+                        self._emit_run_event(
+                            "run.token",
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            payload={"delta": chunk.delta},
+                        )
+                    elif chunk.type == "tool_call" and chunk.tool_call is not None:
+                        step_tool_calls.append(chunk.tool_call)
+                    elif chunk.type == "usage" and chunk.usage:
+                        # Providers like Gemini emit cumulative usageMetadata on every SSE chunk;
+                        # keep the latest snapshot per step and sum only across distinct steps.
+                        if chunk.usage.prompt_tokens is not None:
+                            step_prompt_tokens = chunk.usage.prompt_tokens
+                        if chunk.usage.completion_tokens is not None:
+                            step_completion_tokens = chunk.usage.completion_tokens
+                        if chunk.usage.total_tokens is not None:
+                            step_total_tokens = chunk.usage.total_tokens
+                        self._emit_run_event(
+                            "run.usage",
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            payload={
+                                "prompt_tokens": (prompt_tokens or 0) + (step_prompt_tokens or 0)
+                                if (prompt_tokens is not None or step_prompt_tokens is not None)
+                                else None,
+                                "completion_tokens": (completion_tokens or 0)
+                                + (step_completion_tokens or 0)
+                                if (
+                                    completion_tokens is not None
+                                    or step_completion_tokens is not None
+                                )
+                                else None,
+                                "total_tokens": (total_tokens or 0) + (step_total_tokens or 0)
+                                if (total_tokens is not None or step_total_tokens is not None)
+                                else None,
+                            },
+                        )
+                    elif chunk.type == "error":
+                        raise AppError(
+                            chunk.error_code or "PROVIDER_ERROR",
+                            chunk.error_message or "Provider stream error.",
+                            status_code=502,
+                        )
+
+                if step_prompt_tokens is not None:
+                    prompt_tokens = (prompt_tokens or 0) + step_prompt_tokens
+                if step_completion_tokens is not None:
+                    completion_tokens = (completion_tokens or 0) + step_completion_tokens
+                if step_total_tokens is not None:
+                    total_tokens = (total_tokens or 0) + step_total_tokens
+
+                if not step_tool_calls or self._tool_executor is None:
+                    if is_final_budget_pass and not "".join(step_text_parts).strip():
+                        raise AppError(
+                            "TOOL_STEP_LIMIT",
+                            f"Agent reached maximum tool steps ({max_tool_steps}) "
+                            "without producing a final response.",
+                            status_code=502,
+                        )
+                    return True
+
+                if _step >= max_tool_steps:
                     raise AppError(
-                        chunk.error_code or "PROVIDER_ERROR",
-                        chunk.error_message or "Provider stream error.",
+                        "TOOL_STEP_LIMIT",
+                        f"Agent exceeded maximum tool steps ({max_tool_steps}).",
                         status_code=502,
                     )
-        except asyncio.CancelledError:
-            # Shutdown/cancellation: transition to ``cancelled`` rather than leaving
-            # the row permanently in ``running``.
+
+                messages.append(
+                    ChatMessage(
+                        role="assistant",
+                        content="".join(step_text_parts),
+                        tool_calls=step_tool_calls,
+                    )
+                )
+                parallel_results: dict[str, Any] = {}
+                if (
+                    effective_loop.parallel_tools
+                    and len(step_tool_calls) > 1
+                    and all(
+                        tc.name in read_only_tools
+                        and tc.name not in disabled_tools_for_run
+                        and seen_call_counts.get(
+                            f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, default=str)}",
+                            0,
+                        )
+                        < effective_loop.max_repeated_calls
+                        for tc in step_tool_calls
+                    )
+                ):
+                    for tc in step_tool_calls:
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="tool_running",
+                            message=f"Executing tool '{tc.name}' in parallel…",
+                            extra={"tool_name": tc.name},
+                        )
+                    gathered = await asyncio.gather(
+                        *(
+                            self._tool_executor.execute(
+                                agent_id=agent_id,
+                                tool_name=tc.name,
+                                arguments=tc.arguments,
+                                actor_type="system",
+                                actor_id=agent_id,
+                                run_id=run_id,
+                            )
+                            for tc in step_tool_calls
+                        ),
+                        return_exceptions=True,
+                    )
+                    parallel_results = {
+                        tc.id: res for tc, res in zip(step_tool_calls, gathered, strict=True)
+                    }
+
+                for tc in step_tool_calls:
+                    if self._runs.is_cancel_requested(run_id):
+                        return False
+
+                    sig_key = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, default=str)}"
+                    prior_count = seen_call_counts.get(sig_key, 0)
+                    seen_call_counts[sig_key] = prior_count + 1
+
+                    # Loop / repeated-failure circuit breakers (avoids wasting budget).
+                    if tc.id not in parallel_results and tc.name in disabled_tools_for_run:
+                        tool_payload_text = json.dumps(
+                            {
+                                "error": "TOOL_CIRCUIT_OPEN",
+                                "message": (
+                                    f"Tool '{tc.name}' was skipped after repeated failures "
+                                    f"({last_tool_error.get(tc.name, 'unavailable')}). "
+                                    "Use another tool or summarize findings."
+                                ),
+                            }
+                        )
+                        tool_status = "skipped"
+                        tool_duration = 0
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="tool_skipped",
+                            message=f"Skipped '{tc.name}' after repeated failures.",
+                            extra={"tool_name": tc.name},
+                        )
+                    elif (
+                        tc.id not in parallel_results
+                        and prior_count >= effective_loop.max_repeated_calls
+                    ):
+                        tool_payload_text = json.dumps(
+                            {
+                                "error": "TOOL_LOOP_DETECTED",
+                                "message": (
+                                    f"Duplicate call to '{tc.name}' blocked to prevent a loop. "
+                                    "Try different arguments, another tool, or conclude now."
+                                ),
+                            }
+                        )
+                        tool_status = "skipped"
+                        tool_duration = 0
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="tool_skipped",
+                            message=f"Blocked duplicate call to '{tc.name}'.",
+                            extra={"tool_name": tc.name},
+                        )
+                    else:
+                        tool_calls_made += 1
+                        if tc.id not in parallel_results:
+                            self._emit_stage(
+                                run_id=run_id,
+                                agent_id=agent_id,
+                                stage="tool_running",
+                                message=f"Executing tool '{tc.name}'…",
+                                extra={"tool_name": tc.name},
+                            )
+                        try:
+                            if tc.id in parallel_results:
+                                raw_res = parallel_results[tc.id]
+                                if isinstance(raw_res, BaseException):
+                                    raise raw_res
+                                tool_res = raw_res
+                            else:
+                                tool_res = await self._tool_executor.execute(
+                                    agent_id=agent_id,
+                                    tool_name=tc.name,
+                                    arguments=tc.arguments,
+                                    actor_type="system",
+                                    actor_id=agent_id,
+                                    run_id=run_id,
+                                )
+                            tool_payload_text = (
+                                tool_res.output
+                                if tool_res.status == "ok"
+                                else json.dumps(
+                                    {
+                                        "error": tool_res.error_code or "TOOL_ERROR",
+                                        "message": tool_res.error_message
+                                        or "Tool execution failed.",
+                                    }
+                                )
+                            )
+                            tool_status = tool_res.status
+                            tool_duration = tool_res.duration_ms
+                            if tool_status == "ok":
+                                consecutive_tool_errors[tc.name] = 0
+                                loop_ctrl.record_tool_outcome(
+                                    tc.name, ok=True, output=tool_payload_text
+                                )
+                            else:
+                                loop_ctrl.record_tool_outcome(
+                                    tc.name,
+                                    ok=False,
+                                    output=tool_payload_text,
+                                    error=tool_res.error_message or "tool error",
+                                )
+                                err_count = consecutive_tool_errors.get(tc.name, 0) + 1
+                                consecutive_tool_errors[tc.name] = err_count
+                                last_tool_error[tc.name] = (tool_res.error_message or "tool error")[
+                                    :180
+                                ]
+                                if err_count >= effective_loop.max_consecutive_failures:
+                                    disabled_tools_for_run.add(tc.name)
+                        except AppError as exc:
+                            tool_payload_text = json.dumps(
+                                {"error": exc.code, "message": redact_text(exc.message)}
+                            )
+                            tool_status = "error"
+                            tool_duration = 0
+                            loop_ctrl.record_tool_outcome(
+                                tc.name, ok=False, output=tool_payload_text, error=exc.message
+                            )
+                            err_count = consecutive_tool_errors.get(tc.name, 0) + 1
+                            consecutive_tool_errors[tc.name] = err_count
+                            last_tool_error[tc.name] = redact_text(exc.message)[:180]
+                            if err_count >= effective_loop.max_consecutive_failures:
+                                disabled_tools_for_run.add(tc.name)
+
+                    self._runs.append_message(
+                        agent_id=agent_id,
+                        run_id=run_id,
+                        role="tool",
+                        content=tool_payload_text[:2000],
+                        tool_name=tc.name,
+                        tool_call_id=tc.id,
+                        metadata={
+                            "status": tool_status,
+                            "duration_ms": tool_duration,
+                            "arguments": redact_mapping(tc.arguments),
+                        },
+                    )
+                    messages.append(
+                        ChatMessage(
+                            role="tool",
+                            content=tool_payload_text,
+                            tool_call_id=tc.id,
+                            tool_name=tc.name,
+                        )
+                    )
+
+                first_token_seen = False
+                plan = self._planner.mark_phase(plan, "tool_done")
+                if self._agent_core is not None:
+                    self._agent_core.save_execution_state(
+                        run_id=run_id,
+                        agent_id=agent_id,
+                        current_phase="evaluating_progress",
+                        current_task=input_text,
+                        plan=plan,
+                        memory_refs=memory_refs,
+                        saved_memory_refs=saved_memory_refs,
+                        context_summary=context_summary,
+                        context_metrics=context_metrics_dict,
+                        iteration_count=loop_ctrl.iteration_count,
+                        tool_call_count=tool_calls_made,
+                        retry_count=loop_ctrl.retry_count,
+                        no_progress_count=loop_ctrl.no_progress_count,
+                        resumable=False,
+                        last_successful_op="tool_batch_processed",
+                    )
+                self._emit_stage(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    stage="processing_results",
+                    message="Processing tool results…",
+                )
+            return True
+
+        def _save_state(
+            phase: str,
+            *,
+            reason: str | None = None,
+            error_info: str | None = None,
+            last_op: str | None = None,
+            resumable: bool = False,
+        ) -> None:
+            if self._agent_core is None:
+                return
+            self._agent_core.save_execution_state(
+                run_id=run_id,
+                agent_id=agent_id,
+                current_phase=phase,
+                current_task=input_text,
+                plan=plan,
+                memory_refs=memory_refs,
+                saved_memory_refs=saved_memory_refs,
+                context_summary=context_summary,
+                context_metrics=context_metrics_dict,
+                iteration_count=loop_ctrl.iteration_count,
+                tool_call_count=tool_calls_made,
+                retry_count=loop_ctrl.retry_count,
+                no_progress_count=loop_ctrl.no_progress_count,
+                resumable=resumable,
+                last_successful_op=last_op,
+                completion_reason=reason,
+                error_info=error_info,
+            )
+
+        try:
+            finished = await asyncio.wait_for(_consume_stream(), timeout=timeout_sec)
+            if not finished:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                partial = "".join(parts)
+                _save_state("cancelled", reason="user_cancelled", last_op="cancelled")
+                self._finalize_run(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    status="cancelled",
+                    event_type="run.cancelled",
+                    output_text=partial or None,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    latency_ms=latency_ms,
+                    message="Run cancelled.",
+                    level="warning",
+                    save_assistant_message=bool(partial),
+                    message_metadata={"partial": True, "status": "cancelled"} if partial else None,
+                )
+                return
+        except TimeoutError:
             latency_ms = int((time.monotonic() - started) * 1000)
             partial = "".join(parts)
-            self._runs.complete_run(
-                run_id,
-                status="cancelled",
+            msg = f"Run exceeded timeout of {timeout_sec:.0f}s."
+            plan = self._planner.mark_phase(plan, "failed")
+            _save_state(
+                "timed_out",
+                reason="RUN_TIMEOUT",
+                error_info=msg,
+                resumable=tool_calls_made == 0,
+            )
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
+                status="timed_out",
+                event_type="run.failed",
                 output_text=partial or None,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 latency_ms=latency_ms,
-            )
-            self._emit_run_event(
-                "run.cancelled",
-                run_id=run_id,
-                agent_id=agent_id,
-                payload={"status": "cancelled", "latency_ms": latency_ms},
+                message=msg,
+                level="error",
+                error_code="RUN_TIMEOUT",
+                error_message=msg,
+                save_assistant_message=bool(partial),
+                message_metadata={"partial": True, "status": "timed_out"} if partial else None,
             )
             return
-        except AppError as exc:
+        except asyncio.CancelledError:
             latency_ms = int((time.monotonic() - started) * 1000)
-            self._runs.complete_run(
-                run_id,
-                status="failed",
-                output_text="".join(parts) or None,
+            partial = "".join(parts)
+            _save_state("cancelled", reason="cancelled", last_op="cancelled")
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
+                status="cancelled",
+                event_type="run.cancelled",
+                output_text=partial or None,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
                 latency_ms=latency_ms,
-                error_code=exc.code,
-                error_message=exc.message,
+                message="Run cancelled.",
+                level="warning",
+                save_assistant_message=bool(partial),
+                message_metadata={"partial": True, "status": "cancelled"} if partial else None,
             )
-            self._emit_run_event(
-                "run.failed",
+            return
+        except AppError as exc:
+            latency_ms = int((time.monotonic() - started) * 1000)
+            partial = "".join(parts)
+            plan = self._planner.mark_phase(plan, "failed")
+            _save_state(
+                "failed",
+                reason=exc.code,
+                error_info=exc.message,
+                resumable=tool_calls_made == 0,
+            )
+            self._finalize_run(
                 run_id=run_id,
                 agent_id=agent_id,
-                payload={
-                    "status": "failed",
-                    "error_code": exc.code,
-                    "error_message": exc.message,
-                    "latency_ms": latency_ms,
-                },
+                status="failed",
+                event_type="run.failed",
+                output_text=partial or None,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                latency_ms=latency_ms,
+                message=exc.message,
+                level="error",
+                error_code=exc.code,
+                error_message=exc.message,
+                save_assistant_message=bool(partial),
+                message_metadata={"partial": True, "status": "failed"} if partial else None,
             )
             return
 
         output_text = "".join(parts)
+        plan = self._planner.mark_phase(plan, "completed")
+        if (
+            self._agent_core is not None
+            and intel.memory.enabled
+            and intel.memory.auto_extract
+            and "episodic" in intel.memory.types
+            and output_text.strip()
+        ):
+            saved = self._agent_core.store_memory_internal(
+                agent_id=agent_id,
+                memory_type="episodic",
+                content=f"Task: {input_text[:200]}\nOutcome: {output_text[:400]}",
+                summary=f"Run completed: {input_text[:120]}",
+                source_ref=f"run:{run_id}",
+                importance=0.45,
+                run_id=run_id,
+                metadata={"tool_calls": tool_calls_made, "model": model},
+                reject_secrets=True,
+            )
+            if saved is not None:
+                saved_memory_refs.append(saved.id)
+        _save_state("completed", reason=completion_reason, last_op="completed")
+        self._emit_stage(
+            run_id=run_id,
+            agent_id=agent_id,
+            stage="saving",
+            message="Saving conversation…",
+        )
         latency_ms = int((time.monotonic() - started) * 1000)
-        self._runs.complete_run(
-            run_id,
+        is_empty = not bool(output_text.strip())
+        self._finalize_run(
+            run_id=run_id,
+            agent_id=agent_id,
             status="completed",
+            event_type="run.completed",
             output_text=output_text,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
             latency_ms=latency_ms,
-        )
-        self._runs.append_message(
-            agent_id=agent_id,
-            run_id=run_id,
-            role="assistant",
-            content=output_text,
-        )
-        self._emit_run_event(
-            "run.completed",
-            run_id=run_id,
-            agent_id=agent_id,
-            payload={
+            message=(
+                "Completed with an empty response from the provider."
+                if is_empty
+                else f"Completed in {latency_ms} ms."
+            ),
+            save_assistant_message=True,
+            message_metadata={
+                "empty_response": is_empty,
                 "status": "completed",
-                "output_text": output_text,
-                "latency_ms": latency_ms,
-                "total_tokens": total_tokens,
+                "tool_calls_made": tool_calls_made,
+                "tool_step_limit_reached": tool_step_limit_hit,
+                "max_tool_steps": max_tool_steps,
+                "completion_reason": completion_reason,
+                "memory_refs": memory_refs,
+                "saved_memory_refs": saved_memory_refs,
+                "context_metrics": context_metrics_dict,
             },
         )

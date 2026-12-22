@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from app.domain.errors import forbidden, unauthenticated
 from app.security.rbac import require_scope as _enforce_scope
 from app.security.tokens import hash_token
+from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
 from app.services.extension_service import ExtensionService
@@ -30,6 +31,11 @@ def get_auth_service(request: Request) -> AuthService:
 
 def get_agent_service(request: Request) -> AgentService:
     svc: AgentService = request.app.state.agent_service
+    return svc
+
+
+def get_agent_core_service(request: Request) -> AgentCoreService:
+    svc: AgentCoreService = request.app.state.agent_core_service
     return svc
 
 

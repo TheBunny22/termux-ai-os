@@ -22,6 +22,7 @@ import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { getAgentStateBadge } from "../../utils/agentStateBadge";
 import { formatBytes, formatRelativeTime } from "../../utils/format";
+import { AgentIntelligenceSection } from "./AgentIntelligenceSection";
 
 interface AgentDetailsPageProps {
   agentId: string;
@@ -394,7 +395,11 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
                   <Switch
                     checked={allowed}
                     label={tool}
-                    description={`${meta?.source_type ?? "builtin"} · invoke`}
+                    description={
+                      meta
+                        ? `${meta.source_type} · ${meta.permission_scope} · ${meta.risk_level}${meta.enabled ? "" : " · disabled"}`
+                        : "builtin · invoke"
+                    }
                     onChange={() => togglePermissionGrant("tool", tool, allowed)}
                   />
                 </div>
@@ -512,6 +517,8 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
           </form>
         </div>
       </section>
+
+      <AgentIntelligenceSection agentId={agentId} />
 
       <section className="section-block">
         <div className="section-header">

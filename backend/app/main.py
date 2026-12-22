@@ -12,7 +12,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 
 from app.api.error_handlers import register_error_handlers
+from app.api.mcp import router as inbound_mcp_router
 from app.api.middleware import RequestContextMiddleware
+from app.api.rest.agent_core import profiles_router as execution_profiles_router
+from app.api.rest.agent_core import router as agent_core_router
 from app.api.rest.agents import router as agents_router
 from app.api.rest.auth import router as auth_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
@@ -27,6 +30,7 @@ from app.api.ws.tickets import WsTicketStore
 from app.config import Settings, get_settings
 from app.db.connection import Database
 from app.db.migrator import apply_migrations
+from app.db.repositories.agent_core import AgentCoreRepository
 from app.db.repositories.agents import AgentRepository
 from app.db.repositories.auth import AuthRepository
 from app.db.repositories.extensions import ExtensionRepository
@@ -39,6 +43,7 @@ from app.mcp.manager import McpManager
 from app.runtime.supervisor import ProcessSupervisor
 from app.security.path_guard import resolve_within_root
 from app.security.vault import SecretVault
+from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
 from app.services.extension_service import ExtensionService
@@ -46,6 +51,8 @@ from app.services.health_service import HealthService
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
 from app.services.system_service import SystemService
+from app.tools.builtins.memory import get_memory_tools
+from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -67,6 +74,8 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
     async def serve_spa(full_path: str) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API endpoint not found.")
+        if full_path == "mcp" or full_path.startswith("mcp/"):
+            raise HTTPException(status_code=404, detail="MCP endpoint not enabled.")
 
         resolved = resolve_within_root(dist_dir, full_path)
         if resolved is not None and resolved.is_file():
@@ -94,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ext_repo = ExtensionRepository(db)
     system_repo = SystemRepository(db)
     runs_repo = RunRepository(db)
+    agent_core_repo = AgentCoreRepository(db)
 
     event_bus = EventBus()
     ws_tickets = WsTicketStore()
@@ -101,6 +111,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     tool_registry = ToolRegistry(db)
     for definition, handler in get_builtin_tools():
+        tool_registry.register(definition, handler)
+    for definition, handler in get_research_tools(resolved_settings):
         tool_registry.register(definition, handler)
     tool_executor = ToolExecutor(
         resolved_settings,
@@ -134,8 +146,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_executor,
         mcp_manager,
     )
+    agent_core_service = AgentCoreService(agent_core_repo, agent_repo, system_repo)
+    for definition, handler in get_memory_tools(agent_core_service):
+        tool_registry.register(definition, handler)
     run_service = RunService(
-        runs_repo, agent_repo, provider_repo, provider_service, system_repo, event_bus
+        runs_repo,
+        agent_repo,
+        provider_repo,
+        provider_service,
+        system_repo,
+        event_bus,
+        ext_repo=ext_repo,
+        tool_registry=tool_registry,
+        tool_executor=tool_executor,
+        agent_core=agent_core_service,
     )
     system_service = SystemService(
         resolved_settings,
@@ -163,6 +187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"One-time bootstrap token: {auth_service.bootstrap_token}",
                 flush=True,
             )
+        run_service.reconcile_orphaned_runs()
         await supervisor.start()
         try:
             yield
@@ -192,6 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.auth_service = auth_service
     application.state.provider_service = provider_service
     application.state.agent_service = agent_service
+    application.state.agent_core_service = agent_core_service
     application.state.extension_service = ext_service
     application.state.run_service = run_service
     application.state.system_service = system_service
@@ -212,6 +238,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(providers_router, prefix="/api/v1")
     application.include_router(agents_router, prefix="/api/v1")
+    application.include_router(execution_profiles_router, prefix="/api/v1")
+    application.include_router(agent_core_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
     application.include_router(plugins_router, prefix="/api/v1")
     application.include_router(mcp_router, prefix="/api/v1")
@@ -219,6 +247,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(system_router, prefix="/api/v1")
     application.include_router(rpc_router, prefix="/api/v1")
     application.include_router(ws_router, prefix="/api/v1")
+
+    if resolved_settings.mcp_server_enabled:
+        application.include_router(inbound_mcp_router)
 
     if resolved_settings.serve_frontend:
         _mount_frontend(application, resolved_settings.resolved_frontend_dist_dir)

@@ -2,7 +2,7 @@
 
 Android-hosted multi-agent AI management platform powered by **FastAPI**, **React + TypeScript + Vite**, and **SQLite**, designed to run inside **Termux** and provide a responsive web dashboard for managing independent AI agents.
 
-> **Current Status:** Phases 1–8 implemented (backend, SQLite, auth, supervisor, multi-provider gateway, WebSocket/JSON-RPC 2.0, plugin/MCP registry, and Android/Termux production scripts & docs). Physical Android/Termux device testing is pending — see [docs/ANDROID_TERMUX_DEPLOYMENT.md](docs/ANDROID_TERMUX_DEPLOYMENT.md) and [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+> **Current Status:** Interactive Console upgrade, read-only public web research tools (`web_search`, `web_fetch`, `research_search`, `github_search`), bounded automatic tool-calling loop, Anthropic / OpenCode / Custom provider adapters, opt-in read-only inbound MCP server (`POST /mcp`), and Termux dev tooling (`pytest`, `mypy`, `ruff`) are implemented. See [docs/TERMUX_SETUP.md](docs/TERMUX_SETUP.md), [docs/OPENCODE_INTEGRATION.md](docs/OPENCODE_INTEGRATION.md), and [docs/CUSTOM_PROVIDER.md](docs/CUSTOM_PROVIDER.md).
 
 ---
 
@@ -123,3 +123,14 @@ python scripts/dev/check.py
 - [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md)
 - [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)
 - [docs/TESTING_STRATEGY.md](docs/TESTING_STRATEGY.md)
+- [docs/CHAT_INTERFACE.md](docs/CHAT_INTERFACE.md)
+- [docs/WEBSOCKET_EVENTS.md](docs/WEBSOCKET_EVENTS.md)
+- [docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md)
+- [docs/WEB_RESEARCH_INTEGRATION.md](docs/WEB_RESEARCH_INTEGRATION.md)
+- [docs/AGENT_CONFIGURATION.md](docs/AGENT_CONFIGURATION.md)
+- [docs/TERMUX_SETUP.md](docs/TERMUX_SETUP.md)
+- [docs/CHAT_INTERFACE_ASSESSMENT.md](docs/CHAT_INTERFACE_ASSESSMENT.md)
+- [docs/CHAT_INTERFACE_IMPLEMENTATION_REPORT.md](docs/CHAT_INTERFACE_IMPLEMENTATION_REPORT.md)
+- [docs/OPENCODE_INTEGRATION.md](docs/OPENCODE_INTEGRATION.md)
+- [docs/CUSTOM_PROVIDER.md](docs/CUSTOM_PROVIDER.md)
+- [docs/AGENT_CORE.md](docs/AGENT_CORE.md)

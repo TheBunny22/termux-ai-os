@@ -51,6 +51,7 @@ class SystemRepository:
         level: str | None = None,
         category: str | None = None,
         agent_id: str | None = None,
+        run_id: str | None = None,
         query: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
@@ -66,6 +67,9 @@ class SystemRepository:
         if agent_id:
             clauses.append("agent_id = ?")
             params.append(agent_id)
+        if run_id:
+            clauses.append("run_id = ?")
+            params.append(run_id)
         if before_id is not None:
             clauses.append("id < ?")
             params.append(before_id)

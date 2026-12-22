@@ -2,17 +2,20 @@ import { AppShell } from "./components/layout/AppShell";
 import { ToastProvider } from "./components/ui/ToastProvider";
 import { AgentDetailsPage } from "./features/agents/AgentDetailsPage";
 import { AgentFormPage } from "./features/agents/AgentFormPage";
+import { AgentWizardPage } from "./features/agents/AgentWizardPage";
 import { AgentsPage } from "./features/agents/AgentsPage";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthGatePage } from "./features/auth/AuthGatePage";
 import { ConsolePage } from "./features/console/ConsolePage";
 import { LogsPage } from "./features/logs/LogsPage";
 import { McpPage } from "./features/mcp/McpPage";
+import { MemoryContextPage } from "./features/memory/MemoryContextPage";
 import { OverviewPage } from "./features/overview/OverviewPage";
 import { PluginsPage } from "./features/plugins/PluginsPage";
 import { ProvidersPage } from "./features/providers/ProvidersPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { SystemPage } from "./features/system/SystemPage";
+import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { useRouter, type RouteMatch } from "./hooks/useRouter";
 import { WebSocketProvider } from "./hooks/useWebSocket";
 
@@ -31,7 +34,7 @@ function getHeaderMeta(route: RouteMatch): {
     case "agents":
       return {
         title: "Agent Manager",
-        subtitle: "SQLite agent registry & configuration (runtime execution: M5)",
+        subtitle: "Agent registry, supervision lifecycle & workspace configuration",
         activeNavId: "agents",
       };
     case "agent-new":
@@ -76,9 +79,21 @@ function getHeaderMeta(route: RouteMatch): {
         subtitle: "Live WebSocket streaming, execution status, and run history",
         activeNavId: "console",
       };
+    case "workflows":
+      return {
+        title: "Live Workflows",
+        subtitle: "Interactive agent pipeline, tool connections, and execution flow",
+        activeNavId: "workflows",
+      };
+    case "memory":
+      return {
+        title: "Memory & Context",
+        subtitle: "Segmented token budgets, compaction, and persistent agent knowledge",
+        activeNavId: "memory",
+      };
     case "logs":
       return {
-        title: "Logs & Events",
+        title: "Activity & Events",
         subtitle: "Live SQLite operational logs and administrative audit trail",
         activeNavId: "logs",
       };
@@ -117,7 +132,7 @@ function AuthenticatedApp() {
       >
         {route.page === "overview" ? <OverviewPage onNavigate={navigate} /> : null}
         {route.page === "agents" ? <AgentsPage onNavigate={navigate} /> : null}
-        {route.page === "agent-new" ? <AgentFormPage onNavigate={navigate} /> : null}
+        {route.page === "agent-new" ? <AgentWizardPage onNavigate={navigate} /> : null}
         {route.page === "agent-details" ? (
           <AgentDetailsPage agentId={route.agentId} onNavigate={navigate} />
         ) : null}
@@ -133,6 +148,8 @@ function AuthenticatedApp() {
             onSelectAgent={(id) => navigate(`/agents/${id}/console`)}
           />
         ) : null}
+        {route.page === "workflows" ? <WorkflowsPage onNavigate={navigate} /> : null}
+        {route.page === "memory" ? <MemoryContextPage /> : null}
         {route.page === "logs" ? <LogsPage /> : null}
         {route.page === "system" ? <SystemPage /> : null}
         {route.page === "settings" ? <SettingsPage /> : null}

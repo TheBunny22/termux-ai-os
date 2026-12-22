@@ -1,0 +1,395 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../components/ui/ToastProvider";
+import { ActivityTimeline } from "../features/console/ActivityTimeline";
+import { ChatMarkdown } from "../features/console/ChatMarkdown";
+import { ConsolePage } from "../features/console/ConsolePage";
+import { FailurePanel } from "../features/console/FailurePanel";
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const sampleAgent = {
+  id: "ag-1",
+  slug: "research-agent",
+  name: "Research Agent",
+  description: "Researches topics",
+  provider_id: "prov-1",
+  model: "gpt-4o-mini",
+  system_prompt: "",
+  lifecycle_state: "running",
+  desired_state: "running",
+  restart_policy: "on_failure",
+  max_restarts: 5,
+  heartbeat_interval_sec: 10,
+  max_concurrent_runs: 1,
+  workspace_dir: "workspaces/agents/ag-1",
+  parameters: { temperature: 0.2, max_tokens: 1024, max_tool_steps: 6 },
+  last_error: null,
+  active_process: null,
+  created_at: "2026-12-21T00:00:00.000Z",
+  updated_at: "2026-12-21T00:00:00.000Z",
+};
+
+describe("ChatMarkdown rendering & security", () => {
+  it("renders headings, GFM tables, task lists, nested lists, and code blocks with copy", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const md = [
+      "# Main Heading",
+      "",
+      "| Col A | Col B |",
+      "| :--- | ---: |",
+      "| one | 2 |",
+      "",
+      "- [x] Done task",
+      "- [ ] Open task",
+      "  - Nested item",
+      "",
+      "```python",
+      'def hello():\n    print("hi")',
+      "```",
+    ].join("\n");
+
+    render(<ChatMarkdown content={md} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Main Heading" })).toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("one")).toBeInTheDocument();
+    expect(screen.getByText("Done task")).toBeInTheDocument();
+    expect(screen.getByText("Nested item")).toBeInTheDocument();
+    expect(screen.getByText("python")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('def hello():\n    print("hi")');
+    });
+  });
+
+  it("handles unclosed streaming code fences and blocks unsafe links and raw HTML", () => {
+    const md = [
+      "Click [bad](javascript:alert(1)) or [ok](https://example.com).",
+      "",
+      "<script>alert('xss')</script>",
+      "",
+      "```ts",
+      "const x = 42;",
+    ].join("\n");
+
+    const { container } = render(<ChatMarkdown content={md} />);
+    expect(container.querySelector("script")).toBeNull();
+    expect(screen.getByText(/<script>alert/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ok" })).toHaveAttribute("href", "https://example.com");
+    expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
+    expect(screen.getByText(/ts · streaming…/)).toBeInTheDocument();
+  });
+});
+
+describe("ActivityTimeline", () => {
+  it("expands real lifecycle events and shows replay gap notice", () => {
+    render(
+      <ActivityTimeline
+        currentStage="completed"
+        currentMessage="Completed in 240 ms."
+        isActive={false}
+        replayGap
+        entries={[
+          {
+            id: "log-1",
+            stage: "connecting_provider",
+            message: "Connecting to configured model provider…",
+            level: "info",
+            timestamp: "2026-12-21T00:00:00.000Z",
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText(/Reconnected:/)).toBeInTheDocument();
+    expect(screen.getByText(/Initialization/)).toBeInTheDocument();
+  });
+
+  it("groups repeated tool executions and keeps error groups visibly expanded", () => {
+    render(
+      <ActivityTimeline
+        currentStage="failed"
+        currentMessage="Tool step limit reached"
+        isActive={false}
+        entries={[
+          {
+            id: "1",
+            stage: "tool_running",
+            toolName: "web_search",
+            message: "Executing web_search 1",
+            level: "info",
+            timestamp: "2026-12-21T00:00:01.000Z",
+          },
+          {
+            id: "2",
+            stage: "tool_result",
+            toolName: "web_search",
+            message: "web_search failed (202)",
+            level: "error",
+            errorCode: "TOOL_ERROR",
+            durationMs: 700,
+            timestamp: "2026-12-21T00:00:02.000Z",
+          },
+          {
+            id: "3",
+            stage: "processing_results",
+            message: "Processing tool results…",
+            level: "info",
+            timestamp: "2026-12-21T00:00:03.000Z",
+          },
+          {
+            id: "4",
+            stage: "tool_running",
+            toolName: "web_search",
+            message: "Executing web_search 2",
+            level: "info",
+            timestamp: "2026-12-21T00:00:04.000Z",
+          },
+          {
+            id: "5",
+            stage: "tool_running",
+            toolName: "github_search",
+            message: "Executing github_search",
+            level: "info",
+            timestamp: "2026-12-21T00:00:05.000Z",
+          },
+          {
+            id: "6",
+            stage: "processing_results",
+            message: "Processing tool results…",
+            level: "info",
+            timestamp: "2026-12-21T00:00:06.000Z",
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText("web_search")).toBeInTheDocument();
+    expect(screen.getByText(/2 executions · 1 failed · 700 ms/)).toBeInTheDocument();
+    expect(screen.getByText("github_search")).toBeInTheDocument();
+    // Error group is auto-expanded so critical failures are never hidden
+    expect(screen.getByText("web_search failed (202)")).toBeInTheDocument();
+  });
+});
+
+describe("FailurePanel", () => {
+  it("renders category-specific guidance and expandable details", () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <FailurePanel
+        errorCode="TOOL_STEP_LIMIT"
+        errorMessage="Agent exceeded maximum tool steps (6)."
+        runId="run-abc123"
+        maxToolSteps={6}
+        canRetry
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByText("Tool step limit reached")).toBeInTheDocument();
+    expect(screen.getByText(/6 steps/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText(/run_id: run-abc123/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry run" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <FailurePanel
+        errorCode="PROVIDER_AUTH_ERROR"
+        errorMessage="Invalid API key"
+        runId="run-auth"
+        canRetry
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByText("Provider authentication failed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("ConsolePage states, composer, and controls", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows empty state when no agents exist", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([]));
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("No agents available")).toBeInTheDocument();
+    });
+  });
+
+  it("renders error state with retry if agent list fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({ error: { code: "INTERNAL_ERROR", message: "Backend down" } }, 500),
+    );
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Backend down")).toBeInTheDocument();
+    });
+  });
+
+  it("renders Markdown history, preserves prompt on send failure, and supports search & runs panel", async () => {
+    const messages = [
+      {
+        id: "m1",
+        agent_id: "ag-1",
+        run_id: "r1",
+        role: "user",
+        content: "Explain FastAPI",
+        tool_name: null,
+        tool_call_id: null,
+        created_at: "2026-12-21T00:00:00.000Z",
+      },
+      {
+        id: "m2",
+        agent_id: "ag-1",
+        run_id: "r1",
+        role: "assistant",
+        content: "## FastAPI\n\nFast **async** Python API.",
+        tool_name: null,
+        tool_call_id: null,
+        created_at: "2026-12-21T00:00:01.000Z",
+      },
+    ];
+    const runs = [
+      {
+        id: "r1",
+        agent_id: "ag-1",
+        status: "failed",
+        input_text: "Explain FastAPI",
+        output_text: null,
+        provider_type: "openai",
+        model: "gpt-4o-mini",
+        prompt_tokens: 10,
+        completion_tokens: 0,
+        total_tokens: 10,
+        latency_ms: 150,
+        error_code: "PROVIDER_ERROR",
+        error_message: "Upstream 502",
+        cancel_requested: false,
+        created_at: "2026-12-21T00:00:00.000Z",
+        started_at: "2026-12-21T00:00:00.000Z",
+        completed_at: "2026-12-21T00:00:01.000Z",
+      },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.endsWith("/api/v1/agents/ag-1/messages")) return Promise.resolve(jsonResponse(messages));
+      if (url.endsWith("/api/v1/agents/ag-1/runs") && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({ error: { code: "RATE_LIMITED", message: "Try again shortly" } }, 429),
+        );
+      }
+      if (url.endsWith("/api/v1/agents/ag-1/runs")) return Promise.resolve(jsonResponse(runs));
+      if (url.includes("/api/v1/agents/ag-1/logs")) return Promise.resolve(jsonResponse([]));
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 2, name: "FastAPI" })).toBeInTheDocument();
+    });
+    expect(screen.getByText("async")).toBeInTheDocument();
+
+    // Prompt preserved when POST fails
+    const composer = screen.getByLabelText("Prompt message") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Keep this prompt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Try again shortly").length).toBeGreaterThanOrEqual(1);
+    });
+    expect(composer.value).toBe("Keep this prompt");
+
+    // Toggle run history panel
+    fireEvent.click(screen.getByRole("button", { name: "Toggle run history" }));
+    expect(screen.getByRole("complementary", { name: "Run history" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry run r1" })).toBeInTheDocument();
+
+    // Technical metadata hidden by default, revealed via collapsible Run Details toggle
+    expect(screen.queryByRole("region", { name: "Run details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle run details" }));
+    expect(screen.getByRole("region", { name: "Run details" })).toBeInTheDocument();
+    expect(screen.getByText("150 ms")).toBeInTheDocument();
+
+    // No duplicate WS: status badge inside the console toolbar
+    expect(screen.queryByText(/WS:/)).not.toBeInTheDocument();
+
+    // Compact AgentSelector opens and selects cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Select agent, currently Research Agent/ }));
+    expect(screen.getByRole("listbox", { name: "Available agents" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+    // Toggle message search and filter
+    fireEvent.click(screen.getByRole("button", { name: "Toggle search" }));
+    fireEvent.change(screen.getByLabelText("Search messages"), { target: { value: "nonexistent" } });
+    expect(screen.getByText("No matching messages")).toBeInTheDocument();
+  });
+
+  it("renders persisted tool messages as collapsible ToolActivityCard items", async () => {
+    const messages = [
+      {
+        id: "t1",
+        agent_id: "ag-1",
+        run_id: "r1",
+        role: "tool",
+        content: '{"results":[{"title":"arXiv Paper"}]}',
+        tool_name: "research_search",
+        tool_call_id: "call-1",
+        metadata: { status: "ok", duration_ms: 820 },
+        created_at: "2026-12-21T00:00:00.000Z",
+      },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.endsWith("/api/v1/agents/ag-1/messages")) return Promise.resolve(jsonResponse(messages));
+      if (url.endsWith("/api/v1/agents/ag-1/runs")) return Promise.resolve(jsonResponse([]));
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+    });
+
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("research_search")).toBeInTheDocument();
+    });
+    expect(screen.getByText("820 ms")).toBeInTheDocument();
+    expect(screen.queryByText(/arXiv Paper/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /research_search/ }));
+    expect(screen.getByText(/arXiv Paper/)).toBeInTheDocument();
+  });
+});

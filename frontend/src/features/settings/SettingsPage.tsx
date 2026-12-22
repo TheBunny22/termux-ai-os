@@ -194,10 +194,18 @@ export function SettingsPage() {
         </div>
         <div className="grouped-card form-card">
           <div className="form-grid-2">
-            <FormField id="set-max-agents" label="Max Running Agents" error={errors.maxRunningAgents}>
+            <FormField
+              id="set-max-agents"
+              label="Max Running Agents"
+              hint="Allowed range: 1–20 concurrent agents."
+              error={errors.maxRunningAgents}
+            >
               <input
                 id="set-max-agents"
                 type="number"
+                inputMode="numeric"
+                min={1}
+                max={20}
                 className="input"
                 value={draft.maxRunningAgents}
                 onChange={(e) => setDraft({ ...draft, maxRunningAgents: Number(e.target.value) })}
@@ -206,11 +214,15 @@ export function SettingsPage() {
             <FormField
               id="set-retention"
               label="Log Retention (days)"
+              hint="Allowed range: 1–365 days."
               error={errors.logRetentionDays}
             >
               <input
                 id="set-retention"
                 type="number"
+                inputMode="numeric"
+                min={1}
+                max={365}
                 className="input"
                 value={draft.logRetentionDays}
                 onChange={(e) => setDraft({ ...draft, logRetentionDays: Number(e.target.value) })}
@@ -219,17 +231,25 @@ export function SettingsPage() {
             <FormField
               id="set-metrics"
               label="Metrics Sampling (sec)"
+              hint="Sampling interval between 5 and 300 seconds."
               error={errors.metricsIntervalSec}
             >
               <input
                 id="set-metrics"
                 type="number"
+                inputMode="numeric"
+                min={5}
+                max={300}
                 className="input"
                 value={draft.metricsIntervalSec}
                 onChange={(e) => setDraft({ ...draft, metricsIntervalSec: Number(e.target.value) })}
               />
             </FormField>
-            <FormField id="set-policy" label="Default Restart Policy">
+            <FormField
+              id="set-policy"
+              label="Default Restart Policy"
+              hint="Applied to newly created agents unless overridden."
+            >
               <select
                 id="set-policy"
                 className="input"
@@ -388,7 +408,12 @@ export function SettingsPage() {
           </div>
         ) : (
           <form id="create-token-form" onSubmit={handleCreateToken} noValidate>
-            <FormField id="tok-name" label="Token Label" error={tokenError}>
+            <FormField
+              id="tok-name"
+              label="Token Label"
+              hint="Minimum 2 characters. Used to identify this token in audit logs."
+              error={tokenError}
+            >
               <input
                 id="tok-name"
                 type="text"

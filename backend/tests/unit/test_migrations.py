@@ -13,10 +13,17 @@ from app.db.migrator import apply_migrations
 def test_migrations_create_all_18_tables_idempotently(tmp_path: Path) -> None:
     db = Database(tmp_path / "db" / "test.db")
     applied = apply_migrations(db)
-    assert applied == ["0001_initial"]
+    assert applied == [
+        "0001_initial",
+        "0002_opencode_custom_providers",
+        "0003_agent_core",
+    ]
 
     second_run = apply_migrations(db)
     assert second_run == []
+
+    fk_errors = db.fetch_all("PRAGMA foreign_key_check;")
+    assert fk_errors == []
 
     rows = db.fetch_all(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';"

@@ -31,3 +31,7 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = "-q"
+filterwarnings = [
+    "ignore:.*asyncio\\.(get|set)_event_loop_policy.*:DeprecationWarning:pytest_asyncio",
+    "ignore:Using `httpx` with `starlette\\.testclient` is deprecated:UserWarning",
+]

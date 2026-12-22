@@ -176,7 +176,7 @@ def test_ws_broadcasts_lifecycle_logs_and_json_rpc_parity(tmp_path: Path) -> Non
             assert started.json()["lifecycle_state"] == "running"
 
             seen_types: set[str] = set()
-            for _ in range(10):
+            for _ in range(25):
                 evt = ws.receive_json()
                 seen_types.add(str(evt.get("type")))
                 if "agent.state_changed" in seen_types and "log.entry" in seen_types:
@@ -271,7 +271,7 @@ async def test_event_bus_streaming_run_and_error_handling(tmp_path: Path) -> Non
 
         events: list[str] = []
         tokens: list[str] = []
-        for _ in range(10):
+        for _ in range(25):
             evt = await asyncio.wait_for(sub.queue.get(), timeout=3.0)
             events.append(evt.type)
             if evt.type == "run.token":

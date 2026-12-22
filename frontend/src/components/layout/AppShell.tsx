@@ -3,6 +3,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useWebSocketStatus } from "../../hooks/useWebSocket";
 import {
   AgentsIcon,
+  BrainIcon,
   ConsoleIcon,
   LogsIcon,
   McpIcon,
@@ -15,6 +16,7 @@ import {
   SettingsIcon,
   SunIcon,
   SystemIcon,
+  WorkflowIcon,
 } from "../ui/Icons";
 import { Modal } from "../ui/Modal";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -33,11 +35,13 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { id: "overview", label: "Overview", shortLabel: "Overview", path: "/", icon: OverviewIcon, mobilePrimary: true },
   { id: "agents", label: "Agents", shortLabel: "Agents", path: "/agents", icon: AgentsIcon, mobilePrimary: true },
+  { id: "workflows", label: "Workflows", shortLabel: "Workflows", path: "/workflows", icon: WorkflowIcon, mobilePrimary: true },
+  { id: "memory", label: "Memory & Context", shortLabel: "Memory", path: "/memory", icon: BrainIcon },
+  { id: "console", label: "Console", shortLabel: "Console", path: "/console", icon: ConsoleIcon, mobilePrimary: true },
+  { id: "logs", label: "Activity", shortLabel: "Activity", path: "/logs", icon: LogsIcon },
   { id: "providers", label: "Providers", shortLabel: "Providers", path: "/providers", icon: ProvidersIcon },
   { id: "plugins", label: "Plugins", shortLabel: "Plugins", path: "/plugins", icon: PluginsIcon },
   { id: "mcp", label: "MCP Servers", shortLabel: "MCP", path: "/mcp", icon: McpIcon },
-  { id: "console", label: "Console", shortLabel: "Console", path: "/console", icon: ConsoleIcon, mobilePrimary: true },
-  { id: "logs", label: "Logs & Events", shortLabel: "Logs", path: "/logs", icon: LogsIcon, mobilePrimary: true },
   { id: "system", label: "System", shortLabel: "System", path: "/system", icon: SystemIcon },
   { id: "settings", label: "Settings", shortLabel: "Settings", path: "/settings", icon: SettingsIcon },
 ];
@@ -95,9 +99,10 @@ export function AppShell({
   const primaryMobile = NAV_ITEMS.filter((i) => i.mobilePrimary);
   const secondaryMobile = NAV_ITEMS.filter((i) => !i.mobilePrimary);
   const isSecondaryActive = secondaryMobile.some((i) => i.id === activeNavId);
+  const isConsole = activeNavId === "console";
 
   return (
-    <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""}`}>
+    <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""} ${isConsole ? "app-shell-console" : ""}`}>
       <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""}`} aria-label="Primary navigation">
         <div className="sidebar-top">
           <a
@@ -159,8 +164,8 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="main-area">
-        <header className="topbar">
+      <div className={`main-area ${isConsole ? "main-area-console" : ""}`}>
+        <header className={`topbar ${isConsole ? "topbar-compact" : ""}`}>
           <div className="topbar-inner">
             <div className="topbar-title-group">
               <div className="topbar-mobile-brand" aria-hidden="true">
@@ -168,7 +173,7 @@ export function AppShell({
               </div>
               <div className="topbar-headings">
                 <h1>{title}</h1>
-                <p className="topbar-subtitle">{subtitle}</p>
+                {!isConsole ? <p className="topbar-subtitle">{subtitle}</p> : null}
               </div>
             </div>
             <div className="topbar-actions">
@@ -205,7 +210,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="content">{children}</main>
+        <main className={`content ${isConsole ? "content-console" : ""}`}>{children}</main>
       </div>
 
       <nav className="mobile-tabbar" aria-label="Mobile navigation">
@@ -253,6 +258,7 @@ export function AppShell({
                   <a
                     href={item.path}
                     className={`sheet-nav-link ${isActive ? "sheet-nav-link-active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
                     onClick={(e) => handleNavClick(item.path, e)}
                   >
                     <Icon />

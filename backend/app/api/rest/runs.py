@@ -54,6 +54,17 @@ async def cancel_run(
     return get_run_service(request).cancel_run(principal, agent_id, run_id)
 
 
+@router.post("/{agent_id}/runs/{run_id}/retry", response_model=RunResponse, status_code=202)
+async def retry_run(
+    request: Request,
+    agent_id: str,
+    run_id: str,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("runs:execute")),
+) -> RunResponse:
+    return get_run_service(request).retry_run(principal, agent_id, run_id)
+
+
 @router.get("/{agent_id}/messages", response_model=list[AgentMessageResponse])
 async def list_messages(
     request: Request,

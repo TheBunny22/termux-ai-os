@@ -5,6 +5,7 @@ import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import {
+  ConsoleIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
@@ -259,6 +260,15 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                           <span>Start</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-compact"
+                        onClick={() => onNavigate(`/agents/${agent.id}/console`)}
+                        title={`Open console for ${agent.name}`}
+                      >
+                        <ConsoleIcon width="15" height="15" />
+                        <span>Console</span>
+                      </button>
                       <button
                         type="button"
                         className="btn btn-secondary btn-compact"

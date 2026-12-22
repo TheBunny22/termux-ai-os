@@ -114,7 +114,7 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `GET` | `/agents/{agent_id}/permissions` | `viewer+` | List agent permission grants |
 | `PUT` | `/agents/{agent_id}/permissions` | `admin` | Replace/update agent permission grants |
 | `GET` | `/agents/{agent_id}/processes` | `viewer+` | Process history (PID, exit codes, heartbeats, RSS/CPU) |
-| `GET` | `/agents/{agent_id}/logs` | `viewer+` | Agent-scoped structured logs |
+| `GET` | `/agents/{agent_id}/logs` | `viewer+` | Agent-scoped structured logs (optional `run_id`, `category`, `limit`) |
 
 ### 3.4 Runs & Interactive Console
 | Method | Path | Auth | Purpose |
@@ -123,6 +123,7 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | `viewer+` | Run details, usage, status, error |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | `operator+` | Request cooperative cancellation |
+| `POST` | `/agents/{agent_id}/runs/{run_id}/retry` | `operator+` | Retry a terminal run (`202 Accepted`, creates a fresh run with same prompt) |
 | `GET` | `/agents/{agent_id}/messages` | `viewer+` | Conversation history (paginated) |
 
 ### 3.5 Providers (Credentials Stay Backend-Side)
@@ -357,3 +358,50 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 - Max inbound frame size: 16 KB.
 - Bounded outbound queue per client (e.g., 256 messages); slow consumers are closed with code `1008`/`4408` to protect Termux RAM.
 - Session revocation immediately closes associated active WebSocket connections.
+
+---
+
+## 6. Inbound Streamable HTTP MCP Server (`POST /mcp`) *(Opt-In, Tier 1 Read-Only)*
+
+- **Disabled by default.** Enable via `TERMUX_AI_OS_MCP_SERVER_ENABLED=true`.
+- **Transport:** Stateless HTTP `POST /mcp` (`application/json`). `GET`/`DELETE /mcp` return `405 Method Not Allowed` (`Allow: POST`), and non-enabled SPA fallback never serves `index.html` for `/mcp`.
+- **Protocol versions:** Advertises `2026-07-28` (`server/discover` with `cacheScope: "private"`) and `2025-11-25` (`initialize`, `notifications/initialized`). Unsupported versions return JSON-RPC error `-32022`. JSON-RPC batching is rejected.
+- **Auth & protection:**
+  - Reuses `require_principal` (scoped Bearer `tao_*` token recommended; returns `401` + `WWW-Authenticate: Bearer realm="termux-ai-os-mcp"` when missing/invalid).
+  - Strict `Origin` validation (returns `403` on untrusted browser origins; CLI clients omitting `Origin` are permitted).
+  - Sliding-window per-token/user rate limit (`TERMUX_AI_OS_MCP_RATE_LIMIT_PER_MIN`, default `60/min`, HTTP `429`).
+  - Strict JSON Schema validation (`additionalProperties: false`, type/bounds/enum checks), timeout (`TERMUX_AI_OS_MCP_TOOL_TIMEOUT_SEC`, default `15s`), `64 KiB` output cap, centralized secret redaction, and `audit_logs` recording (`mcp.tool_called`, `mcp.tool_denied`, `mcp.tool_failed`, `mcp.rate_limited`) via `SystemService.record_audit`.
+- **Exposed Tier 1 read-only tools (scope-filtered per caller; zero mutations, zero secrets, zero shell):**
+  - `settings:read`: `system_overview`, `system_info`, `system_metrics`, `ponytail_status` (reports verified Ponytail preset metadata; `is_mcp_server: false`)
+  - `agents:read`: `agents_list`, `agent_get`, `agent_processes`, `agent_runs_list`, `agent_run_get`, `agent_messages_list`
+  - `providers:read`: `providers_list` (metadata & `masked_hint` only), `provider_models`
+  - `tools:read`: `plugins_list`, `mcp_servers_list`, `tools_list`, `tool_history`
+  - `logs:read`: `logs_query`
+
+### Client Connection Examples (Loopback Only)
+
+- **Claude Code:** `claude mcp add --transport http termux-ai-os http://127.0.0.1:8000/mcp --header "Authorization: Bearer <tao_token>"`
+- **Google Antigravity (`~/.gemini/config/mcp_config.json`):** `{"mcpServers": {"termux-ai-os": {"url": "http://127.0.0.1:8000/mcp", "headers": {"Authorization": "Bearer <tao_token>"}}}}`
+- **OpenCode (`opencode.jsonc`):** `{"mcp": {"termux-ai-os": {"type": "remote", "url": "http://127.0.0.1:8000/mcp", "oauth": false, "headers": {"Authorization": "Bearer {env:TERMUX_AI_OS_API_TOKEN}"}}}}`
+
+*(Remote access must use HTTPS or a private mesh VPN such as Tailscale/WireGuard.)*
+
+---
+
+## Provider Extensions (`anthropic`, `opencode`, `custom`)
+
+- `POST /api/v1/providers` and `PATCH /api/v1/providers/{provider_id}` accept `provider_type` values `openai | gemini | openrouter | deepseek | anthropic | opencode | custom | llamacpp` and non-secret `options` (`protocol`, `auth_mode`, `username`, `allow_loopback_http`, `custom_headers`, `manual_models`). Forbidden headers and CRLF sequences are stripped server-side.
+- `PUT /api/v1/providers/{provider_id}/secret` accepts `api_key` with `min_length = 4` to support short local OpenCode server passwords (stored encrypted, write-only).
+- `POST /api/v1/providers/{provider_id}/test` accepts optional JSON body `{ "verify_inference": bool, "model": string | null }`. Returns `inference_verified: bool` alongside `status`, `latency_ms`, `message`, and `model_count`.
+- `GET /api/v1/providers/{provider_id}/models` merges `options.manual_models` (`source: "manual"`) with live adapter discovery (`source: "discovered"`), returning manual models as a fallback if upstream discovery fails. Includes optional `supports_streaming` and `supports_tools` flags.
+- Calling `complete_with_provider()` or `stream_with_provider()` against a disabled provider fails with `PROVIDER_DISABLED` (HTTP 400).
+
+---
+
+## Agent Core Endpoints (`/api/v1`)
+
+- `GET /execution-profiles` · `POST /execution-profiles` · `DELETE /execution-profiles/{profile_id}` (custom only).
+- `GET /agents/{agent_id}/intelligence` · `PUT /agents/{agent_id}/intelligence`.
+- `GET /agents/{agent_id}/memory` · `POST /agents/{agent_id}/memory` · `POST /agents/{agent_id}/memory/search` · `GET /agents/{agent_id}/memory/summary` · `PATCH /agents/{agent_id}/memory/{memory_id}` · `DELETE /agents/{agent_id}/memory/{memory_id}` · `DELETE /agents/{agent_id}/memory`.
+- `GET /agents/{agent_id}/runs/{run_id}/state` · `POST /agents/{agent_id}/runs/{run_id}/recover`.
+- `GET /system/workforce-stats` — real SQLite-aggregated workforce, run, token, tool, and memory statistics plus per-agent live snapshots.

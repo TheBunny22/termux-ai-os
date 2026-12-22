@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from app.domain.enums import ProviderType
+from app.providers.anthropic_adapter import AnthropicAdapter
 from app.providers.base import ProviderAdapter
+from app.providers.custom_adapter import CustomProviderAdapter
 from app.providers.deepseek_adapter import DeepSeekAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.llamacpp_adapter import LlamaCppAdapter
 from app.providers.openai_adapter import OpenAIAdapter
+from app.providers.opencode_adapter import OpenCodeAdapter
 from app.providers.openrouter_adapter import OpenRouterAdapter
 
 
@@ -37,5 +40,8 @@ def create_default_provider_registry(*, allow_private: bool = False) -> Provider
     registry.register(GeminiAdapter(allow_private=allow_private))
     registry.register(OpenRouterAdapter(allow_private=allow_private))
     registry.register(DeepSeekAdapter(allow_private=allow_private))
+    registry.register(AnthropicAdapter(allow_private=allow_private))
+    registry.register(OpenCodeAdapter(allow_private=allow_private))
+    registry.register(CustomProviderAdapter(allow_private=allow_private))
     registry.register(LlamaCppAdapter())
     return registry

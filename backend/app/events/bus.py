@@ -19,15 +19,21 @@ class DomainEvent:
     channel: str
     timestamp: str
     payload: dict[str, Any]
+    version: int = 1
+    sequence: int | None = None
 
     def to_envelope(self) -> dict[str, Any]:
-        return {
+        envelope: dict[str, Any] = {
+            "version": self.version,
             "id": self.id,
             "type": self.type,
             "channel": self.channel,
             "timestamp": self.timestamp,
             "payload": self.payload,
         }
+        if self.sequence is not None:
+            envelope["sequence"] = self.sequence
+        return envelope
 
 
 class EventSubscription:
@@ -98,6 +104,8 @@ class EventBus:
         event_type: str,
         channel: str,
         payload: dict[str, Any],
+        version: int = 1,
+        sequence: int | None = None,
     ) -> DomainEvent:
         """Publish a redacted event to all subscribers on ``channel``."""
         event = DomainEvent(
@@ -106,6 +114,8 @@ class EventBus:
             channel=channel,
             timestamp=utc_now_iso(),
             payload=redact_mapping(payload),
+            version=version,
+            sequence=sequence,
         )
         sub_ids = list(self._by_channel.get(channel, ()))
         for sub_id in sub_ids:

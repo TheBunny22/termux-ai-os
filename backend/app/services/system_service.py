@@ -35,6 +35,8 @@ from app.schemas.system import (
     SystemOverviewResponse,
     SystemSettingsResponse,
     SystemSettingsUpdateRequest,
+    WorkforceAgentSnapshot,
+    WorkforceStatsResponse,
 )
 from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
@@ -122,6 +124,184 @@ class SystemService:
             recent_logs=recent_logs,
         )
 
+    def get_workforce_stats(self, principal: Principal) -> WorkforceStatsResponse:
+        """Real SQLite-aggregated workforce, run, token, tool, and memory statistics."""
+        require_role(principal.role, UserRole.VIEWER)
+        run_agg = self._db.fetch_one(
+            """
+            SELECT
+                SUM(CASE WHEN status IN ('queued', 'running') THEN 1 ELSE 0 END) AS active,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+                SUM(CASE WHEN status IN ('failed', 'timed_out') THEN 1 ELSE 0 END) AS failed,
+                AVG(CASE WHEN latency_ms IS NOT NULL THEN latency_ms END) AS avg_ms,
+                COALESCE(SUM(prompt_tokens), 0) AS p_tok,
+                COALESCE(SUM(completion_tokens), 0) AS c_tok,
+                COALESCE(SUM(total_tokens), 0) AS t_tok
+            FROM agent_runs;
+            """
+        )
+        tool_msg_agg = self._db.fetch_one(
+            """
+            SELECT
+                COUNT(*) AS total_calls,
+                SUM(
+                    CASE WHEN json_extract(metadata_json, '$.status') IN ('error', 'timed_out')
+                    THEN 1 ELSE 0 END
+                ) AS failed_calls
+            FROM agent_messages
+            WHERE role = 'tool';
+            """
+        )
+        mem_row = self._db.fetch_one("SELECT COUNT(*) AS cnt FROM agent_memories;")
+        tool_reg_row = self._db.fetch_one(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled_cnt
+            FROM registered_tools;
+            """
+        )
+
+        agent_rows = self._agents.list_agents()
+        snapshots: list[WorkforceAgentSnapshot] = []
+        agents_active = 0
+        agents_queued = 0
+        agents_failed = 0
+
+        for a in agent_rows:
+            aid = str(a["id"])
+            prov_name: str | None = None
+            prov_status: str | None = None
+            if a["provider_id"]:
+                prow = self._providers.get_provider(str(a["provider_id"]))
+                if prow:
+                    prov_name = str(prow["name"])
+                    prov_status = str(prow["last_test_status"])
+
+            latest_run = self._db.fetch_one(
+                """
+                SELECT id, status, input_text FROM agent_runs
+                WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1;
+                """,
+                (aid,),
+            )
+            run_id = str(latest_run["id"]) if latest_run else None
+            run_status = str(latest_run["status"]) if latest_run else None
+            current_task = str(latest_run["input_text"])[:160] if latest_run else None
+
+            if run_status == "running":
+                agents_active += 1
+            elif run_status == "queued":
+                agents_queued += 1
+            elif run_status in ("failed", "timed_out") or str(a["lifecycle_state"]) in (
+                "crashed",
+                "error",
+            ):
+                agents_failed += 1
+
+            exec_state = (
+                self._db.fetch_one(
+                    """
+                    SELECT current_phase, context_metrics_json
+                    FROM agent_execution_states WHERE run_id = ?;
+                    """,
+                    (run_id,),
+                )
+                if run_id
+                else None
+            )
+            phase = str(exec_state["current_phase"]) if exec_state else run_status
+            est_tokens: int | None = None
+            if exec_state:
+                try:
+                    metrics = json.loads(str(exec_state["context_metrics_json"]))
+                    if isinstance(metrics.get("estimated_input_tokens"), int):
+                        est_tokens = int(metrics["estimated_input_tokens"])
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            intel_row = self._db.fetch_one(
+                """
+                SELECT profile_id, config_json FROM agent_intelligence_configs
+                WHERE agent_id = ?;
+                """,
+                (aid,),
+            )
+            ctx_window = 32000
+            profile_id = (
+                str(intel_row["profile_id"])
+                if intel_row and intel_row["profile_id"]
+                else None
+            )
+            if intel_row:
+                try:
+                    cfg = json.loads(str(intel_row["config_json"]))
+                    cw = (cfg.get("context") or {}).get("context_window")
+                    if isinstance(cw, int):
+                        ctx_window = cw
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+            mem_cnt_row = self._db.fetch_one(
+                "SELECT COUNT(*) AS cnt FROM agent_memories WHERE agent_id = ?;", (aid,)
+            )
+            perm_rows = self._agents.list_permissions(aid)
+            granted_tools = sorted(
+                str(p["resource_id"])
+                for p in perm_rows
+                if str(p["scope_type"]) == "tool" and bool(p["allowed"])
+            )
+            snapshots.append(
+                WorkforceAgentSnapshot(
+                    agent_id=aid,
+                    slug=str(a["slug"]),
+                    name=str(a["name"]),
+                    description=str(a["description"]),
+                    lifecycle_state=str(a["lifecycle_state"]),
+                    provider_id=str(a["provider_id"]) if a["provider_id"] else None,
+                    provider_name=prov_name,
+                    provider_status=prov_status,
+                    model=str(a["model"]),
+                    latest_run_id=run_id,
+                    latest_run_status=run_status,
+                    current_phase=phase,
+                    current_task=current_task,
+                    context_window=ctx_window,
+                    estimated_input_tokens=est_tokens,
+                    memory_count=int(mem_cnt_row["cnt"]) if mem_cnt_row else 0,
+                    tool_count=len(granted_tools),
+                    tools=granted_tools,
+                    profile_id=profile_id,
+                )
+            )
+
+        total_agents = len(agent_rows)
+        agents_idle = max(0, total_agents - agents_active - agents_queued - agents_failed)
+        return WorkforceStatsResponse(
+            agents_total=total_agents,
+            agents_active=agents_active,
+            agents_idle=agents_idle,
+            agents_queued=agents_queued,
+            agents_failed=agents_failed,
+            runs_active=int(run_agg["active"] or 0) if run_agg else 0,
+            runs_completed=int(run_agg["completed"] or 0) if run_agg else 0,
+            runs_failed=int(run_agg["failed"] or 0) if run_agg else 0,
+            avg_duration_ms=(
+                round(float(run_agg["avg_ms"]))
+                if run_agg and run_agg["avg_ms"] is not None
+                else None
+            ),
+            total_prompt_tokens=int(run_agg["p_tok"] or 0) if run_agg else 0,
+            total_completion_tokens=int(run_agg["c_tok"] or 0) if run_agg else 0,
+            total_tokens=int(run_agg["t_tok"] or 0) if run_agg else 0,
+            tool_calls_total=int(tool_msg_agg["total_calls"] or 0) if tool_msg_agg else 0,
+            tool_failures_total=int(tool_msg_agg["failed_calls"] or 0) if tool_msg_agg else 0,
+            memories_total=int(mem_row["cnt"]) if mem_row else 0,
+            tools_registered=int(tool_reg_row["total"] or 0) if tool_reg_row else 0,
+            tools_enabled=int(tool_reg_row["enabled_cnt"] or 0) if tool_reg_row else 0,
+            agents=snapshots,
+        )
+
     def get_info(self, principal: Principal) -> SystemInfoResponse:
         require_role(principal.role, UserRole.VIEWER)
         termux = "TERMUX_VERSION" in os.environ or "com.termux" in os.environ.get("PREFIX", "")
@@ -170,6 +350,7 @@ class SystemService:
         level: str | None = None,
         category: str | None = None,
         agent_id: str | None = None,
+        run_id: str | None = None,
         query: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
@@ -179,6 +360,7 @@ class SystemService:
             level=level,
             category=category,
             agent_id=agent_id,
+            run_id=run_id,
             query=query,
             before_id=before_id,
             limit=limit,
@@ -196,6 +378,29 @@ class SystemService:
         require_role(principal.role, UserRole.ADMIN)
         rows = self._system.query_audit(action=action, before_id=before_id, limit=limit)
         return [_audit_from_row(r) for r in rows]
+
+    def record_audit(
+        self,
+        principal: Principal,
+        *,
+        action: str,
+        target_type: str,
+        target_id: str | None,
+        outcome: str,
+        metadata: dict[str, object] | None = None,
+    ) -> None:
+        """Record a transport-level audit entry without exposing the repository layer."""
+        self._system.append_audit(
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            outcome=outcome,
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+            metadata=metadata,
+        )
 
     def get_settings(self, principal: Principal) -> SystemSettingsResponse:
         require_role(principal.role, UserRole.VIEWER)

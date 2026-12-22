@@ -75,26 +75,29 @@
 - WebSocket client tested for ticket acquisition, reconnect backoff, and subscription replay.
 - Responsive sanity checks for narrow mobile viewport (360–414 px) and desktop viewport (1280+ px).
 - Static check asserting no `localStorage`/`sessionStorage` references for secrets or `VITE_*KEY*` env usage.
+- Interactive Console tests (`frontend/src/test/ConsolePage.test.tsx`): GFM Markdown rendering (headings, tables, task lists, nested lists), syntax-highlighted code block Copy, unsafe URL blocking (`javascript:`), raw HTML escaping, unclosed streaming code fences, `ActivityTimeline` expansion + replay-gap notice, 4 explicit states, prompt preservation on API error, Runs panel + Retry, and message search filter.
+- Backend chat lifecycle & tool-calling tests (`backend/tests/integration/test_chat_runs.py`): versioned sequenced events, persisted `event_logs` (`category="run"`, `run_id` filter), `POST /agents/{id}/runs/{run_id}/retry`, terminal-state overwrite guard, startup orphan run reconciliation, and permission-checked automatic tool-calling loop.
+- Web research tool tests (`backend/tests/unit/test_research_tools.py`): low-risk read-only definitions, DuckDuckGo parsing & anti-bot rejection, Tavily/Brave auth & recency, `web_fetch` SSRF/redirect/binary blocking & script stripping, arXiv XML & GitHub repo/release parsing, path-traversal regex guard, and per-agent rate limiting.
+- Provider tool-call streaming tests (`backend/tests/unit/test_providers.py`): timeout/empty-error diagnostics plus Gemini (`functionCall` + `thoughtSignature`) and OpenAI streaming `tool_calls` assembly.
 
 ---
 
-## 3. Verification Commands (Once M1/M3 Are Implemented)
+## 3. Verification Commands
 
-```text
-# Backend (inside backend/)
+```bash
+# Backend (inside backend/ on Termux or Linux/macOS)
+.venv/bin/python -m pytest
 ruff check .
-ruff format --check .
-mypy app
-pytest
+.venv/bin/python -m mypy app
 
-# Frontend (inside frontend/)
-npm run lint
-npx tsc --noEmit
-npm test
-npm run build
+# Frontend (inside frontend/ — bypasses missing /usr/bin/env on Termux)
+node node_modules/eslint/bin/eslint.js --max-warnings=0 src
+node node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit
+node node_modules/vitest/vitest.mjs run
+node node_modules/vite/bin/vite.js build
 ```
 
-> **Note for M0:** None of these toolchains or source files are initialized yet; they will be introduced in **M1** (backend) and **M3** (frontend).
+> **Termux Setup:** See [TERMUX_SETUP.md](TERMUX_SETUP.md) for installing `pytest`, `pytest-asyncio`, and `mypy` inside `backend/.venv` and native `ruff` via `pkg install -y ruff`.
 
 ---
 
@@ -116,3 +119,36 @@ Before marking any milestone complete:
 1. Run all applicable lint, type check, test, and build commands and record exact results.
 2. Run independent code review (`.opencode/agents/reviewer.md`) and security audit (`.opencode/agents/security-reviewer.md`) on non-trivial milestones (mandatory before M2, M5, M7, M8, M9 sign-off).
 3. Clearly report any skipped check, missing dependency, or hardware-untested item under **Unresolved Issues**.
+
+---
+
+## Latest Verification Snapshot (2026-12-21 — OpenCode & Custom Providers)
+
+- **Backend `pytest`:** `82 passed, 1 skipped` (includes `tests/unit/test_new_providers.py` and updated `tests/unit/test_migrations.py` covering `AnthropicAdapter`, `OpenCodeAdapter`, `CustomProviderAdapter`, header sanitization, loopback HTTP opt-in, disabled-provider enforcement, `verify_inference`, and migration `0002_opencode_custom_providers`).
+- **Backend `ruff check .`:** Passed (`All checks passed!`).
+- **Backend `mypy app`:** Passed (`Success: no issues found in 104 source files`).
+- **Frontend `eslint --max-warnings=0 src`:** Passed.
+- **Frontend `tsc -p tsconfig.app.json --noEmit`:** Passed.
+- **Frontend `vitest`:** `7 passed (7)` files, `28 passed (28)` tests (includes `src/test/ProvidersPage.test.tsx`).
+- **Frontend `vite build`:** Passed (`dist/assets/index-DkP-pFAl.js`).
+- **Unverified live integrations:** `opencode` is not installed on this Termux host, so `OpenCodeAdapter` was verified with `httpx.MockTransport` only. No live Custom Provider endpoint was configured during this run.
+
+---
+
+## Latest Verification Snapshot (2026-12-21 — Agent Core Infrastructure & TTS)
+
+- **Backend `pytest`:** `87 passed, 1 skipped` (**0 warnings**; includes `tests/unit/test_agent_core.py`, `tests/integration/test_agent_core_api.py`, and updated `test_migrations.py` / `test_realtime.py` / `test_new_providers.py`).
+- **Backend `ruff check .`:** Passed (`All checks passed!`).
+- **Backend `mypy app`:** Passed (`Success: no issues found in 113 source files`).
+- **Frontend `eslint --max-warnings=0 src`:** Passed.
+- **Frontend `tsc -p tsconfig.app.json --noEmit`:** Passed.
+- **Frontend `vitest`:** `9 passed (9)` files, `33 passed (33)` tests (**0 warnings**; includes `AgentCore.test.tsx` and `TtsAutoRead.test.tsx`).
+- **Frontend `vite build`:** Passed (`dist/assets/index-B2xYVTNd.js`).
+
+---
+
+## Latest Verification Snapshot (2026-12-21 — AI Agent Control Center)
+
+- **Backend `pytest`:** `88 passed, 1 skipped` (**0 warnings**; includes `workforce-stats` and `parallel_tools` read-only batch tests).
+- **Backend `ruff check .` / `mypy app`:** Passed (`All checks passed!`, 114 source files).
+- **Live Gemini verification:** `Gemini` probe passed (`984 ms`) and `Global AI Research Intelligence Agent` completed a live research run (`10139 ms`, `13448` tokens, episodic memory saved) with `workspace.write_file` revoked.
