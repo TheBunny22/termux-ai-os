@@ -12,6 +12,7 @@ import { LoadingState } from "../../components/states/LoadingState";
 import { FormField } from "../../components/ui/FormField";
 import { ChevronLeftIcon } from "../../components/ui/Icons";
 import { ModelPicker } from "../../components/ui/ModelPicker";
+import { Stepper } from "../../components/ui/Stepper";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { Switch } from "../../components/ui/Switch";
 import { useToast } from "../../components/ui/ToastProvider";
@@ -308,27 +309,19 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
         <span className="mono muted-copy">Step {step} of 7</span>
       </div>
 
-      <nav className="wizard-steps" aria-label="Wizard steps">
-        {[
-          [1, "Identity"],
-          [2, "Provider"],
-          [3, "Tools"],
-          [4, "Memory"],
-          [5, "Context"],
-          [6, "Behavior"],
-          [7, "Review"],
-        ].map(([num, title]) => (
-          <button
-            key={num}
-            type="button"
-            className={`wizard-step-pill ${step === num ? "wizard-step-pill-active" : ""}`}
-            aria-current={step === num ? "step" : undefined}
-            onClick={() => setStep(Number(num))}
-          >
-            {num}. {title}
-          </button>
-        ))}
-      </nav>
+      <Stepper
+        steps={[
+          { label: "Identity" },
+          { label: "Provider" },
+          { label: "Tools" },
+          { label: "Memory" },
+          { label: "Context" },
+          { label: "Behavior" },
+          { label: "Review" },
+        ]}
+        currentStep={step}
+        onStepClick={(next) => setStep(next)}
+      />
 
       <div className="grouped-card section-card">
         {step === 1 ? (

@@ -326,14 +326,6 @@ class RunService:
             raise not_found("Agent not found.")
 
         max_concurrent = int(agent_row["max_concurrent_runs"])
-        active = self._runs.count_active_runs_for_agent(agent_id)
-        if active >= max_concurrent:
-            raise AppError(
-                "CAPACITY_EXCEEDED",
-                f"Agent has reached the maximum concurrent runs cap of {max_concurrent}.",
-                status_code=429,
-            )
-
         provider_id = str(agent_row["provider_id"]) if agent_row["provider_id"] else None
         provider_row = self._providers.get_provider(provider_id) if provider_id else None
         provider_type = str(provider_row["provider_type"]) if provider_row else None
@@ -347,7 +339,14 @@ class RunService:
             input_text=payload.input_text,
             provider_type=provider_type,
             model=model,
+            max_concurrent=max_concurrent,
         )
+        if row is None:
+            raise AppError(
+                "CAPACITY_EXCEEDED",
+                f"Agent has reached the maximum concurrent runs cap of {max_concurrent}.",
+                status_code=429,
+            )
         self._runs.append_message(
             agent_id=agent_id,
             run_id=run_id,

@@ -1,0 +1,2514 @@
+{
+ "meta": {
+  "title": "NVIDIA Business Automation Solution Knowledge Base",
+  "description": "Cross-industry map of business problems to NVIDIA solution stacks (skills + blueprints + models). Grounded in the NVIDIA catalogs at build.nvidia.com (skills, blueprints, models), snapshot 2026-12-21.",
+  "scenario_count": 16,
+  "sources": {
+   "skills": "https://build.nvidia.com/agentic-tools/skills",
+   "blueprints": "https://build.nvidia.com/blueprints",
+   "models": "https://build.nvidia.com/models"
+  },
+  "snapshot_date": "2026-12-21",
+  "companion_files": [
+   "nvidia-skills-map.toml",
+   "nvidia_skills.py",
+   "nvidia-business-solutions-study.md",
+   "business-rag-chunks.jsonl"
+  ]
+ },
+ "scenarios": [
+  {
+   "id": "enterprise-knowledge-search",
+   "title": "Enterprise Knowledge & Search (RAG)",
+   "category": "Knowledge & Information",
+   "business_problem": "Make company documents, policies, manuals, and wikis searchable and answer employee/customer questions from trusted internal knowledge, instead of manual searching or guesswork.",
+   "keywords": [
+    "knowledge base",
+    "enterprise search",
+    "rag",
+    "retrieval augmented generation",
+    "document qa",
+    "internal search",
+    "knowledge management",
+    "answer questions from documents",
+    "semantic search",
+    "company knowledge"
+   ],
+   "example_questions": [
+    "How do we let staff ask questions in natural language over our internal documents?",
+    "We want a search engine over our policies and PDFs.",
+    "Can an AI answer questions using our knowledge base?"
+   ],
+   "solution_summary": "A Retrieval-Augmented Generation (RAG) stack: OCR/parse documents into text, embed them, retrieve relevant passages, and have an LLM generate grounded answers with citations. NeMo Retriever + Nemotron embedding/rerank models power retrieval; the RAG Blueprint skills deploy, evaluate, and tune it.",
+   "skills": [
+    "rag-blueprint",
+    "rag-eval",
+    "rag-perf",
+    "nemo-retriever",
+    "nemo-retriever-mcp",
+    "nemotron-retrieval-recipes",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "streaming-data-to-rag",
+    "deep-researcher-agent"
+   ],
+   "models": [
+    "nemotron-3_5-embed-8b",
+    "nemotron-3_5-embed-1b",
+    "nemotron-3_5-rerank-8b",
+    "nemotron-3_5-rerank-1b",
+    "nemoretriever-ocr",
+    "nemotron-ocr-v2",
+    "nemotron-page-elements-v3",
+    "nemotron-table-structure-v1"
+   ],
+   "implementation_notes": "Start with rag-blueprint to deploy/configure, rag-eval to measure answer accuracy, rag-perf for throughput/latency. Use nemoretriever-ocr or nemotron-ocr for document ingestion. The older build-a-rag-pipeline blueprint is deprecated - use the skills instead.",
+   "deprecated_note": "build-a-rag-pipeline blueprint is deprecated; the rag-* skills are the current path.",
+   "skill_details": [
+    {
+     "name": "rag-blueprint",
+     "category": "Agentic AI",
+     "product": "RAG Blueprint",
+     "summary": "NVIDIA RAG Blueprint — deploy, configure, troubleshoot, and manage. Handles any RAG action: deploy, install, start, enable, disable, toggle, change, configure, troubleshoot, debug, fix, shutdown, stop, or tear down any RAG feature or…"
+    },
+    {
+     "name": "rag-eval",
+     "category": "Agentic AI",
+     "product": "RAG Blueprint",
+     "summary": "Filesystem RAG benchmarks: corpus/, train.json, evaluate_rag.py (RAGAS quality). Not for prod monitoring, latency/throughput benchmarking (use rag-perf), or evals outside this repo layout."
+    },
+    {
+     "name": "rag-perf",
+     "category": "Agentic AI",
+     "product": "RAG Blueprint",
+     "summary": "Performance benchmarking for a deployed NVIDIA RAG Blueprint server: profiling pass + aiperf load test driven by a single YAML config. Not for accuracy / RAGAS scoring (use rag-eval) or for deploying / repairing services (use…"
+    },
+    {
+     "name": "nemo-retriever",
+     "category": "Agentic AI",
+     "product": "NeMo Retriever",
+     "summary": "Use when searching, extracting, ingesting, or querying a document collection with the NeMo Retriever 26.8.1 CLI, including local LanceDB indexes and deployed Retriever services. Use for PDFs, images, Office files, HTML, text, audio, and…"
+    },
+    {
+     "name": "nemo-retriever-mcp",
+     "category": "Agentic AI",
+     "product": "NeMo Retriever",
+     "summary": "Use when a task needs to search or add documents through NeMo Retriever MCP."
+    },
+    {
+     "name": "nemotron-retrieval-recipes",
+     "category": "Training AI",
+     "product": "Nemotron",
+     "summary": "Use when planning, debugging, tuning, evaluating, exporting, or deploying public Nemotron `embed`/`rerank` retrieval recipes."
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "streaming-data-to-rag",
+     "title": "Streaming Data to RAG",
+     "summary": "Sensor-captured radio enables real-time awareness, AI-driven analytics for actionable, searchable insights.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/streaming-data-to-rag"
+    },
+    {
+     "id": "deep-researcher-agent",
+     "title": "NVIDIA Deep Researcher Agent",
+     "summary": "AI agents that connect, retrieve, and reason on enterprise data—making information accessible, actionable, and intelligent.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/deep-researcher-agent"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemotron-3_5-embed-8b",
+     "title": "nemotron-3.5-embed-8b",
+     "publisher": "nvidia",
+     "category": "Retrieval & Embeddings",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "8B multimodal embedding model for text and document-image retrieval in RAG applications.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b"
+    },
+    {
+     "id": "nemotron-3_5-embed-1b",
+     "title": "nemotron-3.5-embed-1b",
+     "publisher": "nvidia",
+     "category": "Retrieval & Embeddings",
+     "endpoint_types": [
+      "Partner Endpoint",
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "1B multimodal embedding model for text and document-image retrieval in RAG applications.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b"
+    },
+    {
+     "id": "nemotron-3_5-rerank-8b",
+     "title": "nemotron-3.5-rerank-8b",
+     "publisher": "nvidia",
+     "category": "Retrieval & Embeddings",
+     "endpoint_types": [
+      "Partner Endpoint",
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "8B multimodal reranking model that scores how relevant a text or document-image passage is to a query.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3_5-rerank-8b"
+    },
+    {
+     "id": "nemotron-3_5-rerank-1b",
+     "title": "nemotron-3.5-rerank-1b",
+     "publisher": "nvidia",
+     "category": "Retrieval & Embeddings",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "1B multimodal reranking model that scores how relevant a text or document-image passage is to a query.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3_5-rerank-1b"
+    },
+    {
+     "id": "nemoretriever-ocr",
+     "title": "nemoretriever-ocr",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Powerful OCR model for fast, accurate real-world image text extraction, layout, and structure analysis.",
+     "url": "https://build.nvidia.com/nvidia/nemoretriever-ocr"
+    },
+    {
+     "id": "nemotron-ocr-v2",
+     "title": "nemotron-ocr-v2",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Nemotron OCR v2 is a state-of-the-art multilingual text recognition model designed for robust end-to-end optical character recognition (OCR) on complex real-world images.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-ocr-v2"
+    },
+    {
+     "id": "nemotron-page-elements-v3",
+     "title": "nemotron-page-elements-v3",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for object detection, fine-tuned to detect charts, tables, and titles in documents.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-page-elements-v3"
+    },
+    {
+     "id": "nemotron-table-structure-v1",
+     "title": "nemotron-table-structure-v1",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for object detection, fine-tuned to detect charts, tables, and titles in documents.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-table-structure-v1"
+    }
+   ]
+  },
+  {
+   "id": "intelligent-document-processing",
+   "title": "Intelligent Document Processing (OCR & Extraction)",
+   "category": "Knowledge & Information",
+   "business_problem": "Automatically extract structured data from invoices, forms, contracts, receipts, tables, and scanned documents, eliminating manual data entry and speeding up back-office workflows.",
+   "keywords": [
+    "ocr",
+    "invoice processing",
+    "document extraction",
+    "data entry automation",
+    "forms processing",
+    "contract analysis",
+    "receipt scanning",
+    "document parsing",
+    "table extraction",
+    "intelligent document processing",
+    "idp"
+   ],
+   "example_questions": [
+    "How do we auto-extract data from supplier invoices?",
+    "Can AI read our scanned forms and pull out the fields?",
+    "We want to automate document data entry."
+   ],
+   "solution_summary": "OCR and document-understanding models convert images/scans/PDFs into structured text, tables, and layout. NeMo Retriever OCR, Nemotron OCR/parse, and page/table/graphic-element models handle extraction; results feed RAG or downstream automation.",
+   "skills": [
+    "nemotron-retrieval-recipes",
+    "tao-train-ocrnet",
+    "data-designer",
+    "rag-blueprint"
+   ],
+   "blueprints": [
+    "streaming-data-to-rag"
+   ],
+   "models": [
+    "nemoretriever-ocr",
+    "nemotron-ocr-v1",
+    "nemotron-ocr-v2",
+    "nemotron-3.5-parse",
+    "nemotron-table-structure-v1",
+    "nemotron-page-elements-v3",
+    "nemotron-graphic-elements-v1",
+    "paddleocr"
+   ],
+   "implementation_notes": "nemoretriever-ocr is the current OCR model (nemoretriever-ocr-v1 is deprecated, 05/18/2026). Use nemotron-3.5-parse for layout/structure, nemotron-table-structure-v1 for tables, nemotron-page-elements-v3 for charts/titles. Chain into enterprise-knowledge-search for Q&A on extracted data.",
+   "deprecated_note": "nemoretriever-ocr-v1 is deprecated; use nemoretriever-ocr.",
+   "skill_details": [
+    {
+     "name": "nemotron-retrieval-recipes",
+     "category": "Training AI",
+     "product": "Nemotron",
+     "summary": "Use when planning, debugging, tuning, evaluating, exporting, or deploying public Nemotron `embed`/`rerank` retrieval recipes."
+    },
+    {
+     "name": "tao-train-ocrnet",
+     "category": "Vision AI",
+     "product": "TAO Toolkit",
+     "summary": "OCRNet for scene text recognition. Recognizes text content from cropped text-region images and supports CTC and attention-based decoders. Use when training, evaluating, exporting, pruning, quantizing, retraining, or running inference for a…"
+    },
+    {
+     "name": "data-designer",
+     "category": "Training AI",
+     "product": "NeMo Data Designer",
+     "summary": "Use when the user wants to create a dataset, generate synthetic data, or build a data generation pipeline. The argument is the description of the dataset to generate."
+    },
+    {
+     "name": "rag-blueprint",
+     "category": "Agentic AI",
+     "product": "RAG Blueprint",
+     "summary": "NVIDIA RAG Blueprint — deploy, configure, troubleshoot, and manage. Handles any RAG action: deploy, install, start, enable, disable, toggle, change, configure, troubleshoot, debug, fix, shutdown, stop, or tear down any RAG feature or…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "streaming-data-to-rag",
+     "title": "Streaming Data to RAG",
+     "summary": "Sensor-captured radio enables real-time awareness, AI-driven analytics for actionable, searchable insights.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/streaming-data-to-rag"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemoretriever-ocr",
+     "title": "nemoretriever-ocr",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Powerful OCR model for fast, accurate real-world image text extraction, layout, and structure analysis.",
+     "url": "https://build.nvidia.com/nvidia/nemoretriever-ocr"
+    },
+    {
+     "id": "nemotron-ocr-v1",
+     "title": "nemotron-ocr-v1",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Powerful OCR model for fast, accurate real-world image text extraction, layout, and structure analysis.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-ocr-v1"
+    },
+    {
+     "id": "nemotron-ocr-v2",
+     "title": "nemotron-ocr-v2",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Nemotron OCR v2 is a state-of-the-art multilingual text recognition model designed for robust end-to-end optical character recognition (OCR) on complex real-world images.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-ocr-v2"
+    },
+    {
+     "id": "nemotron-3.5-parse",
+     "title": "nemotron-3.5-parse",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Extract text, tables, and document layout from page images.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-parse"
+    },
+    {
+     "id": "nemotron-table-structure-v1",
+     "title": "nemotron-table-structure-v1",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for object detection, fine-tuned to detect charts, tables, and titles in documents.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-table-structure-v1"
+    },
+    {
+     "id": "nemotron-page-elements-v3",
+     "title": "nemotron-page-elements-v3",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for object detection, fine-tuned to detect charts, tables, and titles in documents.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-page-elements-v3"
+    },
+    {
+     "id": "nemotron-graphic-elements-v1",
+     "title": "nemotron-graphic-elements-v1",
+     "publisher": "nvidia",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for object detection, fine-tuned to detect charts, tables, and titles in documents.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-graphic-elements-v1"
+    },
+    {
+     "id": "paddleocr",
+     "title": "paddleocr",
+     "publisher": "baidu",
+     "category": "OCR & Document Understanding",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Model for table extraction that receives an image as input, runs OCR on the image, and returns the text within the image and its bounding boxes.",
+     "url": "https://build.nvidia.com/baidu/paddleocr"
+    }
+   ]
+  },
+  {
+   "id": "customer-support-automation",
+   "title": "Customer Support & Service Automation",
+   "category": "Customer & Front Office",
+   "business_problem": "Automate customer support and service: answer questions 24/7, deflect routine tickets, assist human agents, and resolve issues across chat, voice, and email using your knowledge and systems.",
+   "keywords": [
+    "customer support",
+    "chatbot",
+    "helpdesk",
+    "ticket automation",
+    "customer service",
+    "virtual assistant",
+    "faq automation",
+    "contact center",
+    "customer experience",
+    "support agent",
+    "ticket deflection"
+   ],
+   "example_questions": [
+    "How do we automate our customer support?",
+    "Can an AI handle our helpdesk tickets?",
+    "We want a 24/7 virtual assistant for customers."
+   ],
+   "solution_summary": "Combine an LLM reasoning over your knowledge base (RAG) with voice/chat interfaces and guardrails. Nemotron LLMs generate answers, nemotron-voice-agent-builder builds conversational/voice agents, NeMo Relay/Fabric integrate into existing systems, and safety models keep responses on-policy.",
+   "skills": [
+    "nemotron-voice-agent-builder",
+    "nemotron-speech",
+    "nemo-relay-get-started",
+    "nemo-fabric-integrate",
+    "nemotron-policy-generator",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "nemotron-voice-agent",
+    "deep-researcher-agent",
+    "retail-shopping-assistant",
+    "retail-agentic-commerce"
+   ],
+   "models": [
+    "nemotron-3-ultra-550b-a55b",
+    "nemotron-3.5-lightning-30b-a3b",
+    "nemotron-3-nano-omni-30b-a3b-reasoning",
+    "nemotron-3_5-embed-8b",
+    "magpie-tts-multilingual",
+    "nemotron-asr-streaming"
+   ],
+   "implementation_notes": "Pair a RAG knowledge base (enterprise-knowledge-search) with a voice/chat agent. Use nemotron-voice-agent-builder for real-time voice agents (Pipecat/LiveKit). Add nemoguard/safety models for content policy. For retail/e-commerce, see retail-shopping-assistant and retail-agentic-commerce blueprints.",
+   "skill_details": [
+    {
+     "name": "nemotron-voice-agent-builder",
+     "category": "Conversational AI",
+     "product": "Nemotron Voice Agent",
+     "summary": "Create, refine, or fix NVIDIA voice agents (Cascaded or Omni) with Pipecat or LiveKit. Use when building, scaffolding, or iterating on a real-time voice-agent pipeline, including speech (ASR/TTS) customization and cloud or local…"
+    },
+    {
+     "name": "nemotron-speech",
+     "category": "Conversational AI",
+     "product": "Nemotron Speech",
+     "summary": "Routes NVIDIA Nemotron Speech (Formerly Riva) NIM tasks — deploys, runs, and tests ASR, TTS, and NMT NIMs on build.nvidia.com or self-hosted."
+    },
+    {
+     "name": "nemo-relay-get-started",
+     "category": "Agentic AI",
+     "product": "NeMo Relay",
+     "summary": "Use this skill when first-time NeMo Relay users want help selecting and following an appropriate quick-start guide or verifying their first working integration. Do not use it for production rollout or broad integration development."
+    },
+    {
+     "name": "nemo-fabric-integrate",
+     "category": "Agentic AI",
+     "product": "NeMo Fabric",
+     "summary": "Use this skill when integrating NVIDIA NeMo Fabric into a consumer application, service, evaluation harness, or platform through the typed Python SDK — translating the consumer's own application, job, or deployment config into an in-memory…"
+    },
+    {
+     "name": "nemotron-policy-generator",
+     "category": "Agentic AI",
+     "product": "Nemotron",
+     "summary": "Generates BYO custom safety policies for NVIDIA Nemotron content-safety guardrails — Nemotron-Content-Safety-Reasoning-4B (text) and multimodal Nemotron-3-Content-Safety. Produces a Markdown policy, JSON taxonomy, and drop-in inference…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "nemotron-voice-agent",
+     "title": "Nemotron Voice Agent",
+     "summary": "Build Real-Time, Multimodal Voice Agents with NVIDIA Nemotron NIM.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/nemotron-voice-agent"
+    },
+    {
+     "id": "deep-researcher-agent",
+     "title": "NVIDIA Deep Researcher Agent",
+     "summary": "AI agents that connect, retrieve, and reason on enterprise data—making information accessible, actionable, and intelligent.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/deep-researcher-agent"
+    },
+    {
+     "id": "retail-shopping-assistant",
+     "title": "Retail Shopping Assistant",
+     "summary": "Elevate Shopping Experiences Online and In Stores.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/retail-shopping-assistant"
+    },
+    {
+     "id": "retail-agentic-commerce",
+     "title": "Retail Agentic Commerce",
+     "summary": "Reference implementation of the Agentic Commerce Protocol (ACP) and Universal Commerce Protocol (UCP) enabling AI-powered checkout negotiation while maintaining merchant of record.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/retail-agentic-commerce"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemotron-3-ultra-550b-a55b",
+     "title": "nemotron-3-ultra-550b-a55b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Open, efficient hybrid Mamba-Transformer MoE with 1M context, excelling in agentic reasoning, coding, planning, tool calling, and more",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b"
+    },
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "title": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Nemotron 3 Nano Omni is an omni-modal reasoning model that understands images, video, speech, text.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    },
+    {
+     "id": "nemotron-3_5-embed-8b",
+     "title": "nemotron-3.5-embed-8b",
+     "publisher": "nvidia",
+     "category": "Retrieval & Embeddings",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "8B multimodal embedding model for text and document-image retrieval in RAG applications.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b"
+    },
+    {
+     "id": "magpie-tts-multilingual",
+     "title": "magpie-tts-multilingual",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Natural and expressive voices in multiple languages. For voice agents and brand ambassadors.",
+     "url": "https://build.nvidia.com/nvidia/magpie-tts-multilingual"
+    },
+    {
+     "id": "nemotron-asr-streaming",
+     "title": "nemotron-asr-streaming",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Real-time speech recognition for English",
+     "url": "https://build.nvidia.com/nvidia/nemotron-asr-streaming"
+    }
+   ]
+  },
+  {
+   "id": "voice-conversational-agents",
+   "title": "Voice & Conversational AI (ASR / TTS)",
+   "category": "Customer & Front Office",
+   "business_problem": "Build voice assistants and speech interfaces: transcribe speech to text, generate natural speech, and automate phone/voice workflows (IVR, call centers, voice bots, dictation).",
+   "keywords": [
+    "voice agent",
+    "speech recognition",
+    "asr",
+    "tts",
+    "text to speech",
+    "voice assistant",
+    "phone automation",
+    "speech to text",
+    "voice bot",
+    "transcription",
+    "call center",
+    "dictation"
+   ],
+   "example_questions": [
+    "How do we build a voice assistant?",
+    "Can AI transcribe phone calls to text?",
+    "We want text-to-speech for our app."
+   ],
+   "solution_summary": "NVIDIA Nemotron Speech (formerly Riva) provides ASR (Parakeet/Nemotron ASR), TTS (Magpie/Chatterbox/Studio Voice), and translation NIMs. Voice-agent skills wire these into real-time conversational pipelines.",
+   "skills": [
+    "nemotron-speech",
+    "nemotron-voice-agent-builder",
+    "nemotron-asr-finetune",
+    "ai4m-afx-sdk-dev",
+    "digital-health-clinical-asr-setup"
+   ],
+   "blueprints": [
+    "nemotron-voice-agent",
+    "ambient-healthcare-agents"
+   ],
+   "models": [
+    "parakeet-ctc-1_1b-asr",
+    "parakeet-tdt-0_6b-v2",
+    "nemotron-asr-streaming",
+    "nemotron-transcribe",
+    "magpie-tts-multilingual",
+    "magpie-tts-zeroshot",
+    "chatterbox-multilingual-tts",
+    "studiovoice",
+    "bnr"
+   ],
+   "implementation_notes": "nemotron-speech is the router for ASR/TTS/NMT NIM deployment, run, and tests. Use parakeet for high-accuracy ASR, magpie/chatterbox for expressive TTS, studiovoice/bnr to clean noisy audio. nemotron-voice-agent-builder scaffolds real-time voice agents.",
+   "skill_details": [
+    {
+     "name": "nemotron-speech",
+     "category": "Conversational AI",
+     "product": "Nemotron Speech",
+     "summary": "Routes NVIDIA Nemotron Speech (Formerly Riva) NIM tasks — deploys, runs, and tests ASR, TTS, and NMT NIMs on build.nvidia.com or self-hosted."
+    },
+    {
+     "name": "nemotron-voice-agent-builder",
+     "category": "Conversational AI",
+     "product": "Nemotron Voice Agent",
+     "summary": "Create, refine, or fix NVIDIA voice agents (Cascaded or Omni) with Pipecat or LiveKit. Use when building, scaffolding, or iterating on a real-time voice-agent pipeline, including speech (ASR/TTS) customization and cloud or local…"
+    },
+    {
+     "name": "nemotron-asr-finetune",
+     "category": "Conversational AI",
+     "product": "Nemotron Speech",
+     "summary": "Orchestration skill for NVIDIA Nemotron Speech (Riva) / NeMo ASR domain and language adaptation. Given a goal like \"improve/fine-tune ASR for my domain or language\", it scopes the task, picks the cheapest sufficient path (word boosting →…"
+    },
+    {
+     "name": "ai4m-afx-sdk-dev",
+     "category": "Inference AI",
+     "product": "Audio Effects (AFX) SDK",
+     "summary": "Use for NVIDIA Audio Effects (AFX) C/C++ integration, code review or fixes: NvAFX_* lifecycle, buffers, streams and sample I/O."
+    },
+    {
+     "name": "digital-health-clinical-asr-setup",
+     "category": "Conversational AI",
+     "product": "Digital Health",
+     "summary": "Stage 1 of Clinical ASR Flywheel. Use when bootstrapping a cycle: NVCF+MW disclosure, NVIDIA_API_KEY check, deps install, TTS+ASR smoke test."
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "nemotron-voice-agent",
+     "title": "Nemotron Voice Agent",
+     "summary": "Build Real-Time, Multimodal Voice Agents with NVIDIA Nemotron NIM.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/nemotron-voice-agent"
+    },
+    {
+     "id": "ambient-healthcare-agents",
+     "title": "Ambient Healthcare Agents",
+     "summary": "Build advanced AI agents for providers and patients using this developer example powered by NeMo Microservices, NVIDIA Nemotron, Riva ASR and TTS, and NVIDIA LLM NIM",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/ambient-healthcare-agents"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "parakeet-ctc-1_1b-asr",
+     "title": "parakeet-ctc-1.1b-asr",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Record-setting accuracy and performance for English transcription.",
+     "url": "https://build.nvidia.com/nvidia/parakeet-ctc-1_1b-asr"
+    },
+    {
+     "id": "parakeet-tdt-0_6b-v2",
+     "title": "parakeet-tdt-0.6b-v2",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Accurate and optimized English transcriptions with punctuation and word timestamps",
+     "url": "https://build.nvidia.com/nvidia/parakeet-tdt-0_6b-v2"
+    },
+    {
+     "id": "nemotron-asr-streaming",
+     "title": "nemotron-asr-streaming",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Real-time speech recognition for English",
+     "url": "https://build.nvidia.com/nvidia/nemotron-asr-streaming"
+    },
+    {
+     "id": "nemotron-transcribe",
+     "title": "nemotron-transcribe",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Multilingual offline speech transcription and speech translation.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-transcribe"
+    },
+    {
+     "id": "magpie-tts-multilingual",
+     "title": "magpie-tts-multilingual",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Natural and expressive voices in multiple languages. For voice agents and brand ambassadors.",
+     "url": "https://build.nvidia.com/nvidia/magpie-tts-multilingual"
+    },
+    {
+     "id": "magpie-tts-zeroshot",
+     "title": "magpie-tts-zeroshot",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [],
+     "status": "active",
+     "summary": "Expressive and engaging text-to-speech, generated from a short audio sample.",
+     "url": "https://build.nvidia.com/nvidia/magpie-tts-zeroshot"
+    },
+    {
+     "id": "chatterbox-multilingual-tts",
+     "title": "chatterbox-multilingual-tts",
+     "publisher": "resembleai",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Natural and expressive voices in 23 languages. For voice agents and brand ambassadors.",
+     "url": "https://build.nvidia.com/resembleai/chatterbox-multilingual-tts"
+    },
+    {
+     "id": "studiovoice",
+     "title": "Studio Voice",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Enhance input speech recorded with low-quality microphones in noisy or reverberant environments, producing studio-quality speech.",
+     "url": "https://build.nvidia.com/nvidia/studiovoice"
+    },
+    {
+     "id": "bnr",
+     "title": "Background Noise Removal",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Removes unwanted noises from audio improving speech intelligibility.",
+     "url": "https://build.nvidia.com/nvidia/bnr"
+    }
+   ]
+  },
+  {
+   "id": "content-generation",
+   "title": "Content Generation (Text & Image)",
+   "category": "Content & Marketing",
+   "business_problem": "Generate marketing copy, product descriptions, articles, and images at scale; accelerate creative and content-operations workflows while keeping brand quality.",
+   "keywords": [
+    "content generation",
+    "marketing content",
+    "copywriting",
+    "image generation",
+    "text to image",
+    "product descriptions",
+    "creative automation",
+    "generative ai content",
+    "content operations",
+    "banner ads"
+   ],
+   "example_questions": [
+    "How do we generate product images from text?",
+    "Can AI write our marketing copy?",
+    "We want to automate content creation."
+   ],
+   "solution_summary": "LLMs (Nemotron, Kimi, GLM) generate text; FLUX / Qwen-Image / Stable Diffusion generate and edit images. These are deployed as NIM endpoints or downloadable weights and embedded into content pipelines.",
+   "skills": [
+    "nemotron-customize",
+    "data-designer",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "retail-catalog-enrichment",
+    "content-localization"
+   ],
+   "models": [
+    "flux_1-dev",
+    "flux_1-schnell",
+    "flux-3-image-klein",
+    "flux_1-kontext-dev",
+    "qwen-image",
+    "qwen-image-edit",
+    "stable-diffusion-3_5-large",
+    "nemotron-3.5-lightning-30b-a3b",
+    "kimi-k3_1-pro"
+   ],
+   "implementation_notes": "FLUX.1-dev/schnell and FLUX.2-klein are strong text-to-image models (Run-on-RTX). qwen-image-edit enables instruction-based editing. For catalog/product content at scale see retail-catalog-enrichment. Pair text LLM + image model for end-to-end content.",
+   "skill_details": [
+    {
+     "name": "nemotron-customize",
+     "category": "Training AI",
+     "product": "Nemotron",
+     "summary": "Plan, configure, and chain repo-native Nemotron customization steps into single-step or multi-step pipelines: curation, translation, SFT/PEFT (AutoModel or Megatron-Bridge), pretraining/CPT, RL alignment (DPO/RLVR/GRPO/RLHF), BYOB/MCQ…"
+    },
+    {
+     "name": "data-designer",
+     "category": "Training AI",
+     "product": "NeMo Data Designer",
+     "summary": "Use when the user wants to create a dataset, generate synthetic data, or build a data generation pipeline. The argument is the description of the dataset to generate."
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "retail-catalog-enrichment",
+     "title": "Retail Catalog Enrichment",
+     "summary": "A GenAI system that enhances and localizes product catalogs with rich text content and imagery.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/retail-catalog-enrichment"
+    },
+    {
+     "id": "content-localization",
+     "title": "Content Localization",
+     "summary": "Localize and translate media and sync multiple speaker’s lips to translated audio.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/content-localization"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "flux_1-dev",
+     "title": "FLUX.1-dev",
+     "publisher": "black-forest-labs",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "FLUX.1 is a state-of-the-art suite of image generation models",
+     "url": "https://build.nvidia.com/black-forest-labs/flux_1-dev"
+    },
+    {
+     "id": "flux_1-schnell",
+     "title": "FLUX.1-schnell",
+     "publisher": "black-forest-labs",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "FLUX.1-schnell is a distilled image generation model, producing high quality images at fast speeds",
+     "url": "https://build.nvidia.com/black-forest-labs/flux_1-schnell"
+    },
+    {
+     "id": "flux-3-image-klein",
+     "title": "flux-3-image-klein",
+     "publisher": "black-forest-labs",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Partner Endpoint",
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "FLUX 3 Image Klein is a state-of-the-art open-weight image generation and editing model",
+     "url": "https://build.nvidia.com/black-forest-labs/flux-3-image-klein"
+    },
+    {
+     "id": "flux_1-kontext-dev",
+     "title": "FLUX.1-Kontext-dev",
+     "publisher": "black-forest-labs",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "FLUX.1 Kontext is a multimodal model that enables in-context image generation and editing.",
+     "url": "https://build.nvidia.com/black-forest-labs/flux_1-kontext-dev"
+    },
+    {
+     "id": "qwen-image",
+     "title": "qwen-image",
+     "publisher": "qwen",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Qwen-Image is a text-to-image foundation model with advanced multilingual text rendering.",
+     "url": "https://build.nvidia.com/qwen/qwen-image"
+    },
+    {
+     "id": "qwen-image-edit",
+     "title": "qwen-image-edit",
+     "publisher": "qwen",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Qwen-Image-Edit is an image editing model with multilingual text editing and strong subject consistency.",
+     "url": "https://build.nvidia.com/qwen/qwen-image-edit"
+    },
+    {
+     "id": "stable-diffusion-3_5-large",
+     "title": "stable-diffusion-3.5-large",
+     "publisher": "stabilityai",
+     "category": "Image & 3D Generation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Stable Diffusion 3.5 is a popular text-to-image generation model",
+     "url": "https://build.nvidia.com/stabilityai/stable-diffusion-3_5-large"
+    },
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "kimi-k3_1-pro",
+     "title": "kimi-k3.1-pro",
+     "publisher": "moonshotai",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "3T-class open model with 1M-token context specialized for agentic coding, 3D modeling, and finance",
+     "url": "https://build.nvidia.com/moonshotai/kimi-k3_1-pro"
+    }
+   ]
+  },
+  {
+   "id": "translation-localization",
+   "title": "Translation & Localization (Multilingual)",
+   "category": "Content & Marketing",
+   "business_problem": "Translate documents, content, and speech across languages; localize products and support multilingual customers and global operations.",
+   "keywords": [
+    "translation",
+    "translate",
+    "multilingual",
+    "localization",
+    "language",
+    "nmt",
+    "neural machine translation",
+    "multilingual support",
+    "globalize content",
+    "subtitle"
+   ],
+   "example_questions": [
+    "How do we translate our content into other languages?",
+    "Can AI do real-time translation?",
+    "We need multilingual customer support."
+   ],
+   "solution_summary": "NVIDIA translation models (Riva Translate, Megatron NMT) and multilingual ASR/TTS cover text and speech translation across dozens of languages, deployable as NIM endpoints.",
+   "skills": [
+    "nemotron-speech",
+    "nemotron-asr-finetune",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "content-localization"
+   ],
+   "models": [
+    "riva-translate-4b-instruct-v2",
+    "riva-translate-1_6b",
+    "megatron-1b-nmt",
+    "parakeet-1_1b-rnnt-multilingual-asr"
+   ],
+   "implementation_notes": "riva-translate-4b-instruct-v2 supports 37 languages with few-shot prompting. megatron-1b-nmt covers 36 languages. For speech translation use nemotron-transcribe. See content-localization blueprint for an end-to-end localization pipeline.",
+   "skill_details": [
+    {
+     "name": "nemotron-speech",
+     "category": "Conversational AI",
+     "product": "Nemotron Speech",
+     "summary": "Routes NVIDIA Nemotron Speech (Formerly Riva) NIM tasks — deploys, runs, and tests ASR, TTS, and NMT NIMs on build.nvidia.com or self-hosted."
+    },
+    {
+     "name": "nemotron-asr-finetune",
+     "category": "Conversational AI",
+     "product": "Nemotron Speech",
+     "summary": "Orchestration skill for NVIDIA Nemotron Speech (Riva) / NeMo ASR domain and language adaptation. Given a goal like \"improve/fine-tune ASR for my domain or language\", it scopes the task, picks the cheapest sufficient path (word boosting →…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "content-localization",
+     "title": "Content Localization",
+     "summary": "Localize and translate media and sync multiple speaker’s lips to translated audio.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/content-localization"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "riva-translate-4b-instruct-v2",
+     "title": "riva-translate-4b-instruct-v2",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Translation model in 37 languages with few-shots example prompts capability.",
+     "url": "https://build.nvidia.com/nvidia/riva-translate-4b-instruct-v2"
+    },
+    {
+     "id": "riva-translate-1_6b",
+     "title": "riva-translate-1.6b",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Enable smooth global interactions in 36 languages.",
+     "url": "https://build.nvidia.com/nvidia/riva-translate-1_6b"
+    },
+    {
+     "id": "megatron-1b-nmt",
+     "title": "megatron-1b-nmt",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Enable smooth global interactions in 36 languages.",
+     "url": "https://build.nvidia.com/nvidia/megatron-1b-nmt"
+    },
+    {
+     "id": "parakeet-1_1b-rnnt-multilingual-asr",
+     "title": "parakeet-1.1b-rnnt-multilingual-asr",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "High accuracy and optimized performance for transcription in 25 languages",
+     "url": "https://build.nvidia.com/nvidia/parakeet-1_1b-rnnt-multilingual-asr"
+    }
+   ]
+  },
+  {
+   "id": "data-analytics-prediction",
+   "title": "Data Analytics & Predictive ML",
+   "category": "Data & Analytics",
+   "business_problem": "Analyze business data, build predictive models and forecasts, and turn data into business intelligence - faster, at scale, on GPU-accelerated data stacks.",
+   "keywords": [
+    "data analytics",
+    "predictive model",
+    "business intelligence",
+    "forecasting",
+    "machine learning",
+    "data science",
+    "dashboard",
+    "insights",
+    "analytics",
+    "prediction",
+    "tabular ml"
+   ],
+   "example_questions": [
+    "How do we predict churn from our customer data?",
+    "Can we analyze our sales data faster?",
+    "We want to build predictive models on structured data."
+   ],
+   "solution_summary": "GPU-accelerated data science (cuDF, cuML, cuGraph) plus Kumo foundation models for tabular/relational prediction. Kumo Relational/Tabular models predict over business tables; cuOpt handles optimization; RAPIDS speeds up the data pipeline.",
+   "skills": [
+    "accelerated-computing-cudf",
+    "cuml",
+    "accelerated-computing-cugraph",
+    "kumo-data-science",
+    "sdm-tabular-prediction",
+    "kumo-model-tuning",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "financial-fraud-detection",
+    "quantitative-portfolio-optimization",
+    "build-your-own-transaction-foundation-model",
+    "ai-model-distillation-for-financial-data"
+   ],
+   "models": [
+    "kumo-relational",
+    "kumo-tabular",
+    "nemotron-3-ultra-550b-a55b"
+   ],
+   "implementation_notes": "kumo-relational/kumo-tabular are preview foundation models for tabular prediction. Use RAPIDS (cuDF/cuML/cuGraph) skills to accelerate data prep and ML. See financial-fraud-detection and quantitative blueprints for domain examples.",
+   "skill_details": [
+    {
+     "name": "accelerated-computing-cudf",
+     "category": "Data Science",
+     "product": "cuDF",
+     "summary": "Official NVIDIA-authored guidance for NVIDIA cuDF GPU DataFrames, pandas acceleration, dask-cuDF, ETL, joins, groupby, CSV/Parquet I/O, nullable semantics, and multi-GPU DataFrame workloads."
+    },
+    {
+     "name": "cuml",
+     "category": "Data Science",
+     "product": "cuML",
+     "summary": "Use when writing, running, debugging or upgrading Python code that uses NVIDIA cuML (GPU machine learning), cuml.accel (zero-code-change GPU acceleration of scikit-learn, umap-learn and hdbscan), or GPU…"
+    },
+    {
+     "name": "accelerated-computing-cugraph",
+     "category": "Data Science",
+     "product": "cuGraph",
+     "summary": "Accelerate existing graph analytics workflows with NVIDIA cuGraph and pylibcugraph, preserving graph semantics and validating GPU results. Use for PageRank, traversal, community detection, centrality, similarity, and single- or multi-node…"
+    },
+    {
+     "name": "kumo-data-science",
+     "category": "Data Science",
+     "product": "Kumo Engine",
+     "summary": "Use for KumoAI graphs and predictive models on relational data in a warehouse, an object store or local files: inspect, visualize or export a graph's schema and relationships; train a model, score data with a trained one, explain its…"
+    },
+    {
+     "name": "sdm-tabular-prediction",
+     "category": "Data Science",
+     "product": "Structured Data Models",
+     "summary": "Runs single-table classification and regression with NVIDIA Structured Data Models (SDM), a PyTorch-native library. Defaults to KumoTabular, a pretrained tabular foundation model. Use for in-context prediction from labeled tables…"
+    },
+    {
+     "name": "kumo-model-tuning",
+     "category": "Training AI",
+     "product": "Kumo Engine",
+     "summary": "Configure a Kumo model plan for a user-defined task, including encoders, run mode, bounded experiments, sampling, optimization, architecture, metrics and refits. Preserve target and evaluation constraints and use existing diagnostics for…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "financial-fraud-detection",
+     "title": "Financial Fraud Detection",
+     "summary": "Detect and prevent sophisticated fraudulent activities for financial services with high accuracy.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/financial-fraud-detection"
+    },
+    {
+     "id": "quantitative-portfolio-optimization",
+     "title": "Quantitative Portfolio Optimization",
+     "summary": "Enable fast, scalable, and real-time portfolio optimization for financial institutions.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/quantitative-portfolio-optimization"
+    },
+    {
+     "id": "build-your-own-transaction-foundation-model",
+     "title": "Build Your Own Transaction Foundation Model",
+     "summary": "Create intelligent embeddings by using transformer architecture on tabular data.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/build-your-own-transaction-foundation-model"
+    },
+    {
+     "id": "ai-model-distillation-for-financial-data",
+     "title": "AI Model Distillation for Financial Data",
+     "summary": "Distill and deploy domain-specific AI models from unstructured financial data to generate market signals efficiently—scaling your workflow with the NVIDIA Data Flywheel Blueprint for high-performance, cost-efficient experimentation.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/ai-model-distillation-for-financial-data"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "kumo-relational",
+     "title": "Kumo Relational",
+     "publisher": "nvidia",
+     "category": "Data Science & Optimization",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "A relational foundation model for prediction over structured, multi-table data.",
+     "url": "https://build.nvidia.com/nvidia/kumo-relational"
+    },
+    {
+     "id": "kumo-tabular",
+     "title": "Kumo Tabular",
+     "publisher": "nvidia",
+     "category": "Data Science & Optimization",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "A tabular in-context learning model for classification and regression over structured tables.",
+     "url": "https://build.nvidia.com/nvidia/kumo-tabular"
+    },
+    {
+     "id": "nemotron-3-ultra-550b-a55b",
+     "title": "nemotron-3-ultra-550b-a55b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Open, efficient hybrid Mamba-Transformer MoE with 1M context, excelling in agentic reasoning, coding, planning, tool calling, and more",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b"
+    }
+   ]
+  },
+  {
+   "id": "decision-optimization",
+   "title": "Decision & Operations Optimization",
+   "category": "Data & Analytics",
+   "business_problem": "Optimize routes, schedules, logistics, resource allocation, and complex business decisions - reduce cost, improve service levels, and make better operational choices.",
+   "keywords": [
+    "optimization",
+    "route optimization",
+    "scheduling",
+    "logistics",
+    "resource allocation",
+    "decision optimization",
+    "supply chain optimization",
+    "linear programming",
+    "workforce scheduling",
+    "vehicle routing"
+   ],
+   "example_questions": [
+    "How do we optimize delivery routes?",
+    "Can AI schedule our workforce?",
+    "We want to optimize our supply chain."
+   ],
+   "solution_summary": "NVIDIA cuOpt solves routing, scheduling, and linear/integer/quadratic optimization at GPU speed. Decision/routing LLMs (Nemotron Decision, PPLX Decider) classify and route requests. Kumo supports relational prediction.",
+   "skills": [
+    "cuopt",
+    "cuopt-mip-algorithm-discovery",
+    "cuopt-multi-objective-exploration",
+    "portfolio-optimization",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "quantitative-portfolio-optimization",
+    "multi-agent-intelligent-warehouse"
+   ],
+   "models": [
+    "nvidia-cuopt",
+    "nemotron-3.5-decision-8b",
+    "pplx-decider-v1-3"
+   ],
+   "implementation_notes": "cuopt is the core optimization skill (GPU-accelerated MIP/routing). nemotron-3.5-decision-8b and pplx-decider-v1-3 are decision/routing models for classifying and selecting among options. See multi-agent-intelligent-warehouse for warehouse optimization.",
+   "skill_details": [
+    {
+     "name": "cuopt",
+     "category": "Decision Optimization",
+     "product": "cuOpt",
+     "summary": "Entry point for cuOpt — routing, LP, MILP and QP, from Python, C, Java, the CLI or the REST and gRPC server. Where to find settings and API details, plus gotchas. Use when writing or debugging code that calls cuOpt."
+    },
+    {
+     "name": "cuopt-mip-algorithm-discovery",
+     "category": "Decision Optimization",
+     "product": "cuOpt",
+     "summary": "Run an autonomous research loop to find the best cuOpt solve strategy for MIP instances from the same family, improving feasible solution quality and reducing optimality gaps."
+    },
+    {
+     "name": "cuopt-multi-objective-exploration",
+     "category": "Decision Optimization",
+     "product": "cuOpt",
+     "summary": "Trace, complete, and interpret the Pareto frontier across competing objectives using repeated single-objective cuOpt solves (weighted-sum and ε-constraint)."
+    },
+    {
+     "name": "portfolio-optimization",
+     "category": "Decision Optimization",
+     "product": "Portfolio Optimization",
+     "summary": "Use when a user asks to build, optimize, backtest, rebalance, or analyze a stock portfolio with Mean-CVaR, Mean-Variance/SOCP variance caps, efficient frontiers, scenario generation, or NVIDIA cuOpt."
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "quantitative-portfolio-optimization",
+     "title": "Quantitative Portfolio Optimization",
+     "summary": "Enable fast, scalable, and real-time portfolio optimization for financial institutions.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/quantitative-portfolio-optimization"
+    },
+    {
+     "id": "multi-agent-intelligent-warehouse",
+     "title": "Multi-Agent Intelligent Warehouse",
+     "summary": "An AI-powered, multi-agent system designed to optimize warehouse operations through intelligent automation, real-time monitoring, and natural language interaction.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/multi-agent-intelligent-warehouse"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nvidia-cuopt",
+     "title": "cuopt",
+     "publisher": "nvidia",
+     "category": "Data Science & Optimization",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "World-record accuracy and performance for complex route optimization.",
+     "url": "https://build.nvidia.com/nvidia/nvidia-cuopt"
+    },
+    {
+     "id": "nemotron-3.5-decision-8b",
+     "title": "NVIDIA Nemotron 3.5 Decision 8B",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Structured decisions and probabilities for text classification, routing, and scoring.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-decision-8b"
+    },
+    {
+     "id": "pplx-decider-v1-3",
+     "title": "Perplexity Decider v1.3",
+     "publisher": "perplexity-ai",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Structured decisions and probabilities for text classification, routing, and scoring.",
+     "url": "https://build.nvidia.com/perplexity-ai/pplx-decider-v1-3"
+    }
+   ]
+  },
+  {
+   "id": "ai-agents-workflow-automation",
+   "title": "AI Agents & Workflow Automation",
+   "category": "Automation & Agents",
+   "business_problem": "Build autonomous AI agents and automate multi-step business workflows - connect tools, reason over data, take actions, and orchestrate end-to-end processes with oversight.",
+   "keywords": [
+    "ai agent",
+    "agentic",
+    "workflow automation",
+    "autonomous agent",
+    "multi-agent",
+    "process automation",
+    "automation",
+    "agent orchestration",
+    "tool calling",
+    "intelligent automation"
+   ],
+   "example_questions": [
+    "How do we build an AI agent that does multi-step work?",
+    "Can agents automate our business processes?",
+    "We want autonomous agents with tool access."
+   ],
+   "solution_summary": "NeMo Relay (instrumentation), NeMo Fabric (integration/adapters), NeMo Gym (evaluation), ETHOS.md (agent purpose/boundaries), and Dynamo (agent harness) build and operate agentic systems on Nemotron reasoning models, with decision models for routing.",
+   "skills": [
+    "nemo-relay-get-started",
+    "nemo-relay-instrument-calls",
+    "nemo-fabric-integrate",
+    "nemo-gym-run-and-babysit-eval",
+    "ethos-orchestrate",
+    "dynamo-agent-harness",
+    "nemoclaw-user-guide",
+    "nemotron-policy-generator",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "deep-researcher-agent",
+    "multi-agent-intelligent-warehouse",
+    "retail-agentic-commerce",
+    "operate-ai-factories-with-agents",
+    "docsfab"
+   ],
+   "models": [
+    "nemotron-3-ultra-550b-a55b",
+    "nemotron-3.5-lightning-30b-a3b",
+    "kimi-k3_1-pro",
+    "glm-5-3-flash",
+    "nemotron-3.5-decision-8b"
+   ],
+   "implementation_notes": "Start with nemo-relay-get-started for runtime instrumentation, nemo-fabric-integrate for system integration, ethos-orchestrate for agent purpose/boundaries, nemo-gym for evaluation. Use reasoning LLMs (Nemotron 3 Ultra, Kimi K3) as the agent brain and decision models for routing.",
+   "skill_details": [
+    {
+     "name": "nemo-relay-get-started",
+     "category": "Agentic AI",
+     "product": "NeMo Relay",
+     "summary": "Use this skill when first-time NeMo Relay users want help selecting and following an appropriate quick-start guide or verifying their first working integration. Do not use it for production rollout or broad integration development."
+    },
+    {
+     "name": "nemo-relay-instrument-calls",
+     "category": "Agentic AI",
+     "product": "NeMo Relay",
+     "summary": "Use this skill when an application owns tool or LLM/provider call sites and needs to wrap them with NeMo Relay scopes and managed execution APIs for lifecycle events, middleware, or guardrails."
+    },
+    {
+     "name": "nemo-fabric-integrate",
+     "category": "Agentic AI",
+     "product": "NeMo Fabric",
+     "summary": "Use this skill when integrating NVIDIA NeMo Fabric into a consumer application, service, evaluation harness, or platform through the typed Python SDK — translating the consumer's own application, job, or deployment config into an in-memory…"
+    },
+    {
+     "name": "nemo-gym-run-and-babysit-eval",
+     "category": "Agentic AI",
+     "product": "NeMo Gym",
+     "summary": "Take a NeMo Gym evaluation from a request to a trusted result: compose the eval config when none exists (by following add-model-eval-config, in the same task), submit it, let the resumable Slurm chain continue through walltime limits…"
+    },
+    {
+     "name": "ethos-orchestrate",
+     "category": "Agentic AI",
+     "product": "ETHOS.md",
+     "summary": "Entry point for an AI agent's ETHOS.md: a durable snapshot of what the agent is for, what it must not do, and what success looks like. Routes a request to explore and capture intent (ethos-explore), or write or edit the file (ethos-write).…"
+    },
+    {
+     "name": "dynamo-agent-harness",
+     "category": "Agentic AI",
+     "product": "Dynamo",
+     "summary": "Drives persistent Claude Code, Codex, or OpenCode coding-agent CLI sessions through a Dynamo OpenAI/Anthropic-compatible endpoint over Agent Client Protocol (ACP) via scripts/drive_harness.py (default read-only verify mode; opt-in act mode…"
+    },
+    {
+     "name": "nemoclaw-user-guide",
+     "category": "Agentic AI",
+     "product": "NemoClaw",
+     "summary": "Guides human users' AI agents to the NemoClaw docs MCP server and canonical Fern documentation in Markdown form. Use when users ask how to install, configure, operate, troubleshoot, secure, or learn NemoClaw with an AI coding assistant.…"
+    },
+    {
+     "name": "nemotron-policy-generator",
+     "category": "Agentic AI",
+     "product": "Nemotron",
+     "summary": "Generates BYO custom safety policies for NVIDIA Nemotron content-safety guardrails — Nemotron-Content-Safety-Reasoning-4B (text) and multimodal Nemotron-3-Content-Safety. Produces a Markdown policy, JSON taxonomy, and drop-in inference…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "deep-researcher-agent",
+     "title": "NVIDIA Deep Researcher Agent",
+     "summary": "AI agents that connect, retrieve, and reason on enterprise data—making information accessible, actionable, and intelligent.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/deep-researcher-agent"
+    },
+    {
+     "id": "multi-agent-intelligent-warehouse",
+     "title": "Multi-Agent Intelligent Warehouse",
+     "summary": "An AI-powered, multi-agent system designed to optimize warehouse operations through intelligent automation, real-time monitoring, and natural language interaction.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/multi-agent-intelligent-warehouse"
+    },
+    {
+     "id": "retail-agentic-commerce",
+     "title": "Retail Agentic Commerce",
+     "summary": "Reference implementation of the Agentic Commerce Protocol (ACP) and Universal Commerce Protocol (UCP) enabling AI-powered checkout negotiation while maintaining merchant of record.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/retail-agentic-commerce"
+    },
+    {
+     "id": "operate-ai-factories-with-agents",
+     "title": "AI Factory Operations Agent",
+     "summary": "Deploy AI agents to investigate cluster issues and streamline governed AI factory operations.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/operate-ai-factories-with-agents"
+    },
+    {
+     "id": "docsfab",
+     "title": "DocsFab",
+     "summary": "DocsFab is a documentation agent that reviews, creates, and updates product docs from your source repo, with built-in quality checks.",
+     "status": "early_access",
+     "url": "https://build.nvidia.com/nvidia/docsfab"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemotron-3-ultra-550b-a55b",
+     "title": "nemotron-3-ultra-550b-a55b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Open, efficient hybrid Mamba-Transformer MoE with 1M context, excelling in agentic reasoning, coding, planning, tool calling, and more",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b"
+    },
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "kimi-k3_1-pro",
+     "title": "kimi-k3.1-pro",
+     "publisher": "moonshotai",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "3T-class open model with 1M-token context specialized for agentic coding, 3D modeling, and finance",
+     "url": "https://build.nvidia.com/moonshotai/kimi-k3_1-pro"
+    },
+    {
+     "id": "glm-5-3-flash",
+     "title": "glm-5-3-flash",
+     "publisher": "z-ai",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Multimodal 320B-total / 18B-active MoE with hybrid KDA and sparse MLA attention, native FP8 weights, reasoning and tool calling.",
+     "url": "https://build.nvidia.com/z-ai/glm-5-3-flash"
+    },
+    {
+     "id": "nemotron-3.5-decision-8b",
+     "title": "NVIDIA Nemotron 3.5 Decision 8B",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Structured decisions and probabilities for text classification, routing, and scoring.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-decision-8b"
+    }
+   ]
+  },
+  {
+   "id": "security-compliance-trust",
+   "title": "Security, Compliance & Trust",
+   "category": "Security & Governance",
+   "business_problem": "Secure AI systems and infrastructure: detect PII, enforce content guardrails, prevent jailbreaks, verify attestation, and meet compliance requirements.",
+   "keywords": [
+    "security",
+    "compliance",
+    "pii detection",
+    "guardrails",
+    "content safety",
+    "ai safety",
+    "trust",
+    "attestation",
+    "vulnerability",
+    "data privacy",
+    "governance"
+   ],
+   "example_questions": [
+    "How do we prevent our AI from leaking PII?",
+    "Can AI enforce content guardrails?",
+    "We need AI security and compliance."
+   ],
+   "solution_summary": "NeMo Guard models detect PII (GLiNER), enforce topic control, and catch jailbreaks; NVIDIA Attestation SDK provides hardware root-of-trust; guardrail/policy skills keep agent behavior on-policy.",
+   "skills": [
+    "nvat-corim-attestation",
+    "nvat-install-and-guide",
+    "doca-argus",
+    "nemotron-policy-generator",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "vulnerability-analysis-for-container-security"
+   ],
+   "models": [
+    "gliner2-pii",
+    "llama-3_1-nemotron-safety-guard-8b-v3",
+    "nemoguard-jailbreak-detect",
+    "llama-3_1-nemoguard-8b-topic-control"
+   ],
+   "implementation_notes": "gliner2-pii detects PII (preview). llama-3_1-nemotron-safety-guard and nemoguard-jailbreak-detect enforce safety. llama-3_1-nemoguard-8b-topic-control keeps topics on-policy. Wire these into any customer-facing agent (see customer-support-automation).",
+   "skill_details": [
+    {
+     "name": "nvat-corim-attestation",
+     "category": "Cybersecurity",
+     "product": "NVIDIA Attestation SDK",
+     "summary": "Use when collecting CMW evidence or performing GPU attestation with the NVIDIA Attestation SDK CoRIM verifier, selecting an appraisal policy, or interpreting EAR results from nvattest."
+    },
+    {
+     "name": "nvat-install-and-guide",
+     "category": "Cybersecurity",
+     "product": "NVIDIA Attestation SDK",
+     "summary": "Use when installing or upgrading the NVIDIA Attestation SDK (NVAT or nvattest), checking platform compatibility, or answering questions about its CLI, C API, or Rust bindings from official documentation."
+    },
+    {
+     "name": "doca-argus",
+     "category": "Cybersecurity",
+     "product": "DOCA",
+     "summary": "Use this skill when the user is deploying or operating the DOCA Argus Service — the packaged BlueField-side runtime-security container that watches the BlueField and attached host for suspicious activity, integrity violations, and…"
+    },
+    {
+     "name": "nemotron-policy-generator",
+     "category": "Agentic AI",
+     "product": "Nemotron",
+     "summary": "Generates BYO custom safety policies for NVIDIA Nemotron content-safety guardrails — Nemotron-Content-Safety-Reasoning-4B (text) and multimodal Nemotron-3-Content-Safety. Produces a Markdown policy, JSON taxonomy, and drop-in inference…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "vulnerability-analysis-for-container-security",
+     "title": "Vulnerability Analysis for Container Security",
+     "summary": "Rapidly identify and mitigate container security vulnerabilities with generative AI.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/vulnerability-analysis-for-container-security"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "gliner2-pii",
+     "title": "gliner2-pii",
+     "publisher": "fastino",
+     "category": "Safety & Security",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Extract PII character spans and confidence scores with the Fastino GLiNER2 privacy filter.",
+     "url": "https://build.nvidia.com/fastino/gliner2-pii"
+    },
+    {
+     "id": "llama-3_1-nemotron-safety-guard-8b-v3",
+     "title": "llama-3.1-nemotron-safety-guard-8b-v3",
+     "publisher": "nvidia",
+     "category": "Safety & Security",
+     "endpoint_types": [
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Leading multilingual content safety model for enhancing the safety and moderation capabilities of LLMs",
+     "url": "https://build.nvidia.com/nvidia/llama-3_1-nemotron-safety-guard-8b-v3"
+    },
+    {
+     "id": "nemoguard-jailbreak-detect",
+     "title": "nemoguard-jailbreak-detect",
+     "publisher": "nvidia",
+     "category": "Safety & Security",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Industry leading jailbreak classification model for protection from adversarial attempts",
+     "url": "https://build.nvidia.com/nvidia/nemoguard-jailbreak-detect"
+    },
+    {
+     "id": "llama-3_1-nemoguard-8b-topic-control",
+     "title": "llama-3.1-nemoguard-8b-topic-control",
+     "publisher": "nvidia",
+     "category": "Safety & Security",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "Topic control model to keep conversations focused on approved topics, avoiding inappropriate content.",
+     "url": "https://build.nvidia.com/nvidia/llama-3_1-nemoguard-8b-topic-control"
+    }
+   ]
+  },
+  {
+   "id": "video-visual-analytics",
+   "title": "Video & Visual Analytics",
+   "category": "Vision & Video",
+   "business_problem": "Analyze video and camera feeds: object detection, visual inspection, video search/summarization, surveillance, and multimodal understanding of visual data.",
+   "keywords": [
+    "video analytics",
+    "computer vision",
+    "object detection",
+    "camera",
+    "surveillance",
+    "visual inspection",
+    "video search",
+    "video understanding",
+    "video qa",
+    "quality inspection"
+   ],
+   "example_questions": [
+    "How do we analyze our security camera feeds?",
+    "Can AI inspect products on a line visually?",
+    "We want to search and summarize video archives."
+   ],
+   "solution_summary": "DeepStream builds real-time video analytics pipelines; Video Search & Summarization (VSS) answers questions over video archives; TAO trains custom vision models; omni-modal models understand video+speech+text.",
+   "skills": [
+    "deepstream-dev",
+    "deepstream-generate-pipeline",
+    "vss-build-vision-ai",
+    "vss-search-archive",
+    "vss-ask-video",
+    "vss-summarize-video",
+    "tao-train-rtdetr",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "video-search-and-summarization"
+   ],
+   "models": [
+    "nemotron-3-nano-omni-30b-a3b-reasoning",
+    "active-speaker-detection",
+    "body-pose",
+    "synthetic-video-detector"
+   ],
+   "implementation_notes": "DeepStream skills for real-time RTSP/multi-stream analytics; VSS skills for search/summarization/Q&A over archives. tao-train-rtdetr for custom detection models. nemotron-3-nano-omni understands video+speech+text. synthetic-video-detector flags AI-generated video.",
+   "skill_details": [
+    {
+     "name": "deepstream-dev",
+     "category": "Vision AI",
+     "product": "DeepStream",
+     "summary": "NVIDIA DeepStream SDK development with Python pyservicemaker API. Use when building video analytics pipelines, GStreamer-based video processing, TensorRT inference integration, object detection/tracking, or Kafka/message broker integration."
+    },
+    {
+     "name": "deepstream-generate-pipeline",
+     "category": "Vision AI",
+     "product": "DeepStream",
+     "summary": "Build DeepStream GStreamer pipelines interactively. Use when the user asks about pipelines for video/image inference, detection, tracking, or streaming — including natural phrases like 'pipeline to infer on image', 'run inference on…"
+    },
+    {
+     "name": "vss-build-vision-ai",
+     "category": "Vision AI",
+     "product": "Video Search and Summarization",
+     "summary": "Add agent-ready vision capabilities — dense captioning, detection, search, alerting, summarization — to an agent or application through a customizable, self-contained vision stack built on the NVIDIA VSS Blueprint. Use this skill when a…"
+    },
+    {
+     "name": "vss-search-archive",
+     "category": "Vision AI",
+     "product": "Video Search and Summarization",
+     "summary": "Use this skill to search archived VSS video or indexed live RTSP camera streams already registered in a configured deployment — by natural-language, similarity, attribute, object-ID, or lexical tag query — and for follow-up questions about…"
+    },
+    {
+     "name": "vss-ask-video",
+     "category": "Vision AI",
+     "product": "Video Search and Summarization",
+     "summary": "Use this skill when answering a question about previously analyzed or freshly scoped VSS video, or when reading a stored VSS memory job or record by id, or whenever a question should be answered by running the `vss memory introspect`…"
+    },
+    {
+     "name": "vss-summarize-video",
+     "category": "Vision AI",
+     "product": "Video Search and Summarization",
+     "summary": "Use when summarizing a recorded video through HITL-gated LVS, falling back to `vss vlm run` when LVS is not ready. Not for reports, archive search, or live RTSP captioning."
+    },
+    {
+     "name": "tao-train-rtdetr",
+     "category": "Vision AI",
+     "product": "TAO Toolkit",
+     "summary": "RT-DETR (Real-Time DEtection TRansformer) for 2D object detection. Designed for real-time inference with competitive accuracy and supports distillation and quantization for deployment optimization. Use when training, evaluating…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "video-search-and-summarization",
+     "title": "Build a Video Search and Summarization (VSS) Agent",
+     "summary": "Ingest massive volumes of live or archived videos and extract insights for summarization and interactive Q&A",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/video-search-and-summarization"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "title": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Nemotron 3 Nano Omni is an omni-modal reasoning model that understands images, video, speech, text.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    },
+    {
+     "id": "active-speaker-detection",
+     "title": "Active Speaker Detection",
+     "publisher": "nvidia",
+     "category": "Media & Video AI",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Detect and track speaker identities across video frames.",
+     "url": "https://build.nvidia.com/nvidia/active-speaker-detection"
+    },
+    {
+     "id": "body-pose",
+     "title": "3D Body Pose",
+     "publisher": "nvidia",
+     "category": "Media & Video AI",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Estimate 3D human body pose and skeleton from video input.",
+     "url": "https://build.nvidia.com/nvidia/body-pose"
+    },
+    {
+     "id": "synthetic-video-detector",
+     "title": "synthetic-video-detector",
+     "publisher": "nvidia",
+     "category": "Media & Video AI",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "NVIDIA Synthetic Video Detector is an AI-powered micro-service for detecting AI‑generated (synthetic) videos.",
+     "url": "https://build.nvidia.com/nvidia/synthetic-video-detector"
+    }
+   ]
+  },
+  {
+   "id": "synthetic-data-simulation",
+   "title": "Synthetic Data & Simulation",
+   "category": "Data & AI Foundations",
+   "business_problem": "Generate synthetic training data, augment datasets, and simulate environments to train/validate AI when real data is scarce, sensitive, or expensive - for vision, physical AI, and AV.",
+   "keywords": [
+    "synthetic data",
+    "data augmentation",
+    "simulation",
+    "training data",
+    "data generation",
+    "digital twin",
+    "data scarcity",
+    "auto-labeling",
+    "sim2real"
+   ],
+   "example_questions": [
+    "How do we generate training data when we lack real examples?",
+    "Can we simulate environments to train AI?",
+    "We need synthetic data for our model."
+   ],
+   "solution_summary": "Cosmos world-foundation model and Cosmos Data Factory (CDF) generate/augment synthetic image and video data; Omniverse enables simulation and digital twins. Used for physical AI, AV, and inspection training data.",
+   "skills": [
+    "cdf-orchestration-setup",
+    "cdf-defect-image-generation",
+    "physical-ai-defect-image-generation",
+    "cdf-video-data-augmentation",
+    "cdf-autonomous-vehicle-dataset-generation",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "cosmos-dataset-search",
+    "digital-twins-for-fluid-simulation"
+   ],
+   "models": [
+    "cosmos3-nano",
+    "qwen-image-edit-nvpcb-ovsl2sl"
+   ],
+   "implementation_notes": "CDF skills (cdf-*) orchestrate synthetic data generation on Kubernetes/OSMO. cosmos3-nano is the world-foundation model (preview). qwen-image-edit-nvpcb-ovsl2sl converts Omniverse synthetic renders to photographic style for PCB/AOI inspection.",
+   "skill_details": [
+    {
+     "name": "cdf-orchestration-setup",
+     "category": "Physical AI",
+     "product": "Cosmos Data Factory Orchestration",
+     "summary": "Use when the user asks to deploy, install, reinstall, redeploy, upgrade, or connect to the CDF Orchestration Airflow controller. Owns the end-to-end deploy sequence and runs the cdf-orchestration-preflight audit first. Covers make setup…"
+    },
+    {
+     "name": "cdf-defect-image-generation",
+     "category": "Physical AI",
+     "product": "Cosmos Data Factory Orchestration",
+     "summary": "Generate synthetic PCB inspection images on Kubernetes with the SMT Defect Image Generation (DIG) DAG in CDF Orchestration. The DAG renders components in simulation, turns the renders into realistic golden images (sim2real), and uses…"
+    },
+    {
+     "name": "physical-ai-defect-image-generation",
+     "category": "Physical AI",
+     "product": "Physical AI",
+     "summary": "Use when the user wants to orchestrate defect image generation with NVIDIA Cosmos AnomalyGen (Cosmos-Predict2-derived) on OSMO for PCBA, metal surface, and glass inspection. The Day 0 path handles cold-start with USD-to-ROI, image-edit…"
+    },
+    {
+     "name": "cdf-video-data-augmentation",
+     "category": "Physical AI",
+     "product": "Cosmos Data Factory Orchestration",
+     "summary": "Run the CDF Video Data Augmentation Airflow workflow on Kubernetes or OSMO to create Cosmos video-to-video variants and auto-label both source and generated videos. Use for VDA payload authoring, preflight, execution, monitoring, output…"
+    },
+    {
+     "name": "cdf-autonomous-vehicle-dataset-generation",
+     "category": "AV Simulation",
+     "product": "Cosmos Data Factory Orchestration",
+     "summary": "Prepare payloads, run and monitor the Autonomous Vehicle Dataset Generation Airflow workflow, and inspect results for driving-clip retrieval and Cosmos3-Nano variants. Existing clips with no retrieval use cdf-video-data-augmentation…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "cosmos-dataset-search",
+     "title": "Cosmos Dataset Search",
+     "summary": "Accelerate post-training of end-to-end autonomous vehicle stacks with vector search and retrieval for large video datasets.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/cosmos-dataset-search"
+    },
+    {
+     "id": "digital-twins-for-fluid-simulation",
+     "title": "Build a Digital Twin for Interactive Fluid Simulation",
+     "summary": "This NVIDIA Omniverse™ Blueprint demonstrates how commercial software vendors can create interactive digital twins.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/digital-twins-for-fluid-simulation"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "cosmos3-nano",
+     "title": "cosmos3-nano",
+     "publisher": "nvidia",
+     "category": "Physical AI & Synthetic Data",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Generates images, videos and action predictions from text, visual inputs and spatial controls, with mandatory input screening and visual SynthID watermarking.",
+     "url": "https://build.nvidia.com/nvidia/cosmos3-nano"
+    },
+    {
+     "id": "qwen-image-edit-nvpcb-ovsl2sl",
+     "title": "qwen-image-edit-nvpcb-ovsl2sl",
+     "publisher": "nvidia",
+     "category": "Physical AI & Synthetic Data",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "An image edit model specialized for Omniverse synthetic to photographic solder-light style captured at NVIDIA PCB inspection stations",
+     "url": "https://build.nvidia.com/nvidia/qwen-image-edit-nvpcb-ovsl2sl"
+    }
+   ]
+  },
+  {
+   "id": "custom-model-building",
+   "title": "Custom Model Building & Fine-Tuning",
+   "category": "Data & AI Foundations",
+   "business_problem": "Train or fine-tune custom AI models on your proprietary data to get domain-specific performance - custom LLMs, vision models, or tabular foundation models.",
+   "keywords": [
+    "fine-tune",
+    "custom model",
+    "train model",
+    "domain adaptation",
+    "custom llm",
+    "transfer learning",
+    "model customization",
+    "finetuning",
+    "pretrain"
+   ],
+   "example_questions": [
+    "How do we fine-tune a model on our data?",
+    "Can we build a custom LLM for our domain?",
+    "We want to train our own vision model."
+   ],
+   "solution_summary": "TAO Toolkit (vision), NeMo AutoModel/Megatron/MBridge (LLM training), Kumo Engine (tabular), and BioNeMo (life sciences) fine-tune foundation models on your data. Nemotron customize adapts Nemotron models.",
+   "skills": [
+    "tao-setup",
+    "tao-run-automl",
+    "nemotron-customize",
+    "nemo-automodel-distributed-training",
+    "kumo-model-tuning",
+    "nemo-mbridge-recipe-recommender",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [
+    "build-your-own-transaction-foundation-model",
+    "ai-model-distillation-for-financial-data"
+   ],
+   "models": [
+    "nemotron-3.5-lightning-30b-a3b",
+    "kumo-tabular",
+    "kumo-relational"
+   ],
+   "implementation_notes": "tao-setup + tao-run-automl for vision AutoML; nemotron-customize for Nemotron adaptation; nemo-automodel/mbridge for LLM training at scale. Start from a downloadable base model (see models) and fine-tune on your data.",
+   "skill_details": [
+    {
+     "name": "tao-setup",
+     "category": "Training AI",
+     "product": "TAO Toolkit",
+     "summary": "One-time session setup and orchestration map for the TAO skill bank. Run this first, whether the TAO skills were installed as the plugin or individually (e.g. from a public skills catalog), so the session gets the cross-skill discovery…"
+    },
+    {
+     "name": "tao-run-automl",
+     "category": "Training AI",
+     "product": "TAO Toolkit",
+     "summary": "Run container-backed AutoML / hyperparameter optimization (HPO) for NVIDIA TAO networks using AutoMLRunner. Handles algorithm selection (bayesian, hyperband, asha, bohb, llm, hybrid, autoresearch), WandB experiment tracking, job execution…"
+    },
+    {
+     "name": "nemotron-customize",
+     "category": "Training AI",
+     "product": "Nemotron",
+     "summary": "Plan, configure, and chain repo-native Nemotron customization steps into single-step or multi-step pipelines: curation, translation, SFT/PEFT (AutoModel or Megatron-Bridge), pretraining/CPT, RL alignment (DPO/RLVR/GRPO/RLHF), BYOB/MCQ…"
+    },
+    {
+     "name": "nemo-automodel-distributed-training",
+     "category": "Training AI",
+     "product": "NeMo AutoModel",
+     "summary": "Guide for selecting and configuring distributed training strategies in NeMo AutoModel, including FSDP2, Megatron FSDP, DDP, and parallelism settings."
+    },
+    {
+     "name": "kumo-model-tuning",
+     "category": "Training AI",
+     "product": "Kumo Engine",
+     "summary": "Configure a Kumo model plan for a user-defined task, including encoders, run mode, bounded experiments, sampling, optimization, architecture, metrics and refits. Preserve target and evaluation constraints and use existing diagnostics for…"
+    },
+    {
+     "name": "nemo-mbridge-recipe-recommender",
+     "category": "Training AI",
+     "product": "NeMo MBridge",
+     "summary": "Recommend and customize Megatron Bridge library and benchmark recipes for a user's model, GPU count, hardware, sequence length, and pretrain/SFT/PEFT goal. Use when selecting a starting recipe, comparing library and benchmark configs…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [
+    {
+     "id": "build-your-own-transaction-foundation-model",
+     "title": "Build Your Own Transaction Foundation Model",
+     "summary": "Create intelligent embeddings by using transformer architecture on tabular data.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/build-your-own-transaction-foundation-model"
+    },
+    {
+     "id": "ai-model-distillation-for-financial-data",
+     "title": "AI Model Distillation for Financial Data",
+     "summary": "Distill and deploy domain-specific AI models from unstructured financial data to generate market signals efficiently—scaling your workflow with the NVIDIA Data Flywheel Blueprint for high-performance, cost-efficient experimentation.",
+     "status": "active",
+     "url": "https://build.nvidia.com/nvidia/ai-model-distillation-for-financial-data"
+    }
+   ],
+   "model_details": [
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "kumo-tabular",
+     "title": "Kumo Tabular",
+     "publisher": "nvidia",
+     "category": "Data Science & Optimization",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "A tabular in-context learning model for classification and regression over structured tables.",
+     "url": "https://build.nvidia.com/nvidia/kumo-tabular"
+    },
+    {
+     "id": "kumo-relational",
+     "title": "Kumo Relational",
+     "publisher": "nvidia",
+     "category": "Data Science & Optimization",
+     "endpoint_types": [
+      "Download Available",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "A relational foundation model for prediction over structured, multi-table data.",
+     "url": "https://build.nvidia.com/nvidia/kumo-relational"
+    }
+   ]
+  },
+  {
+   "id": "edge-onprem-deployment",
+   "title": "Edge & On-Premises Deployment",
+   "category": "Infrastructure & Deployment",
+   "business_problem": "Run AI at the edge, on-premises, or air-gapped: local deployment for privacy, latency, bandwidth, or security requirements - on Jetson, edge servers, or local GPUs.",
+   "keywords": [
+    "edge",
+    "on-premises",
+    "on-prem",
+    "air-gapped",
+    "local deployment",
+    "jetson",
+    "offline",
+    "edge ai",
+    "data sovereignty",
+    "local inference"
+   ],
+   "example_questions": [
+    "Can we run AI on-premises for privacy?",
+    "How do we deploy AI on edge devices?",
+    "We need an air-gapped AI solution."
+   ],
+   "solution_summary": "Jetson and TensorRT Edge-LLM run models on edge devices; NIM/Dynamo deploy on local/on-prem GPUs; downloadable model weights enable air-gapped deployment without cloud dependencies.",
+   "skills": [
+    "jetson-quick-start",
+    "edge-llm-install",
+    "edge-llm-serve",
+    "jetson-llm-serve",
+    "nim-deploy",
+    "dynamo-deploy-recipe",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [],
+   "models": [
+    "nemotron-3-nano-omni-30b-a3b-reasoning",
+    "nemotron-3.5-lightning-30b-a3b",
+    "parakeet-ctc-0_6b-asr"
+   ],
+   "implementation_notes": "Prefer models with Download Available endpoint for air-gapped sites. jetson-* skills for Jetson devices; edge-llm-* for edge LLM conversion/serving; nim-deploy for local NIM deployment. Choose small/efficient models (Nano, Lightning) for edge hardware.",
+   "skill_details": [
+    {
+     "name": "jetson-quick-start",
+     "category": "Physical AI",
+     "product": "Jetson BSP",
+     "summary": "Entry skill for Jetson / IGX BSP customization. Asks one core click-to-select setup questionnaire and passes prefilled answers to downstream setup skills."
+    },
+    {
+     "name": "edge-llm-install",
+     "category": "Inference AI",
+     "product": "TensorRT Edge-LLM",
+     "summary": "Select, install, verify, update, or remove TensorRT Edge-LLM, and install this repository's agent skills into Claude Code or Codex. Inspects revision, CPU architecture, GPU or SoC, JetPack/DriveOS, CUDA, TensorRT, and Python, rejects…"
+    },
+    {
+     "name": "edge-llm-serve",
+     "category": "Inference AI",
+     "product": "TensorRT Edge-LLM",
+     "summary": "Launch and verify TensorRT Edge-LLM's experimental OpenAI-compatible server for one Hugging Face checkpoint or local checkpoint. Use for `trtedge serve`, OpenAI API requests, server sizing, streaming, tools, media, batching, speculative…"
+    },
+    {
+     "name": "jetson-llm-serve",
+     "category": "Inference AI",
+     "product": "Jetson Device",
+     "summary": "Stand up vLLM or SGLang serving on Jetson, using upstream vLLM on Thor and Orin JetPack 7.2+, and NVIDIA-AI-IOT vLLM on older Orin."
+    },
+    {
+     "name": "nim-deploy",
+     "category": "Inference AI",
+     "product": "NIM",
+     "summary": "Deploys and verifies NVIDIA NIM LLMs with Docker, Helm (nim-llm) or the NIM Operator. Use when someone asks to deploy, render, apply, check, troubleshoot, stop or clean up a NIM image on a GPU host or Kubernetes cluster, or asks to free…"
+    },
+    {
+     "name": "dynamo-deploy-recipe",
+     "category": "Inference AI",
+     "product": "Dynamo",
+     "summary": "Deploy one DynamoGraphDeployment (DGD) manifest on Kubernetes and prove it with a gated OpenAI-compatible smoke test. Supports standalone deployment from a DGD YAML or recipe path as well as optimization-loop handoffs from user-interviewer…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [],
+   "model_details": [
+    {
+     "id": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "title": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Nemotron 3 Nano Omni is an omni-modal reasoning model that understands images, video, speech, text.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    },
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "parakeet-ctc-0_6b-asr",
+     "title": "parakeet-ctc-0.6b-asr",
+     "publisher": "nvidia",
+     "category": "Speech, Audio & Translation",
+     "endpoint_types": [
+      "Download Available"
+     ],
+     "status": "active",
+     "summary": "State-of-the-art accuracy and speed for English transcriptions.",
+     "url": "https://build.nvidia.com/nvidia/parakeet-ctc-0_6b-asr"
+    }
+   ]
+  },
+  {
+   "id": "inference-serving-scaling",
+   "title": "Inference Serving & Cost Optimization",
+   "category": "Infrastructure & Deployment",
+   "business_problem": "Deploy and scale model serving efficiently: reduce inference cost and latency, increase throughput, and operate AI infrastructure reliably (MLOps/GPU serving).",
+   "keywords": [
+    "inference",
+    "serving",
+    "deployment",
+    "scale",
+    "latency",
+    "throughput",
+    "gpu serving",
+    "mlops",
+    "model serving",
+    "cost optimization",
+    "quantization"
+   ],
+   "example_questions": [
+    "How do we serve our models at scale?",
+    "Can we reduce inference costs?",
+    "We need to optimize GPU serving."
+   ],
+   "solution_summary": "NVIDIA Dynamo and NIM skills deploy/tune/benchmark serving; TensorRT-LLM and Model Optimizer (quantization) cut cost/latency; Triton serves models. Efficient models (Lightning, Nano) reduce serving cost.",
+   "skills": [
+    "nim-deploy",
+    "nim-tune",
+    "nim-benchmark",
+    "dynamo-find-serving-recipe",
+    "dynamo-deploy-recipe",
+    "trtllm-serve-config-guide",
+    "modelopt-quant-recipe-search",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [],
+   "models": [
+    "nemotron-3.5-lightning-30b-a3b",
+    "nemotron-3-nano-omni-30b-a3b-reasoning"
+   ],
+   "implementation_notes": "nim-select/nim-deploy/nim-tune for NIM serving; dynamo-find-serving-recipe to pick the right serving config; modelopt-quant-recipe-search for quantization. Use efficient MoE models (Lightning 30B-A3B) for high throughput/low cost.",
+   "skill_details": [
+    {
+     "name": "nim-deploy",
+     "category": "Inference AI",
+     "product": "NIM",
+     "summary": "Deploys and verifies NVIDIA NIM LLMs with Docker, Helm (nim-llm) or the NIM Operator. Use when someone asks to deploy, render, apply, check, troubleshoot, stop or clean up a NIM image on a GPU host or Kubernetes cluster, or asks to free…"
+    },
+    {
+     "name": "nim-tune",
+     "category": "Inference AI",
+     "product": "NIM",
+     "summary": "Tunes a running vLLM-backed NVIDIA NIM's runtime settings on measured AIPerf evidence, one setting per candidate, against the untuned NIM, on the NIM Operator or Docker. Use when asked to tune or speed up a NIM's engine settings or…"
+    },
+    {
+     "name": "nim-benchmark",
+     "category": "Inference AI",
+     "product": "NIM",
+     "summary": "Measures a running NIM endpoint, text or vision-language, for speed with AIPerf and for accuracy with NeMo Gym, against an optional baseline, behind an approved plan id. Use when asked to benchmark a NIM, measure its latency or throughput…"
+    },
+    {
+     "name": "dynamo-find-serving-recipe",
+     "category": "Inference AI",
+     "product": "Dynamo",
+     "summary": "Find serving recipes for a model, hardware, GPU budget, and workload through provenance-gated catalog scans that write a local immutable dossier under ./recipe-dossier/ or $EXP_ROOT/analysis/recipe-dossier/, or answer offline…"
+    },
+    {
+     "name": "dynamo-deploy-recipe",
+     "category": "Inference AI",
+     "product": "Dynamo",
+     "summary": "Deploy one DynamoGraphDeployment (DGD) manifest on Kubernetes and prove it with a gated OpenAI-compatible smoke test. Supports standalone deployment from a DGD YAML or recipe path as well as optimization-loop handoffs from user-interviewer…"
+    },
+    {
+     "name": "trtllm-serve-config-guide",
+     "category": "Inference AI",
+     "product": "TensorRT-LLM",
+     "summary": "Generate a source-backed starting `trtllm-serve --config` YAML for basic aggregate single-node PyTorch serving, aligned with checked-in TensorRT-LLM configs and deployment docs. Preserves explicit latency / balanced / throughput…"
+    },
+    {
+     "name": "modelopt-quant-recipe-search",
+     "category": "Inference AI",
+     "product": "Model Optimizer",
+     "summary": "Use when the user asks to find, search for, or optimize the best quantization recipe for a model, including direct requests like \"find the best quantization recipe and generate a PTQ checkpoint.\" Guides the multi-candidate loop: choose…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [],
+   "model_details": [
+    {
+     "id": "nemotron-3.5-lightning-30b-a3b",
+     "title": "nemotron-3.5-lightning-30b-a3b",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Fastest 30B A3B MoE model with leading domain accuracy for specialized agentic tasks",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b"
+    },
+    {
+     "id": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "title": "nemotron-3-nano-omni-30b-a3b-reasoning",
+     "publisher": "nvidia",
+     "category": "Language, Reasoning & Agents",
+     "endpoint_types": [
+      "Download Available",
+      "Partner Endpoint",
+      "Free Endpoint"
+     ],
+     "status": "preview",
+     "summary": "Nemotron 3 Nano Omni is an omni-modal reasoning model that understands images, video, speech, text.",
+     "url": "https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    }
+   ]
+  },
+  {
+   "id": "ai-governance-observability",
+   "title": "AI Governance, Evaluation & Observability",
+   "category": "Security & Governance",
+   "business_problem": "Monitor, evaluate, and govern AI systems: measure quality, track reliability, ensure auditability, and maintain oversight of models and agents in production.",
+   "keywords": [
+    "governance",
+    "observability",
+    "monitoring",
+    "evaluation",
+    "eval",
+    "audit",
+    "ai governance",
+    "reliability",
+    "model monitoring",
+    "compliance reporting"
+   ],
+   "example_questions": [
+    "How do we evaluate our AI system quality?",
+    "Can we monitor AI reliability in production?",
+    "We need AI governance and audit trails."
+   ],
+   "solution_summary": "NeMo Gym orchestrates evaluations; NeMo Relay instruments agent calls for observability; RAG-eval measures RAG accuracy; Run:ai monitors cluster/workload health; attestation and evidence-export skills support audit/compliance.",
+   "skills": [
+    "nemo-gym-run-and-babysit-eval",
+    "nemo-relay-instrument-calls",
+    "rag-eval",
+    "runai-get-cluster-health-summary",
+    "runai-get-workload-health-summary",
+    "medtech-model-evidence-export",
+    "nvidia-skill-finder"
+   ],
+   "blueprints": [],
+   "models": [],
+   "implementation_notes": "nemo-gym for eval orchestration; nemo-relay-instrument-calls for tracing/telemetry; rag-eval for RAG accuracy benchmarks. runai-* skills for GPU cluster/workload health. Pair with security-compliance-trust for a full governance posture.",
+   "skill_details": [
+    {
+     "name": "nemo-gym-run-and-babysit-eval",
+     "category": "Agentic AI",
+     "product": "NeMo Gym",
+     "summary": "Take a NeMo Gym evaluation from a request to a trusted result: compose the eval config when none exists (by following add-model-eval-config, in the same task), submit it, let the resumable Slurm chain continue through walltime limits…"
+    },
+    {
+     "name": "nemo-relay-instrument-calls",
+     "category": "Agentic AI",
+     "product": "NeMo Relay",
+     "summary": "Use this skill when an application owns tool or LLM/provider call sites and needs to wrap them with NeMo Relay scopes and managed execution APIs for lifecycle events, middleware, or guardrails."
+    },
+    {
+     "name": "rag-eval",
+     "category": "Agentic AI",
+     "product": "RAG Blueprint",
+     "summary": "Filesystem RAG benchmarks: corpus/, train.json, evaluate_rag.py (RAGAS quality). Not for prod monitoring, latency/throughput benchmarking (use rag-perf), or evals outside this repo layout."
+    },
+    {
+     "name": "runai-get-cluster-health-summary",
+     "category": "AI Factory",
+     "product": "Run:ai",
+     "summary": "Point-in-time Run:ai cluster and node-health check: a HEALTHY, DEGRADED, or STUCK verdict per node pool with the dominant blocker — NotReady nodes, offline or failing GPU capacity, GPU counts, allocation vs utilization, the pending…"
+    },
+    {
+     "name": "runai-get-workload-health-summary",
+     "category": "AI Factory",
+     "product": "Run:ai",
+     "summary": "Summarizes scoped Run:ai workload health or one workload. Not for root cause, quota, cluster health, fleet utilization, history, or mutations."
+    },
+    {
+     "name": "medtech-model-evidence-export",
+     "category": "Inference AI",
+     "product": "Medical AI Skills",
+     "summary": "Exports sanitized metadata, parameters, reproducibility details, quality metrics, and optional review artifacts from Medical AI inference runs or evidence packs to MLflow. Use after inference, including NV-Generate runs; not for live…"
+    },
+    {
+     "name": "nvidia-skill-finder",
+     "category": "Agentic AI",
+     "product": "",
+     "summary": "Use for NVIDIA-related requests where an NVIDIA skill might help, even if the user did not ask for a skill. Trigger on NVIDIA products, hardware, software, SDKs, GPUs, Jetson/JetPack/L4T/BSP/SDK Manager/driver/flashing/setup, CUDA, NIM…"
+    }
+   ],
+   "blueprint_details": [],
+   "model_details": []
+  }
+ ]
+}

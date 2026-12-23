@@ -24,17 +24,29 @@ class RunRepository:
         input_text: str,
         provider_type: str | None,
         model: str | None,
-    ) -> sqlite3.Row:
-        now = utc_now_iso()
-        self._db.execute(
-            """
-            INSERT INTO agent_runs (
-                id, agent_id, process_id, initiated_by, status, input_text,
-                provider_type, model, cancel_requested, created_at
-            ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?);
-            """,
-            (run_id, agent_id, initiated_by, redact_text(input_text), provider_type, model, now),
-        )
+        max_concurrent: int | None = None,
+    ) -> sqlite3.Row | None:
+        with self._db.write() as conn:
+            if max_concurrent is not None:
+                cnt = conn.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM agent_runs
+                    WHERE agent_id = ? AND status IN ('queued', 'running');
+                    """,
+                    (agent_id,),
+                ).fetchone()
+                if int(cnt["cnt"]) >= max_concurrent:
+                    return None
+            now = utc_now_iso()
+            conn.execute(
+                """
+                INSERT INTO agent_runs (
+                    id, agent_id, process_id, initiated_by, status, input_text,
+                    provider_type, model, cancel_requested, created_at
+                ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?);
+                """,
+                (run_id, agent_id, initiated_by, redact_text(input_text), provider_type, model, now),
+            )
         row = self.get_run(run_id)
         assert row is not None
         return row
@@ -47,16 +59,6 @@ class RunRepository:
             "SELECT * FROM agent_runs WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?;",
             (agent_id, limit),
         )
-
-    def count_active_runs_for_agent(self, agent_id: str) -> int:
-        row = self._db.fetch_one(
-            """
-            SELECT COUNT(*) AS cnt FROM agent_runs
-            WHERE agent_id = ? AND status IN ('queued', 'running');
-            """,
-            (agent_id,),
-        )
-        return int(row["cnt"]) if row else 0
 
     def mark_running(self, run_id: str) -> bool:
         with self._db.write() as conn:

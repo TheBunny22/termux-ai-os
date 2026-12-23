@@ -4,11 +4,13 @@ import { useWebSocketStatus } from "../../hooks/useWebSocket";
 import {
   AgentsIcon,
   BrainIcon,
+  CloseIcon,
   ConsoleIcon,
   LogsIcon,
   McpIcon,
   MoonIcon,
   MoreIcon,
+  MenuIcon,
   OverviewIcon,
   PanelLeftIcon,
   PluginsIcon,
@@ -73,6 +75,9 @@ export function AppShell({
   const wsStatus = useWebSocketStatus();
   const [collapsed, setCollapsed] = useState<boolean>(getInitialCollapsed);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const toggleDrawer = () => setDrawerOpen((prev) => !prev);
 
   const nextTheme = theme === "dark" ? "light" : "dark";
 
@@ -177,6 +182,16 @@ export function AppShell({
               </div>
             </div>
             <div className="topbar-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={toggleDrawer}
+                aria-label={drawerOpen ? "Close navigation" : "Open navigation"}
+                aria-expanded={drawerOpen}
+                style={{ display: "flex" }}
+              >
+                {drawerOpen ? <CloseIcon /> : <MenuIcon />}
+              </button>
               <StatusBadge
                 label={
                   wsStatus === "connected"
@@ -270,6 +285,67 @@ export function AppShell({
           </ul>
         </div>
       </Modal>
+
+      {/* Mobile navigation drawer — rendered unconditionally so nav works without JS */}
+      <div
+        className={`mobile-drawer-backdrop ${drawerOpen ? "" : "drawer-hidden"}`}
+      >
+        <div
+          className="mobile-drawer"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mobile-drawer-header">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={toggleDrawer}
+                aria-label="Close navigation"
+              >
+                <CloseIcon />
+              </button>
+              <div className="brand-text">
+                <div className="brand-title">Termux AI OS</div>
+                <div className="brand-subtitle">Control Plane</div>
+              </div>
+            </div>
+            <nav className="mobile-drawer-nav" aria-label="Navigation">
+              <ul className="mobile-drawer-list">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = item.id === activeNavId;
+                  return (
+                    <li key={item.id}>
+                      <a
+                        href={item.path}
+                        className={`drawer-item ${isActive ? "drawer-item-active" : ""}`}
+                        aria-current={isActive ? "page" : undefined}
+                        onClick={(e) => handleNavClick(item.path, e)}
+                      >
+                        <Icon />
+                        <span>{item.label}</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          </div>
+        </div>
+
+      <noscript>
+        <nav className="noscript-nav" aria-label="Navigation">
+          <h2>Navigation</h2>
+          <ul className="noscript-nav-list">
+            {NAV_ITEMS.map((item) => (
+              <li key={item.id} className="noscript-nav-item">
+                <a href={item.path} className="noscript-nav-link">
+                  {item.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </noscript>
     </div>
   );
 }

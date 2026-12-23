@@ -29,7 +29,12 @@ def validate_outbound_url(
     allow_private: bool = False,
     resolve_dns: bool = False,
 ) -> str:
-    """Validate provider/MCP/research URLs against scheme and IP SSRF rules."""
+    """Validate provider/MCP/research URLs against scheme and IP SSRF rules.
+
+    DNS resolution (resolve_dns=True) uses blocking socket.getaddrinfo and runs
+    at provider/MCP registration time (admin-only, infrequent) — not on the
+    per-request hot path.
+    """
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()

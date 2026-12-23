@@ -54,6 +54,8 @@ _ERROR_CODE_MAP: dict[str, int] = {
     "MCP_TIMEOUT": -32016,
     "PLUGIN_INVALID": -32017,
     "PLUGIN_LOAD_ERROR": -32018,
+    "TOOL_STEP_LIMIT": -32019,
+    "MEMORY_EMPTY": -32020,
 }
 
 RpcHandler = Callable[[Request, Principal, dict[str, Any]], Awaitable[Any]]

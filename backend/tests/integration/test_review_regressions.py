@@ -343,3 +343,12 @@ def test_token_scope_enforcement_rest_and_rpc_parity(tmp_path: Path) -> None:
             == 403
         )
         assert client.delete(f"/api/v1/agents/{agent_id}", headers=ar_bearer).status_code == 403
+
+
+def test_rpc_error_code_map_includes_tool_step_limit_and_memory_empty(tmp_path: Path) -> None:
+    """Locks in H-03: TOOL_STEP_LIMIT and MEMORY_EMPTY must map to specific RPC codes,
+    not fall through to INTERNAL_ERROR (-32603)."""
+    from app.api.rpc.dispatcher import _ERROR_CODE_MAP
+
+    assert _ERROR_CODE_MAP["TOOL_STEP_LIMIT"] == -32019
+    assert _ERROR_CODE_MAP["MEMORY_EMPTY"] == -32020
