@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — Control Center, Read Only (2026-12-24)
+
+### Added
+- **Control Center (`/control`, `0009_system_agent.sql`):** a built-in agent that explains the app and finds the cause of problems. It can only read. Only signed-in administrators can see or use it; API tokens cannot. Turn it on by choosing a provider and model. What it reads is sent to that provider.
+- Eight `system.*` read tools that no other agent can be given, and the bundled skill `termux-ai-os-system`. The skill needs your approval on the Skills page.
+- `GET` and `PUT /api/v1/control`, and `control.get` and `control.configure`.
+
+### Changed
+- On phones, Control takes the place of Workflows in the bottom bar. Workflows is under More.
+
 ## Unreleased — Agent Setup (2026-12-24)
 
 ### Before you update

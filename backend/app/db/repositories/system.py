@@ -61,9 +61,16 @@ class SystemRepository:
         query: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
+        include_system_agent: bool = False,
     ) -> list[sqlite3.Row]:
         clauses: list[str] = []
         params: list[Any] = []
+        if not include_system_agent:
+            clauses.append(
+                "NOT EXISTS (SELECT 1 FROM agents a WHERE a.is_system = 1 AND "
+                "(a.id = event_logs.agent_id OR a.id = "
+                "(SELECT r.agent_id FROM agent_runs r WHERE r.id = event_logs.run_id)))"
+            )
         if level:
             clauses.append("level = ?")
             params.append(level)

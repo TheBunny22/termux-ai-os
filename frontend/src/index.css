@@ -2078,6 +2078,50 @@ p.muted-copy {
   position: relative;
 }
 
+/* Control page: the chat fills the screen, its other states are ordinary pages */
+.control-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.control-actions .btn {
+  min-height: 44px;
+}
+
+.control-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.control-title .chat-agent-trigger {
+  min-height: 44px;
+  min-width: 0;
+}
+
+.control-title .chat-agent-name {
+  min-width: 0;
+}
+
+/* The toolbar icons need the room; the welcome text says the same. */
+@media (max-width: 599px) {
+  .control-title .badge {
+    display: none;
+  }
+}
+
 /* Single-row ConsoleToolbar */
 .chat-toolbar {
   display: flex;

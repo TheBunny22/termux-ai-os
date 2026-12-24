@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { BackendAgent, BackendRun } from "../../api/modules/controlPlane";
 import {
   HistoryIcon,
@@ -12,6 +13,8 @@ import { getRunBadgeTone } from "../../utils/runStatusBadge";
 import { AgentSelector } from "./AgentSelector";
 
 interface ConsoleToolbarProps {
+  /** Shown in place of the agent list. */
+  title?: ReactNode;
   agents: BackendAgent[];
   selectedAgentId: string;
   onSelectAgent: (agentId: string) => void;
@@ -47,6 +50,7 @@ const STAGE_CHIP_LABELS: Record<string, string> = {
 };
 
 export function ConsoleToolbar({
+  title,
   agents,
   selectedAgentId,
   onSelectAgent,
@@ -75,11 +79,13 @@ export function ConsoleToolbar({
 
   return (
     <div className="chat-toolbar">
-      <AgentSelector
-        agents={agents}
-        selectedAgentId={selectedAgentId}
-        onSelect={onSelectAgent}
-      />
+      {title ?? (
+        <AgentSelector
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          onSelect={onSelectAgent}
+        />
+      )}
 
       <div className="chat-toolbar-actions">
         {showStatusChip && effectiveStage ? (

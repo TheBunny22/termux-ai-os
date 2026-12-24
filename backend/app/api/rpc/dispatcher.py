@@ -18,11 +18,13 @@ from app.api.dependencies import (
     get_provider_service,
     get_run_service,
     get_skill_service,
+    get_system_agent_service,
     get_system_service,
     require_principal,
 )
 from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
+from app.schemas.control import ControlSettingsRequest
 from app.schemas.conversations import ConversationUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
 from app.schemas.runs import ApprovalDecisionRequest, RunCreateRequest
@@ -354,7 +356,18 @@ async def _settings_update(req: Request, p: Principal, params: dict[str, Any]) -
     return get_system_service(req).update_settings(p, payload)
 
 
+async def _control_get(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_system_agent_service(req).get_status(p)
+
+
+async def _control_configure(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = ControlSettingsRequest.model_validate(params)
+    return await get_system_agent_service(req).configure(p, payload)
+
+
 _METHODS: dict[str, RpcHandler] = {
+    "control.get": _control_get,
+    "control.configure": _control_configure,
     "system.overview": _system_overview,
     "system.metrics": _system_metrics,
     "system.info": _system_info,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 from app.config import Settings
@@ -16,6 +17,8 @@ from app.domain.errors import AppError, not_found, policy_denied, validation_err
 from app.events.bus import EventBus
 from app.security.path_guard import resolve_within_root
 from app.security.redaction import redact_mapping, redact_text
+from app.services.agent_access import SYSTEM_TOOL_NAMES, can_use_system_agent
+from app.services.principal import Principal
 from app.tools.base import ToolExecutionContext, ToolInvocationResult
 from app.tools.registry import ToolRegistry
 
@@ -70,6 +73,7 @@ class ToolExecutor:
         ext_repo: ExtensionRepository,
         system_repo: SystemRepository,
         event_bus: EventBus | None = None,
+        refresh_principal: Callable[[Principal], Principal | None] = lambda _: None,
     ) -> None:
         self._settings = settings
         self._registry = registry
@@ -77,6 +81,7 @@ class ToolExecutor:
         self._ext = ext_repo
         self._system = system_repo
         self._bus = event_bus
+        self._refresh_principal = refresh_principal
 
     def _check_permissions(
         self,
@@ -134,9 +139,18 @@ class ToolExecutor:
         actor_type: str,
         actor_id: str | None,
         run_id: str | None = None,
+        principal: Principal | None = None,
     ) -> ToolInvocationResult:
-        if not self._agents.get_agent(agent_id):
+        agent_row = self._agents.get_agent(agent_id)
+        if not agent_row:
             raise not_found("Agent not found.")
+        is_system = bool(agent_row["is_system"])
+        if is_system:
+            # It acts for a person, with the rights that person has at this moment.
+            principal = self._refresh_principal(principal) if principal else None
+            if principal is None or not can_use_system_agent(principal):
+                raise policy_denied("Only a signed-in administrator can use the system agent.")
+            actor_type, actor_id = principal.audit_actor_type, principal.user_id
 
         tool_rows = [r for r in self._ext.list_tools() if str(r["name"]) == tool_name]
         if not tool_rows:
@@ -158,6 +172,8 @@ class ToolExecutor:
             raise policy_denied(f"Tool '{tool_name}' is globally disabled.")
 
         try:
+            if tool_name in SYSTEM_TOOL_NAMES and not is_system:
+                raise policy_denied(f"Tool '{tool_name}' is reserved for the system agent.")
             self._check_permissions(
                 agent_id=agent_id,
                 tool_name=tool_name,
@@ -200,6 +216,7 @@ class ToolExecutor:
             timeout_sec=timeout_sec,
             max_output_bytes=max_output_bytes,
             run_id=run_id,
+            principal=principal if is_system else None,
         )
 
         self._emit(

@@ -30,6 +30,7 @@ from app.schemas.blueprints import (
     AgentTemplateResponse,
 )
 from app.security.rbac import require_role
+from app.services.agent_access import SYSTEM_TOOL_NAMES, require_editable_agent
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.principal import Principal
@@ -205,6 +206,7 @@ class BlueprintService:
 
     # ── Export and import ───────────────────────────────────────────────
     def export_agent(self, principal: Principal, agent_id: str) -> AgentBlueprint:
+        require_editable_agent(self._agent_repo, principal, agent_id)
         agent = self._agents.get_agent(principal, agent_id)
         provider = self._providers.get_provider(agent.provider_id) if agent.provider_id else None
         return AgentBlueprint(
@@ -292,7 +294,7 @@ class BlueprintService:
             row = known.get(name)
             if name == SKILL_TOOL_NAME:
                 continue
-            if row is None:
+            if row is None or name in SYSTEM_TOOL_NAMES:
                 warnings.append(f"Tool '{name}' is not installed here.")
                 continue
             wanted[(PermissionScopeType.TOOL, name)] = None

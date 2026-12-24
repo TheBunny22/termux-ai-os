@@ -16,6 +16,7 @@ import {
   PluginsIcon,
   ProvidersIcon,
   SettingsIcon,
+  ShieldIcon,
   SkillsIcon,
   SunIcon,
   SystemIcon,
@@ -39,7 +40,8 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { id: "overview", label: "Overview", shortLabel: "Overview", path: "/", icon: OverviewIcon, mobilePrimary: true },
   { id: "agents", label: "Agents", shortLabel: "Agents", path: "/agents", icon: AgentsIcon, mobilePrimary: true },
-  { id: "workflows", label: "Workflows", shortLabel: "Workflows", path: "/workflows", icon: WorkflowIcon, mobilePrimary: true },
+  { id: "control", label: "Control Center", shortLabel: "Control", path: "/control", icon: ShieldIcon, mobilePrimary: true },
+  { id: "workflows", label: "Workflows", shortLabel: "Workflows", path: "/workflows", icon: WorkflowIcon },
   { id: "memory", label: "Memory & Context", shortLabel: "Memory", path: "/memory", icon: BrainIcon },
   { id: "console", label: "Console", shortLabel: "Console", path: "/console", icon: ConsoleIcon, mobilePrimary: true },
   { id: "logs", label: "Activity", shortLabel: "Activity", path: "/logs", icon: LogsIcon },
@@ -107,7 +109,7 @@ export function AppShell({
   const primaryMobile = NAV_ITEMS.filter((i) => i.mobilePrimary);
   const secondaryMobile = NAV_ITEMS.filter((i) => !i.mobilePrimary);
   const isSecondaryActive = secondaryMobile.some((i) => i.id === activeNavId);
-  const isConsole = activeNavId === "console";
+  const isConsole = activeNavId === "console" || activeNavId === "control";
 
   return (
     <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""} ${isConsole ? "app-shell-console" : ""}`}>

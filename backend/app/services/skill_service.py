@@ -22,6 +22,7 @@ from app.domain.enums import UserRole
 from app.domain.errors import conflict, not_found, policy_denied, validation_error
 from app.schemas.skills import SkillDetailResponse, SkillResponse
 from app.security.rbac import require_role
+from app.services.agent_access import require_agent, require_editable_agent
 from app.services.principal import Principal
 
 logger = logging.getLogger("app.services.skill_service")
@@ -152,7 +153,7 @@ class SkillService:
     # ── Agent assignment ────────────────────────────────────────────────
     def list_agent_skills(self, principal: Principal, agent_id: str) -> list[SkillResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        require_agent(self._agents, principal, agent_id)
         return [_skill_from_row(r) for r in self._repo.list_agent_skills(agent_id)]
 
     def set_agent_skills(
@@ -160,7 +161,7 @@ class SkillService:
     ) -> list[SkillResponse]:
         """Replace assignments. Only the skill reader tool is granted, nothing else."""
         require_role(principal.role, UserRole.ADMIN)
-        self._require_agent(agent_id)
+        require_editable_agent(self._agents, principal, agent_id)
         wanted = list(dict.fromkeys(skill_ids))
         assigned = {str(r["id"]) for r in self._repo.list_agent_skills(agent_id)}
         for skill_id in wanted:
@@ -229,10 +230,6 @@ class SkillService:
         if row is None:
             raise not_found("Skill not found.")
         return row
-
-    def _require_agent(self, agent_id: str) -> None:
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
 
     def _audit(
         self,

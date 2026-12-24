@@ -20,6 +20,7 @@ flowchart LR
     M7 --> M8["M8: Monitoring, Settings & Hardening"]
     M8 --> M9["M9: Termux Packaging & E2E"]
     M9 --> M10["M10: Local llama.cpp (Later)"]
+    M9 --> M11["M11: Control Center, read only"]
 ```
 
 ---
@@ -171,6 +172,12 @@ flowchart LR
   - Implement `llamacpp_adapter.py` supporting OpenAI-compatible local `llama-server` endpoint with explicit loopback SSRF exception, model detection, timeout tuning for mobile inference, and thermal/memory guidance.
 - **Acceptance Criteria:**
   - Existing agents can switch to `llamacpp` without changes to services, DB schema, or worker IPC.
+
+---
+
+### M11 — Control Center, Read Only *(Built; not yet tried with a real model)*
+- **Scope:** a protected system agent for administrators, eight read tools, its skill, and the Control page.
+- **Acceptance criteria and results, and M12 to M15:** [SYSTEM_CONTROL_CENTER_PLAN.md](SYSTEM_CONTROL_CENTER_PLAN.md).
 
 ---
 

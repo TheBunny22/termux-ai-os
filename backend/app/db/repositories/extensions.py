@@ -284,5 +284,8 @@ class ExtensionRepository:
         return self.get_tool(tool_id)
 
     def count_tools(self) -> int:
-        row = self._db.fetch_one("SELECT COUNT(*) AS cnt FROM registered_tools;")
+        row = self._db.fetch_one(
+            "SELECT COUNT(*) AS cnt FROM registered_tools "
+            "WHERE permission_scope NOT LIKE 'system:%';"
+        )
         return int(row["cnt"]) if row else 0

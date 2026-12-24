@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.domain.enums import ToolRiskLevel, ToolSourceType
+from app.services.principal import Principal
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,8 @@ class ToolExecutionContext:
     timeout_sec: float
     max_output_bytes: int
     run_id: str | None = None
+    # The person behind the call. Set only for the system agent's tools.
+    principal: Principal | None = None
 
 
 class ToolDefinition(BaseModel):

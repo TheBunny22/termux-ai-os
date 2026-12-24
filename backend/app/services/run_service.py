@@ -36,6 +36,7 @@ from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
 from app.schemas.system import SystemSettingsResponse
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping, redact_text
+from app.services.agent_access import require_agent
 from app.services.agent_core_service import AgentCoreService
 from app.services.approvals import ApprovalService, needs_approval
 from app.services.conversation_service import ConversationService
@@ -136,6 +137,7 @@ class RunService:
         self._run_sequences: dict[str, int] = {}
         self._delegated_runs: set[str] = set()
         self._run_conversations: dict[str, str] = {}
+        self._run_principals: dict[str, Principal] = {}
         # Tokens of unfinished runs: run id -> (agent id, tokens so far).
         self._live_tokens: dict[str, tuple[str, int]] = {}
 
@@ -379,8 +381,7 @@ class RunService:
         self, principal: Principal, agent_id: str, conversation_id: str | None = None
     ) -> list[RunResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_agent(self._agents, principal, agent_id)
         if conversation_id is not None:
             self._conversations.require_conversation(agent_id, conversation_id)
         rows = self._runs.list_runs(agent_id, conversation_id=conversation_id)
@@ -388,6 +389,7 @@ class RunService:
 
     def get_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         require_role(principal.role, UserRole.VIEWER)
+        require_agent(self._agents, principal, agent_id)
         row = self._runs.get_run(run_id)
         if not row or str(row["agent_id"]) != agent_id:
             raise not_found("Run not found.")
@@ -397,8 +399,7 @@ class RunService:
         self, principal: Principal, agent_id: str, conversation_id: str | None = None
     ) -> list[AgentMessageResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_agent(self._agents, principal, agent_id)
         if conversation_id is not None:
             self._conversations.require_conversation(agent_id, conversation_id)
         rows = self._runs.list_messages(agent_id, conversation_id=conversation_id)
@@ -411,9 +412,7 @@ class RunService:
         payload: RunCreateRequest,
     ) -> RunResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        agent_row = self._agents.get_agent(agent_id)
-        if not agent_row:
-            raise not_found("Agent not found.")
+        agent_row = require_agent(self._agents, principal, agent_id)
         return self._start_run(
             agent_row,
             payload.input_text,
@@ -423,6 +422,7 @@ class RunService:
             request_id=principal.request_id,
             ip_address=principal.ip_address,
             conversation_id=payload.conversation_id,
+            principal=principal,
         )
 
     def start_scheduled(
@@ -462,8 +462,11 @@ class RunService:
         conversation_id: str | None = None,
         delegated_by: str | None = None,
         schedule_name: str | None = None,
+        principal: Principal | None = None,
     ) -> RunResponse:
         agent_id = str(agent_row["id"])
+        if bool(agent_row["is_system"]) and principal is None:
+            raise policy_denied("The system agent works only for a signed-in administrator.")
         if str(agent_row["desired_state"]) != AgentDesiredState.RUNNING.value:
             raise conflict(
                 f"Start '{agent_row['name']}' first. A stopped or disabled agent does not work."
@@ -502,6 +505,8 @@ class RunService:
                 status_code=429,
             )
         self._run_conversations[run_id] = conversation_id
+        if principal is not None:
+            self._run_principals[run_id] = principal
         self._conversations.record_use(conversation_id, input_text)
         self._runs.append_message(
             agent_id=agent_id,
@@ -588,6 +593,7 @@ class RunService:
         """Safety net: a finished task must never leave its run queued or running."""
         self._active_tasks.pop(run_id, None)
         self._live_tokens.pop(run_id, None)
+        self._run_principals.pop(run_id, None)
         self._delegated_runs.discard(run_id)
         cancelled = task.cancelled()
         exc = None if cancelled else task.exception()
@@ -621,6 +627,7 @@ class RunService:
     def retry_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         """Start a fresh run using the prompt from a terminal run."""
         require_role(principal.role, UserRole.OPERATOR)
+        require_agent(self._agents, principal, agent_id)
         existing = self._runs.get_run(run_id)
         if not existing or str(existing["agent_id"]) != agent_id:
             raise not_found("Run not found.")
@@ -650,6 +657,7 @@ class RunService:
 
     def cancel_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        require_agent(self._agents, principal, agent_id)
         row = self._runs.get_run(run_id)
         if not row or str(row["agent_id"]) != agent_id:
             raise not_found("Run not found.")
@@ -1190,6 +1198,7 @@ class RunService:
                                 actor_type="system",
                                 actor_id=agent_id,
                                 run_id=run_id,
+                                principal=self._run_principals.get(run_id),
                             )
                             for tc in step_tool_calls
                         ),
@@ -1280,6 +1289,7 @@ class RunService:
                                     actor_type="system",
                                     actor_id=agent_id,
                                     run_id=run_id,
+                                    principal=self._run_principals.get(run_id),
                                 )
                             tool_payload_text = (
                                 tool_res.output

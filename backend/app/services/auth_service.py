@@ -9,6 +9,7 @@ import sqlite3
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from app.config import Settings
@@ -130,6 +131,13 @@ class AuthService:
                 row["expires_at"] and _parse_iso(str(row["expires_at"])) <= datetime.now(UTC)
             )
         return True
+
+    def refresh_principal(self, principal: Principal) -> Principal | None:
+        """The same caller with the role they have now, or None once they are signed out."""
+        user = self._auth.get_user_by_id(principal.user_id)
+        if user is None or not self.is_principal_still_active(principal):
+            return None
+        return replace(principal, role=UserRole(str(user["role"])))
 
     @property
     def _session_idle_minutes(self) -> int:

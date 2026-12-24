@@ -23,7 +23,8 @@ class AgentRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> list[sqlite3.Row]:
-        clauses: list[str] = []
+        # The system agent has its own page and is never part of the ordinary list.
+        clauses = ["is_system = 0"]
         params: list[Any] = []
         if state:
             clauses.append("lifecycle_state = ?")
@@ -42,7 +43,7 @@ class AgentRepository:
                 "OR LOWER(model) LIKE ? ESCAPE '\\')"
             )
             params.extend([like, like, like])
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where_sql = f"WHERE {' AND '.join(clauses)}"
         params.extend([limit, offset])
         return self._db.fetch_all(
             f"SELECT * FROM agents {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?;",
@@ -51,6 +52,21 @@ class AgentRepository:
 
     def get_agent(self, agent_id: str) -> sqlite3.Row | None:
         return self._db.fetch_one("SELECT * FROM agents WHERE id = ?;", (agent_id,))
+
+    def get_system_agent(self) -> sqlite3.Row | None:
+        return self._db.fetch_one("SELECT * FROM agents WHERE is_system = 1;")
+
+    def is_system_channel(self, channel: str) -> bool:
+        """Whether a live channel (``agent:<id>`` or ``run:<id>``) belongs to the system agent."""
+        kind, _, item_id = channel.partition(":")
+        sql = (
+            "SELECT is_system FROM agents WHERE id = ?;"
+            if kind == "agent"
+            else "SELECT a.is_system FROM agent_runs r JOIN agents a ON a.id = r.agent_id "
+            "WHERE r.id = ?;"
+        )
+        row = self._db.fetch_one(sql, (item_id,))
+        return row is not None and bool(row["is_system"])
 
     def get_by_slug(self, slug: str) -> sqlite3.Row | None:
         return self._db.fetch_one("SELECT id FROM agents WHERE slug = ?;", (slug,))
@@ -71,6 +87,7 @@ class AgentRepository:
         max_concurrent_runs: int,
         workspace_dir: str,
         parameters: dict[str, Any],
+        is_system: bool = False,
     ) -> sqlite3.Row:
         now = utc_now_iso()
         self._db.execute(
@@ -79,8 +96,8 @@ class AgentRepository:
                 id, slug, name, description, provider_id, model, system_prompt,
                 lifecycle_state, desired_state, restart_policy, max_restarts,
                 heartbeat_interval_sec, max_concurrent_runs, workspace_dir,
-                parameters_json, last_error, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'created', 'stopped', ?, ?, ?, ?, ?, ?, NULL, ?, ?);
+                parameters_json, last_error, created_at, updated_at, is_system
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'created', 'stopped', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);
             """,
             (
                 agent_id,
@@ -98,6 +115,7 @@ class AgentRepository:
                 json.dumps(parameters),
                 now,
                 now,
+                int(is_system),
             ),
         )
         row = self.get_agent(agent_id)
@@ -165,10 +183,22 @@ class AgentRepository:
         )
         return self.get_agent(agent_id)
 
+    def set_system_prompt(self, agent_id: str, system_prompt: str) -> None:
+        self._db.execute(
+            "UPDATE agents SET system_prompt = ? WHERE id = ?;", (system_prompt, agent_id)
+        )
+
+    def set_model(self, agent_id: str, provider_id: str, model: str) -> None:
+        self._db.execute(
+            "UPDATE agents SET provider_id = ?, model = ?, updated_at = ? WHERE id = ?;",
+            (provider_id, model, utc_now_iso(), agent_id),
+        )
+
     def list_started(self) -> list[sqlite3.Row]:
-        """Agents the user has started and not stopped since."""
+        """Agents the user has started and not stopped since. The system agent has no process."""
         return self._db.fetch_all(
-            "SELECT * FROM agents WHERE desired_state = 'running' ORDER BY created_at;"
+            "SELECT * FROM agents WHERE desired_state = 'running' AND is_system = 0 "
+            "ORDER BY created_at;"
         )
 
     def clear_step_limit(self, agent_id: str) -> None:
@@ -343,7 +373,7 @@ class AgentRepository:
                 COUNT(*) AS total,
                 SUM(CASE WHEN lifecycle_state = 'running' THEN 1 ELSE 0 END) AS running,
                 SUM(CASE WHEN lifecycle_state IN ('error', 'crashed') THEN 1 ELSE 0 END) AS errored
-            FROM agents;
+            FROM agents WHERE is_system = 0;
             """
         )
         if not row:

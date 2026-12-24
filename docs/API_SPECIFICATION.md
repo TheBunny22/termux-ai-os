@@ -213,6 +213,14 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `PUT` / `DELETE` | `/settings/secrets/{name}` | `admin` | Save (write-only) or delete a search key |
 | `POST` | `/system/backups` | `admin` | Trigger verified online SQLite backup |
 
+### 3.8.1 Control Center
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/control` | `admin`, signed in | State, model, and system agent (`agent` is `null` until set up), and whether its skill is approved |
+| `PUT` | `/control` | `admin`, signed in | `{provider_id, model, enabled}`. Creates the system agent the first time; `enabled: false` stops it and its runs |
+
+API tokens get `403`, whatever their role. Chats use the ordinary run and conversation endpoints with the system agent's ID. For everyone else that ID answers `404`, and the agent is never in lists, counts, logs, or live events. Editing, deleting, exporting, scheduling, and changing its tools or skills answer `409`, also for administrators.
+
 ### 3.9 Sample Request / Response (`POST /api/v1/agents`)
 
 **Request:**
@@ -324,6 +332,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `audit` | `audit.query` | `admin` | `AuditService` |
 | `settings` | `settings.get` | `viewer` | `SettingsService` |
 | `settings` | `settings.update` | `admin` | `SettingsService` |
+| `control` | `control.get`, `control.configure` | `admin`, signed in | `SystemAgentService` |
 
 *(No `terminal.exec` or shell method exists anywhere in REST, JSON-RPC, or WebSocket.)*
 

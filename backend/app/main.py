@@ -22,6 +22,7 @@ from app.api.rest.agent_setup import templates_router
 from app.api.rest.agents import router as agents_router
 from app.api.rest.approvals import router as approvals_router
 from app.api.rest.auth import router as auth_router
+from app.api.rest.control import router as control_router
 from app.api.rest.conversations import router as conversations_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
 from app.api.rest.health import router as health_router
@@ -63,6 +64,7 @@ from app.services.approvals import ApprovalService
 from app.services.auth_service import AuthService
 from app.services.blueprint_service import BlueprintService
 from app.services.conversation_service import ConversationService
+from app.services.doc_search import DocSearch
 from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
 from app.services.memory_embedder import MemoryEmbedder
@@ -71,11 +73,13 @@ from app.services.run_service import RunService
 from app.services.schedule_service import ScheduleService
 from app.services.search_settings import SearchSettings
 from app.services.skill_service import SkillService
+from app.services.system_agent_service import SystemAgentService
 from app.services.system_service import SystemService
 from app.tools.builtins.delegation import get_delegation_tools
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.skills import get_skill_tools
+from app.tools.builtins.system import get_system_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -145,6 +149,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ws_tickets = WsTicketStore()
     ws_registry = WsConnectionRegistry()
 
+    auth_service = AuthService(
+        resolved_settings,
+        auth_repo,
+        system_repo,
+        on_revoke_session=ws_registry.revoke_session,
+        on_revoke_token=ws_registry.revoke_token,
+        on_revoke_user_other_sessions=ws_registry.revoke_user_other_sessions,
+    )
+
     tool_registry = ToolRegistry(db)
     for definition, handler in get_builtin_tools():
         tool_registry.register(definition, handler)
@@ -155,6 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ext_repo,
         system_repo,
         event_bus=event_bus,
+        refresh_principal=auth_service.refresh_principal,
     )
     secret_store = SecretStore(db, vault)
     search_settings = SearchSettings(resolved_settings, system_repo, secret_store)
@@ -163,14 +177,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, secret_store)
 
     health_service = HealthService(resolved_settings)
-    auth_service = AuthService(
-        resolved_settings,
-        auth_repo,
-        system_repo,
-        on_revoke_session=ws_registry.revoke_session,
-        on_revoke_token=ws_registry.revoke_token,
-        on_revoke_user_other_sessions=ws_registry.revoke_user_other_sessions,
-    )
     provider_service = ProviderService(resolved_settings, provider_repo, system_repo, vault)
     supervisor = ProcessSupervisor(resolved_settings, agent_repo, system_repo, event_bus=event_bus)
     ext_service = ExtensionService(
@@ -197,7 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     conversation_service = ConversationService(
         ConversationRepository(db), agent_repo, provider_service, system_repo
     )
-    approval_service = ApprovalService(system_repo, event_bus)
+    approval_service = ApprovalService(system_repo, event_bus, agent_repo)
     run_service = RunService(
         runs_repo,
         agent_repo,
@@ -243,6 +249,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         provider_repo,
         ext_repo,
     )
+    for definition, handler in get_system_tools(
+        system=system_service,
+        agents=agent_service,
+        core=agent_core_service,
+        runs=run_service,
+        providers=provider_service,
+        extensions=ext_service,
+        skills=skill_service,
+        schedules=schedule_service,
+        docs=DocSearch(),
+    ):
+        tool_registry.register(definition, handler)
+    system_agent_service = SystemAgentService(
+        agent_repo,
+        provider_repo,
+        agent_core_repo,
+        skill_repo,
+        system_repo,
+        agent_service,
+        run_service,
+    )
+    system_agent_service.sync()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -316,6 +344,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.conversation_service = conversation_service
     application.state.skill_service = skill_service
     application.state.system_service = system_service
+    application.state.system_agent_service = system_agent_service
 
     application.add_middleware(RequestContextMiddleware)
 
@@ -332,6 +361,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(providers_router, prefix="/api/v1")
+    application.include_router(control_router, prefix="/api/v1")
     application.include_router(agents_router, prefix="/api/v1")
     application.include_router(agent_setup_router, prefix="/api/v1")
     application.include_router(templates_router, prefix="/api/v1")

@@ -479,6 +479,10 @@ Adds separate chats per agent and moves existing messages and runs into one "Ear
 - `agent_templates`: own templates (`name` unique, `blueprint_json`).
 - `agent_schedules`: tasks on a schedule, with either `every_minutes` or `daily_at`, plus the next and last run. Deleted with their agent.
 
+## Migration `0009_system_agent.sql`
+
+Adds `agents.is_system` (0 or 1, default 0) and a unique index that allows one system agent. `AgentRepository.list_agents`, `get_counts`, and `list_started` leave it out. Its instructions, tools, and skill are written again at every start.
+
 ## Backup Before Updates
 
 When an existing database has pending migrations, startup first copies it to `backups/pre-update-<time>.db`. If the copy fails, startup stops and the database is unchanged. The copy appears with the other backups in Settings; restoring it applies the migrations again. These copies are never deleted automatically.

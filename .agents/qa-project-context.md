@@ -21,7 +21,8 @@ Last checked against the repository: 2026-12-24.
   5. An agent calls a tool during a run, inside its permissions and limits.
   6. An agent delegates a task to a teammate agent and uses the answer.
   7. Memory from earlier chats is found and used in a new run.
-  8. Upgrade an existing installation without losing data (migrations and backups).
+  8. An administrator turns on the Control Center and asks about the app; nobody else can reach it, and it changes nothing.
+  9. Upgrade an existing installation without losing data (migrations and backups).
 
 ---
 

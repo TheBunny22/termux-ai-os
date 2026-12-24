@@ -40,6 +40,7 @@ from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
 from app.security.redaction import redact_text
 from app.security.url_guard import validate_outbound_url
+from app.services.agent_access import SYSTEM_TOOL_NAMES, can_use_system_agent
 from app.services.principal import Principal
 from app.tools.constants import ALLOWED_STDIO_COMMANDS, SHELL_META
 from app.tools.executor import ToolExecutor
@@ -575,6 +576,7 @@ class ExtensionService:
         return [
             self._tool(r)
             for r in self._repo.list_tools(source_type=source_type, source_id=source_id)
+            if str(r["name"]) not in SYSTEM_TOOL_NAMES
         ]
 
     def update_tool(
@@ -628,6 +630,7 @@ class ExtensionService:
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,
             run_id=payload.run_id,
+            principal=principal,
         )
         return ToolInvocationResponse(
             tool_name=result.tool_name,
@@ -647,5 +650,10 @@ class ExtensionService:
         limit: int = 50,
     ) -> list[LogEntryResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        rows = self._system.query_logs(category="tool", agent_id=agent_id, limit=limit)
+        rows = self._system.query_logs(
+            category="tool",
+            agent_id=agent_id,
+            limit=limit,
+            include_system_agent=can_use_system_agent(principal),
+        )
         return [_log_entry_from_row(r) for r in rows]
