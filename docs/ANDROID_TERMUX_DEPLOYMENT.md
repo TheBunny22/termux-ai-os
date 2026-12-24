@@ -8,7 +8,7 @@
 
 - Android device running **Termux from F-Droid** (the Google Play build is deprecated and incompatible with current Python/OpenSSL packages).
 - Optional: **Termux:API** (F-Droid) for `termux-wake-lock` / `termux-wake-unlock`.
-- Development machine (PC/laptop) with Node.js 22.22+ or 24.15+ to build `frontend/dist/`. Node.js is **not** required on Android at runtime.
+- Development machine (PC/laptop) with Node.js 22.22+ or 24.15+ to build `frontend/dist/` for the first installation. Node.js is **not** required on Android at runtime; `upgrade.sh` installs it to build updates on the device, unless you use `--no-build`.
 
 ---
 
@@ -83,11 +83,14 @@ bash scripts/termux/stop.sh
 ### Safe Upgrades (Preserves User Data)
 
 ```bash
-# Copy updated source and newly built frontend/dist/, then:
+# Update the source (git pull, or copy it), then:
 bash scripts/termux/upgrade.sh
+
+# Or, if you built frontend/dist on another machine and copied it here:
+bash scripts/termux/upgrade.sh --no-build
 ```
 
-`upgrade.sh` takes a verified SQLite backup first, stops the server gracefully, refreshes runtime dependencies, and preserves `.env`, `db/`, `secrets/`, and `workspaces/`.
+`upgrade.sh` first builds the dashboard while the old version keeps running; if the build fails, nothing is stopped or replaced. It then takes a verified SQLite backup, stops the server gracefully, swaps in the new `frontend/dist/`, refreshes runtime dependencies, and preserves `.env`, `db/`, `secrets/`, and `workspaces/`.
 
 ---
 

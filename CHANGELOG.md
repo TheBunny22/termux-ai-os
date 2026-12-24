@@ -10,6 +10,7 @@
 ### Added
 - Approval before risky tools, token limits per run, per day, and for all agents, and a Schedules, Files, and Reuse section on each agent (`0008_templates_schedules.sql`).
 - Own templates, Copy, Export, and Import. Templates also bring tools, skills, plugins, MCP servers, and teammates.
+- `scripts/termux/upgrade.sh` builds the dashboard on the device. Use `--no-build` to keep a copied `frontend/dist`.
 - Every agent setting is on screen, both in Create Agent and on the agent page.
 - Web search provider and keys in Settings; variables for stdio MCP servers; global tool settings; a choice of rights for API tokens.
 
