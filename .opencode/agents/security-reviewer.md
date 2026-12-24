@@ -22,6 +22,11 @@ Inspect:
 - Sensitive information in logs.
 - Dependency and configuration risks.
 
+For security test coverage, read .agents/qa-project-context.md
+and .skills/qa-skills/skills/security-testing/SKILL.md, and
+follow AGENTS.md section 8. Use them for guidance only: do not
+run the commands or scans they describe.
+
 Do not modify files or execute commands.
 
 Prioritize findings by actual exploitability and impact.

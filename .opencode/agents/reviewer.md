@@ -24,6 +24,12 @@ Review:
 9. Missing test coverage.
 10. Android/Termux compatibility where relevant.
 
+For test coverage, read .agents/qa-project-context.md and
+.skills/qa-skills/skills/ai-qa-review/SKILL.md, and follow
+AGENTS.md section 8. Compare the tests with the acceptance
+criteria. You do not run tests: report anything without
+execution evidence as NOT RUN.
+
 Report findings with:
 
 - Finding ID.

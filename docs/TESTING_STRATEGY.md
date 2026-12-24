@@ -3,6 +3,8 @@
 > **Status:** Milestone M0 (Verification Baseline)  
 > **Mandate:** Enforces `AGENTS.md` Section 6 — meaningful tests, real execution of lint/type/test/build checks, and zero fabricated pass claims.
 
+> **Process:** How to choose, plan, and prove tests is in [QA_ENGINEERING.md](QA_ENGINEERING.md).
+
 ---
 
 ## 1. Testing Pyramid & Toolchain
@@ -11,7 +13,7 @@
 |-------|---------|----------|---------|
 | **Backend Unit** | `pytest`, `pytest-asyncio` | `backend/tests/unit/` | Pure domain logic, services, security primitives, adapters, IPC framing, state machine |
 | **Backend Integration** | `pytest` + `httpx.AsyncClient` + temp SQLite | `backend/tests/integration/` | REST/JSON-RPC parity, DB migrations, supervisor subprocess lifecycle, WS streaming, MCP/plugin flows |
-| **Security Tests** | `pytest` | `backend/tests/security/` | Auth bypass, RBAC matrix, CSRF, SSRF, path traversal, SQLi params, secret redaction, worker isolation, WS auth |
+| **Security Tests** | `pytest` | `backend/tests/unit/`, `backend/tests/integration/` | Auth bypass, RBAC matrix, CSRF, SSRF, path traversal, SQLi params, secret redaction, worker isolation, WS auth |
 | **Backend Static Checks** | `ruff` (lint/format), `mypy` (strict types) | `backend/` | Code quality, typing discipline |
 | **Frontend Unit / Component** | `Vitest`, React Testing Library, `jsdom` | `frontend/src/**/*.test.tsx` | All 4 UI states (`loading`, `empty`, `success`, `error`), forms, auth guards, WS client reconnect |
 | **Frontend Static & Build** | `eslint`, `tsc --noEmit`, `vite build` | `frontend/` | TypeScript strictness, lint rules, production bundle integrity |

@@ -6,6 +6,7 @@
 - **Agent skills (`0004_skills.sql`):** admins can review, approve, and assign `SKILL.md` instruction folders to agents. Agents see names and descriptions, and load full text on demand through the read-only `skill_load` tool. Added REST and JSON-RPC methods, a Skills page, and per-agent assignment. See `docs/AGENT_SKILLS.md`.
 - **Agent delegation:** agents granted the `agent_delegate` tool can give each other single tasks. See `docs/AGENT_TOOLS.md`.
 - **CI:** `.github/workflows/ci.yml` runs `scripts/dev/check.py` and `npm audit` on pull requests and pushes to `main`.
+- **QA standard:** testing rules for every task (`AGENTS.md` section 8), QA Skills v3.7.0 as a pinned submodule, project QA context, and an optional evidence runner. See `docs/QA_ENGINEERING.md`.
 
 ### Changed
 - `log_retention_days` now takes effect: activity logs older than the setting (default 14 days) are deleted at startup and daily. Audit logs are kept.
