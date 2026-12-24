@@ -290,7 +290,7 @@ export function LiveWorkflowCanvas({ agent, execState, liveStage }: LiveWorkflow
                     x={x + 53}
                     y="78"
                     textAnchor="middle"
-                    fill={stroke}
+                    fill={isDone || isCurr ? stroke : "var(--label-2)"}
                     fontSize="10"
                     fontWeight="500"
                   >

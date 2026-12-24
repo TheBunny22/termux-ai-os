@@ -69,6 +69,9 @@
   --accent-bg: rgba(0, 122, 255, 0.1);
 
   --bg-surface: #ffffff;
+  --bg-elevated: var(--fill-2);
+  --border-subtle: var(--separator);
+  --success-text: var(--ok-text);
   --label-secondary: rgba(60, 60, 67, 0.73);
 
   --ok-text: #146c2e;
@@ -187,7 +190,7 @@ body {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
   transition: grid-template-columns var(--duration-base) var(--ease-spring);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .app-shell-collapsed {
@@ -376,14 +379,12 @@ body {
   color: var(--label);
 }
 
-/* Main Area & Topbar */
+/* Main Area & Topbar. The document scrolls: a box here that is a scroll container but never
+ * overflows would swallow every swipe in current Chrome (overscroll-behavior: contain). */
 .main-area {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
 }
 
 .topbar {
@@ -906,6 +907,30 @@ body {
 
 .section-card {
   padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.card-heading {
+  margin: 0;
+  font-size: var(--text-headline);
+  line-height: 1.3;
+}
+
+.muted-copy {
+  margin: 0;
+  color: var(--label-2);
+}
+
+p.muted-copy {
+  font-size: var(--text-subhead);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.card-heading + .muted-copy {
+  margin-top: var(--space-1);
 }
 
 .settings-group {
@@ -1525,12 +1550,6 @@ body {
     line-height: 1.25;
   }
 
-  .grouped-card,
-  .kpi-card,
-  .form-card {
-    padding: var(--space-3);
-  }
-
   .section-header {
     padding: 0 var(--space-1);
   }
@@ -1798,6 +1817,15 @@ body {
 }
 
 @media (max-width: 520px) {
+  /* The tab bar and its More menu already reach every page; the title needs the room. */
+  .drawer-toggle {
+    display: none;
+  }
+
+  .topbar .topbar-headings h1 {
+    font-size: var(--text-headline);
+  }
+
   .kpi-grid {
     grid-template-columns: 1fr;
   }
@@ -1815,16 +1843,6 @@ body {
   .content h2,
   .content h3 {
     font-size: var(--text-headline-mobile);
-  }
-
-  .grouped-card,
-  .kpi-card,
-  .form-card {
-    padding: var(--space-2);
-  }
-
-  .form-stack {
-    gap: var(--space-2);
   }
 
   .input,
@@ -2331,6 +2349,7 @@ body {
 }
 
 .chat-details-grid {
+  width: 100%;
   max-width: 760px;
   margin: 0 auto;
   display: grid;
@@ -2913,7 +2932,7 @@ body {
   max-width: 100%;
   max-height: 460px;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   border: 0.5px solid var(--chat-border-subtle);
   border-radius: 10px;
@@ -2978,7 +2997,7 @@ body {
   overflow: auto;
   max-height: 460px;
   max-width: 100%;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   font-size: 0.8125rem;
   line-height: 1.52;
@@ -3615,7 +3634,7 @@ body {
   overflow: auto;
   max-width: 100%;
   max-height: 280px;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   background: var(--chat-code-bg);
 }
@@ -4058,6 +4077,76 @@ body {
   display: inline-block;
 }
 
+.mermaid-viewer {
+  min-width: 0;
+  overflow: hidden;
+  border: 0.5px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: var(--bg-cell);
+}
+
+.mermaid-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+.mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.mermaid-toolbar-left,
+.mermaid-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mermaid-label,
+.mermaid-zoom-pct {
+  font-size: var(--text-caption-1);
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.mermaid-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--fill-2);
+  color: var(--label);
+  cursor: pointer;
+}
+
+.mermaid-viewport {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: var(--space-4);
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.mermaid-stage {
+  flex-shrink: 0;
+  transform-origin: left center;
+}
+
 .wf-node {
   cursor: pointer;
 }
@@ -4068,7 +4157,7 @@ body {
 }
 
 .wf-node-detail {
-  padding: 10px 14px;
+  padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--separator);
 }
 
@@ -4146,7 +4235,7 @@ body {
   max-height: 50dvh;
   margin: 12px 0 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   font-size: 0.8125rem;
   line-height: 1.5;
   white-space: pre-wrap;

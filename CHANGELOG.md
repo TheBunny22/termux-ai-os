@@ -19,6 +19,9 @@
 - Tools and tokens of plugins and MCP servers survive a restart (`0007_stored_secrets.sql`), and servers built with the official MCP toolkits connect.
 - Tool names with dots are sent in a form every provider accepts.
 - Adding a tool in Workflows removed plugin and MCP permissions; Create Agent did not grant a tool's plugin; Pin in Memory failed; API tokens made in Settings could not start a run.
+- Pages did not scroll in current Chrome, on phones and desktop: the main area swallowed the gesture.
+- Cards have the same 16 px padding on every page and screen width. Card headings, helper text, and the workflow viewer had no styles at all.
+- Narrow phones no longer show a second menu button that cut off the page title; use More.
 - The chat could show "Queued" while a tool was waiting or running.
 
 ### Removed
