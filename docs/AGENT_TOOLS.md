@@ -33,6 +33,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 
 ## 3. Automatic Tool-Calling Loop (`RunService`)
 
+0. If the agent's `loop.ask_before` covers the tool's risk level, a person must approve each call first (`TOOL_NOT_APPROVED` when denied or unanswered).
 1. `RunService._allowed_tool_specs(agent_id)` intersects:
    - Explicit `agent_permissions` rows with `scope_type='tool'` and `allowed=1`
    - Globally enabled rows in `registered_tools` (`enabled=1`)
@@ -40,7 +41,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 2. Only those `ToolSpec`s are passed to the provider adapter (`GeminiAdapter` or `OpenAICompatibleAdapter`).
 3. If the model emits `tool_call` chunks, `RunService` executes each through `ToolExecutor.execute(..., actor_type="system", actor_id=agent_id, run_id=run_id)`.
 4. `ToolExecutor` emits `run.tool_call` and `run.tool_result` WS events, appends `event_logs` (`category="tool"`), and writes `audit_logs` (`tool.executed`, `tool.failed`, or `tool.denied`).
-5. `RunService` persists each result as a `role="tool"` row in `agent_messages`, feeds it back to the provider, and continues up to `agent.parameters.max_tool_steps` (default `6`, clamped `1..25`).
+5. `RunService` persists each result as a `role="tool"` row in `agent_messages`, feeds it back to the provider, and continues up to the agent's `loop.max_iterations` and `loop.max_tool_calls`.
 6. Cancellation is checked before and after every step and tool call.
 
 ## 4. Permission Enforcement & Input Validation
@@ -49,6 +50,15 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 - **Plugin & MCP double-gate:** Plugin tools additionally require the owning plugin to be enabled and assigned to the agent; MCP tools additionally require the owning server to be enabled and assigned.
 - **Schema checks:** `ToolExecutor._validate_args()` validates that arguments are a JSON object, all `required` top-level keys exist, and present properties match declared JSON Schema types (`string`, `integer`, `number`, `boolean`, `array`, `object`).
 - **Audit actor constraint:** Tool invocations performed by `RunService` record `actor_type="system"` with `actor_id=agent_id` to satisfy the SQLite `audit_logs` `CHECK` constraint.
+
+- **Names sent to providers:** providers accept only letters, digits, `_`, and `-`. `RunService` sends `workspace.write_file` in that form and maps the answer back.
+
+## MCP Servers
+
+- The client speaks standard MCP over stdio and Streamable HTTP (JSON or event-stream replies, session IDs, paged tool lists). Each operation opens its own short session.
+- Stdio programs are limited to `python`, `python3`, and `node`. Install the server first and give the path of its script; `npx` and `uvx` are not allowed.
+- Variables a stdio server needs, such as a token, are named on the MCP page. Their values are encrypted and passed to that server only.
+- After a restart of the backend, enabled plugins load again if their files are unchanged, and enabled MCP servers reconnect in the background with a few retries.
 
 ## 5. Agent Delegation
 
@@ -63,7 +73,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 - `PATCH /api/v1/tools/{tool_id}` — admin toggle `enabled`, `timeout_sec`, `max_output_bytes`
 - `GET /api/v1/tools/history` — query `event_logs` (`category="tool"`)
 - `POST /api/v1/agents/{agent_id}/tools/invoke` — manual operator tool invocation through `ToolExecutor`
-- UI: `AgentDetailsPage.tsx` displays dynamic tool toggles with `source_type · permission_scope · risk_level` (and `disabled` when globally disabled) plus a manual JSON tool runner.
+- UI: Plugins → All Tools turns a tool on or off for every agent and sets its time and output limits. `AgentDetailsPage.tsx` displays dynamic tool toggles with `source_type · permission_scope · risk_level` (and `disabled` when globally disabled) plus a manual JSON tool runner.
 
 ## Related Documentation
 

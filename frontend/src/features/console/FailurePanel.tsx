@@ -5,7 +5,6 @@ interface FailurePanelProps {
   errorCode: string | null;
   errorMessage: string;
   runId: string | null;
-  maxToolSteps?: number | null;
   canRetry: boolean;
   retrying?: boolean;
   onRetry: () => void;
@@ -18,12 +17,21 @@ interface FailureMeta {
   retryLabel: string;
 }
 
-function classifyFailure(code: string | null, maxToolSteps?: number | null): FailureMeta {
+function classifyFailure(code: string | null): FailureMeta {
   switch (code) {
     case "TOOL_STEP_LIMIT":
       return {
         title: "Tool step limit reached",
-        guidance: `The agent used its maximum tool execution budget${maxToolSteps ? ` (${maxToolSteps} steps)` : ""} before finishing. Try a narrower prompt or review tool failures in the activity timeline.`,
+        guidance:
+          "The agent reached Max Iterations or Max Tool Calls before finishing. Try a smaller task, or raise the limit in Agent Details under Agent Intelligence.",
+        showRetry: true,
+        retryLabel: "Retry run",
+      };
+    case "TOKEN_LIMIT":
+      return {
+        title: "Token limit reached",
+        guidance:
+          "The run stopped at a token limit. The agent's limits are in Agent Details; the limit for all agents is in Settings.",
         showRetry: true,
         retryLabel: "Retry run",
       };
@@ -66,7 +74,8 @@ function classifyFailure(code: string | null, maxToolSteps?: number | null): Fai
     case "RUN_TIMEOUT":
       return {
         title: "Agent run timed out",
-        guidance: "Execution exceeded the run timeout before completing.",
+        guidance: 
+          "The run took longer than its Run Time Limit. Raise it in Agent Details under Agent Intelligence.",
         showRetry: true,
         retryLabel: "Retry run",
       };
@@ -106,13 +115,12 @@ export function FailurePanel({
   errorCode,
   errorMessage,
   runId,
-  maxToolSteps,
   canRetry,
   retrying = false,
   onRetry,
 }: FailurePanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const meta = classifyFailure(errorCode, maxToolSteps);
+  const meta = classifyFailure(errorCode);
 
   return (
     <div className="chat-failure-card" role="alert">
@@ -158,7 +166,6 @@ export function FailurePanel({
         <div className="chat-failure-details mono">
           {runId ? <div>run_id: {runId}</div> : null}
           {errorCode ? <div>code: {errorCode}</div> : null}
-          {maxToolSteps ? <div>max_tool_steps: {maxToolSteps}</div> : null}
           <div className="chat-failure-raw">{errorMessage}</div>
         </div>
       ) : null}

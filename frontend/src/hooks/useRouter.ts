@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 export type RouteMatch =
   | { page: "overview" }
   | { page: "agents" }
-  | { page: "agent-new" }
+  | { page: "agent-new"; copyFrom?: string }
   | { page: "agent-details"; agentId: string }
   | { page: "agent-edit"; agentId: string }
   | { page: "providers" }
@@ -26,6 +26,9 @@ export function parseRoute(pathname: string): RouteMatch {
 
   const editMatch = clean.match(/^\/agents\/([^/]+)\/edit$/);
   if (editMatch?.[1]) return { page: "agent-edit", agentId: decodeURIComponent(editMatch[1]) };
+
+  const copyMatch = clean.match(/^\/agents\/([^/]+)\/copy$/);
+  if (copyMatch?.[1]) return { page: "agent-new", copyFrom: decodeURIComponent(copyMatch[1]) };
 
   const agentConsoleMatch = clean.match(/^\/agents\/([^/]+)\/console$/);
   if (agentConsoleMatch?.[1]) {

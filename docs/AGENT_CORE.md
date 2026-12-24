@@ -53,6 +53,8 @@ flowchart TD
 - **Finalization:** every run ends as `completed`, `failed`, or `cancelled`, including after an unexpected error or a cancel before it starts. Unexpected errors are logged and reported as `INTERNAL_ERROR` without internal details.
 - **Cancellation:** the cancel flag is polled every 0.25 s while streaming.
 - **Provider retries:** temporary failures are retried up to the agent's `max_retries` with backoff, only before any output arrives. Rejected credentials are never retried.
+- **Limits:** iterations, tool calls, time, and tokens come from one place, the agent's `loop` settings ([AGENT_CONFIGURATION.md](AGENT_CONFIGURATION.md)).
+- **Approval:** when `loop.ask_before` covers a tool's risk level, the run pauses in stage `waiting_approval` until a person answers. Open questions live in memory: a restart ends the run and its question.
 - **Skills:** see [AGENT_SKILLS.md](AGENT_SKILLS.md).
 
 ## Long Chats and the Context Window
@@ -62,6 +64,7 @@ Every prompt is built from these parts, and must fit `context_window - output re
 | Part | Limit | When it does not fit |
 |---|---|---|
 | System prompt, current message | none | never cut; `overflow_warning` is set |
+| Tool results kept for this run | `tool_reserve` | older turns make room, so tools have space from the start |
 | Matching memories | `memory_reserve`, `retrieval_limit` | the least relevant are dropped |
 | Chat summary | 6,000 characters | rewritten by the model to stay short |
 | Recent turns | `history_budget` | older turns move into the summary |
@@ -69,6 +72,7 @@ Every prompt is built from these parts, and must fit `context_window - output re
 
 - **Chats:** each agent can hold several (`agent_conversations`). They share long-term memory but not history. A run without a `conversation_id` continues the most recent chat. A delegated task always gets its own chat.
 - **Running summary:** when the unsummarized messages pass three quarters of `history_budget`, the agent's own model folds all but the newest third into the saved summary. This is one extra model call every several turns, made after the reply is delivered. If it fails, nothing is lost: the next run tries again, and the prompt lists the user's own messages from any turn that does not fit. Turning `auto_compact` off disables it. Set `context.summary_model` to use a cheaper model from the same provider. Each summary's model and token count, and any failure, appear in the agent's logs.
+- **Memory off:** the agent neither reads nor saves memories, and the memory tools are neither offered nor run. With `history_budget` 0 as well (the "No Memory" choice), each message is answered without earlier ones.
 - **Memories:** an unrelated message retrieves nothing, except pinned memories (importance 0.99 or more), which always lead. Each memory carries its time, and the model is told that the later one is current when two disagree. `memory_store` accepts `replaces` (a memory ID) to remove an outdated memory; pinned ones cannot be replaced.
 - **Credentials:** automatic storage and `memory_store` refuse text that contains a credential value. Mentioning the word "password" is fine.
 

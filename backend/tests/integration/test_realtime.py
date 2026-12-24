@@ -16,7 +16,7 @@ from app.events.bus import EventBus
 from app.main import create_app
 from app.providers.openai_adapter import OpenAIAdapter
 from app.security.passwords import hash_password
-from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN
+from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN, mark_started
 
 
 def _bootstrap_sync(client: TestClient) -> tuple[str, str]:
@@ -259,6 +259,7 @@ async def test_event_bus_streaming_run_and_error_handling(tmp_path: Path) -> Non
             },
         )
         agent_id = str(agent.json()["id"])
+        mark_started(app, agent_id)
         bus.subscribe(sub, [f"agent:{agent_id}"])
 
         run_resp = await client.post(

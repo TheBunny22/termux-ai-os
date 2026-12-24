@@ -41,6 +41,20 @@ def run_step(name: str, cmd: list[str], cwd: Path) -> bool:
     return ok
 
 
+def no_hidden_source() -> bool:
+    """Fail when .gitignore hides a source file: it works here and breaks every fresh clone."""
+    cmd = ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--"]
+    paths = ["frontend/src", "backend/app", "backend/tests", "scripts"]
+    found = subprocess.run(
+        [*cmd, *paths], cwd=ROOT, check=False, capture_output=True, text=True
+    )
+    hidden = [f for f in found.stdout.splitlines() if "__pycache__" not in f]
+    print("\n==> Source files hidden by .gitignore")
+    print("\n".join(hidden) or "none")
+    print(f"<== Source files hidden by .gitignore: {'FAIL' if hidden else 'PASS'}")
+    return not hidden
+
+
 def main() -> int:
     python = resolve_python()
     npm = resolve_npm()
@@ -56,7 +70,10 @@ def main() -> int:
         ("Frontend build", [npm, "run", "build"], FRONTEND),
     ]
 
-    results = [run_step(name, cmd, cwd) for name, cmd, cwd in steps]
+    results = [
+        no_hidden_source(),
+        *(run_step(name, cmd, cwd) for name, cmd, cwd in steps),
+    ]
     passed = sum(results)
     total = len(results)
     print(f"\nSummary: {passed}/{total} checks passed.")

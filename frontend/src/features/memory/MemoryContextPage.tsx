@@ -31,6 +31,7 @@ export function MemoryContextPage() {
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>("");
   const [config, setConfig] = useState<AgentIntelligenceConfig | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [summary, setSummary] = useState<MemorySummary | null>(null);
   const [loadingAgentData, setLoadingAgentData] = useState(false);
@@ -53,6 +54,7 @@ export function MemoryContextPage() {
         agentCoreApi.summarizeMemories(agentId),
       ]);
       setConfig(intel.config);
+      setProfileId(intel.profile_id);
       setMemories(memList);
       setSummary(memSummary);
     } catch (error) {
@@ -124,11 +126,16 @@ export function MemoryContextPage() {
 
   const handleSaveContextConfig = async (nextConfig: AgentIntelligenceConfig) => {
     if (!activeAgentId) return;
+    const before = config;
     setConfig(nextConfig);
     try {
-      await agentCoreApi.updateIntelligence(activeAgentId, { config: nextConfig });
+      await agentCoreApi.updateIntelligence(activeAgentId, {
+        profile_id: profileId,
+        config: nextConfig,
+      });
       notify("Context budget updated.");
     } catch (error) {
+      setConfig(before);
       notify(error instanceof Error ? error.message : "Could not save context config.", "error");
     }
   };
@@ -163,23 +170,22 @@ export function MemoryContextPage() {
 
   const ctx = config?.context;
   const totalCap = ctx?.context_window ?? 32000;
-  const sysTok = ctx?.system_reserve ?? 2000;
   const memTok = ctx?.memory_reserve ?? 2500;
   const histTok = ctx?.history_budget ?? 8000;
   const toolTok = ctx?.tool_reserve ?? 2000;
   const outTok = ctx?.max_output_tokens ?? 2048;
   const marginTok = ctx?.safety_margin ?? 1500;
-  const allocated = sysTok + memTok + histTok + toolTok + outTok + marginTok;
+  const allocated = memTok + histTok + toolTok + outTok + marginTok;
   const remaining = Math.max(0, totalCap - allocated);
   const tightBudget = allocated > totalCap * 0.9;
 
   const segments = [
-    { label: "System", tokens: sysTok, color: "#5e5ce6" },
     { label: "Memory", tokens: memTok, color: "#32ade6" },
     { label: "History", tokens: histTok, color: "#30d158" },
     { label: "Tools", tokens: toolTok, color: "#ff9f0a" },
     { label: "Output Reserve", tokens: outTok, color: "#bf5af2" },
-    { label: "Available", tokens: remaining, color: "var(--bg-elevated)" },
+    { label: "Safety Margin", tokens: marginTok, color: "#5e5ce6" },
+    { label: "Instructions & Free", tokens: remaining, color: "var(--bg-elevated)" },
   ];
 
   return (

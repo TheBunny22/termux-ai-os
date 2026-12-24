@@ -352,13 +352,8 @@ def test_migration_0002_preserves_existing_provider_and_agent_fk(tmp_path: Path)
         ("ag-1", ts, ts),
     )
 
-    assert apply_migrations(db, mig_dir) == [
-        "0002_opencode_custom_providers",
-        "0003_agent_core",
-        "0004_skills",
-        "0005_conversations",
-        "0006_memory_vectors",
-    ]
+    every = sorted(p.stem for p in mig_dir.glob("*.sql"))
+    assert apply_migrations(db, mig_dir) == every[1:]
     assert db.fetch_all("PRAGMA foreign_key_check;") == []
     prov = db.fetch_one("SELECT name, provider_type FROM provider_configs WHERE id = 'prov-g1';")
     assert prov is not None

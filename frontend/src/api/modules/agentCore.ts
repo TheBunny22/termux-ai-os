@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost, apiPut } from "../http";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "../http";
 
 export type MemoryTypeName = "working" | "short_term" | "long_term" | "episodic" | "semantic";
 
@@ -17,7 +17,6 @@ export interface AgentIntelligenceConfig {
   context: {
     context_window: number;
     max_output_tokens: number;
-    system_reserve: number;
     tool_reserve: number;
     memory_reserve: number;
     history_budget: number;
@@ -34,6 +33,9 @@ export interface AgentIntelligenceConfig {
     no_progress_threshold: number;
     timeout_sec: number;
     parallel_tools: boolean;
+    ask_before: "never" | "high" | "medium" | "all";
+    max_tokens_per_run: number;
+    max_tokens_per_day: number;
   };
   planning: {
     enabled: boolean;
@@ -202,7 +204,7 @@ export const agentCoreApi = {
     agentId: string,
     memoryId: string,
     payload: { content?: string; summary?: string; importance?: number },
-  ) => apiPut<MemoryEntry>(`/api/v1/agents/${agentId}/memory/${memoryId}`, payload),
+  ) => apiPatch<MemoryEntry>(`/api/v1/agents/${agentId}/memory/${memoryId}`, payload),
   searchMemories: (agentId: string, query: string, limit = 12) =>
     apiPost<MemoryEntry[]>(`/api/v1/agents/${agentId}/memory/search`, { query, limit }),
   summarizeMemories: (agentId: string) =>

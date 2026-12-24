@@ -51,7 +51,7 @@ describe("Phase 3 live-API frontend workflows & validation", () => {
       heartbeat_interval_sec: 10,
       max_concurrent_runs: 1,
       workspace_dir: "workspaces/agents/ag-1",
-      parameters: { temperature: 0.2, max_tokens: 1024, max_tool_steps: 6 },
+      parameters: { temperature: 0.2, max_tokens: 1024 },
       last_error: null,
       active_process: null,
       created_at: "2026-12-21T00:00:00.000Z",

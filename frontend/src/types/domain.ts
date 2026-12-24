@@ -47,7 +47,6 @@ export type AuditOutcome = "success" | "denied" | "failure";
 export interface AgentParameters {
   temperature: number;
   maxTokens: number;
-  maxToolSteps: number;
 }
 
 export interface AgentProcessSummary {
@@ -175,6 +174,7 @@ export interface McpServerInput {
   transport: "stdio" | "http";
   endpoint: string;
   args: string[];
+  envKeys: string[];
   timeoutSec: number;
 }
 
@@ -250,8 +250,11 @@ export interface BackupRecord {
 export interface RuntimeSettings {
   maxRunningAgents: number;
   logRetentionDays: number;
-  metricsIntervalSec: number;
   defaultRestartPolicy: RestartPolicy;
   sessionIdleMinutes: number;
-  allowNonLoopbackWarningAck: boolean;
+  /** All agents together, per day. 0 means no limit. */
+  dailyTokenLimit: number;
+  /** Empty: the value from the server's .env file. */
+  webSearchProvider: "" | "duckduckgo" | "tavily" | "brave" | "searxng";
+  webSearchBaseUrl: string;
 }

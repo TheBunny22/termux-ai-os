@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 *.key
 *.pem
 secrets/
@@ -45,6 +46,8 @@ data/
 logs/
 backups/
 workspaces/
+# App source may use these folder names too (features/logs/).
+!frontend/src/**/
 
 # IDE & OS
 .vscode/

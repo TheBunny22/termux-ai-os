@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from app.config import Settings
 from app.main import create_app
 from app.providers.base import StreamChunk, TokenUsage, ToolCallRequest
-from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN
+from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN, mark_started
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -79,7 +79,9 @@ async def _create_provider_and_agent(
         },
     )
     assert agent.status_code == 201
-    return pid, str(agent.json()["id"])
+    agent_id = str(agent.json()["id"])
+    mark_started(c._transport.app, agent_id)  # type: ignore[attr-defined]
+    return pid, agent_id
 
 
 async def test_run_sequenced_events_activity_persistence_and_retry(tmp_path: Path) -> None:

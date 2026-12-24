@@ -116,6 +116,23 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `GET` | `/agents/{agent_id}/processes` | `viewer+` | Process history (PID, exit codes, heartbeats, RSS/CPU) |
 | `GET` | `/agents/{agent_id}/logs` | `viewer+` | Agent-scoped structured logs (optional `run_id`, `category`, `limit`) |
 
+### 3.3.1 Templates, Import, Files, Schedules & Approvals
+| Method | Path | Auth | Token scope | Purpose |
+|--------|------|------|-------------|---------|
+| `GET` | `/agent-templates` | `viewer+` | `agents:read` | Built-in and own templates |
+| `POST` | `/agent-templates` | `operator+` | `agents:control` | Save an own template (`201`) |
+| `DELETE` | `/agent-templates/{template_id}` | `operator+` | `agents:control` | Delete an own template |
+| `GET` | `/agents/{agent_id}/export` | `viewer+` | `agents:read` | The agent's setup as JSON, without secrets |
+| `POST` | `/agents/import` | `operator+`; `admin` if it grants tools or skills | `agents:control` | Create an agent from a setup (`201`, with `warnings`) |
+| `GET` | `/agents/{agent_id}/files` | `viewer+` | `agents:read` | Files in the agent's folder |
+| `GET` / `PUT` / `DELETE` | `/agents/{agent_id}/files/content?path=` | `viewer+` / `operator+` | `agents:read` / `agents:control` | Download, upload (raw body, max 1 MB), delete |
+| `GET` / `POST` | `/agents/{agent_id}/schedules` | `viewer+` / `operator+` | `agents:read` / `runs:execute` | List, add (`every_minutes` 5–10080 or `daily_at` `HH:MM`; max 20) |
+| `PUT` / `DELETE` | `/agents/{agent_id}/schedules/{schedule_id}` | `operator+` | `runs:execute` | Change, delete |
+| `GET` | `/approvals` | `viewer+` | `agents:read` | Tool calls waiting for an answer |
+| `POST` | `/approvals/{approval_id}` | `operator+` | `approvals:decide` | Answer with `{ "approve": true }` or `false` |
+
+Templates, files, and schedules are REST only.
+
 ### 3.4 Runs & Interactive Console
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
@@ -123,7 +140,7 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `POST` | `/agents/{agent_id}/conversations` | `operator+` | Start a new chat (`201`); returns the latest chat if it is still empty |
 | `PATCH` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Rename a chat (`title`, 1 to 80 characters) |
 | `DELETE` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Permanently delete a chat with its messages and runs (`204`); `409` while a run is active in it. Saved memories stay |
-| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; optional `conversation_id`, else the most recent chat continues (`202 Accepted`) |
+| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; optional `conversation_id`, else the most recent chat continues (`202 Accepted`). `409` unless the agent is started; `429` or a failed run with `TOKEN_LIMIT` when a token limit is used up |
 | `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent (optional `conversation_id`) |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | `viewer+` | Run details, usage, status, error |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | `operator+` | Request cooperative cancellation |
@@ -192,6 +209,8 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `GET` | `/system/info` | `viewer+` | Safe non-secret runtime metadata (OS arch, uptime, Termux flag) |
 | `GET` | `/settings` | `viewer+` | Read typed operational settings |
 | `PATCH` | `/settings` | `admin` | Update validated operational settings |
+| `GET` | `/settings/secrets` | `viewer+` | Which search keys are saved (`tavily`, `brave`, `github`; masked hint only) |
+| `PUT` / `DELETE` | `/settings/secrets/{name}` | `admin` | Save (write-only) or delete a search key |
 | `POST` | `/system/backups` | `admin` | Trigger verified online SQLite backup |
 
 ### 3.9 Sample Request / Response (`POST /api/v1/agents`)
@@ -211,8 +230,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
   "max_concurrent_runs": 1,
   "parameters": {
     "temperature": 0.2,
-    "max_tokens": 1024,
-    "max_tool_steps": 6
+    "max_tokens": 1024
   }
 }
 ```
@@ -235,8 +253,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
   "workspace_dir": "workspaces/agents/b14a7f24-0f45-4c3f-a8fd-94a3ad39f209",
   "parameters": {
     "temperature": 0.2,
-    "max_tokens": 1024,
-    "max_tool_steps": 6
+    "max_tokens": 1024
   },
   "last_error": null,
   "active_process": null,
@@ -285,6 +302,8 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `agent` | `agent.list`, `agent.get`, `agent.processes.list`, `agent.messages.list` | `viewer` | `AgentService` / `RunService` |
 | `agent` | `agent.create`, `agent.update`, `agent.start`, `agent.stop`, `agent.restart` | `operator` | `AgentService` |
 | `agent` | `agent.delete`, `agent.disable`, `agent.enable`, `agent.permissions.update` | `admin` | `AgentService` |
+| `approval` | `approval.list` | `viewer` | `ApprovalService` |
+| `approval` | `approval.decide` | `operator` | `ApprovalService` |
 | `agent.conversation` | `agent.conversation.list` | `viewer` | `ConversationService` |
 | `agent.conversation` | `agent.conversation.create`, `agent.conversation.rename`, `agent.conversation.delete` | `operator` | `ConversationService` |
 | `agent.run` | `agent.run.list`, `agent.run.get` | `viewer` | `RunService` |
@@ -317,7 +336,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `POST /api/v1/mcp/servers/{id}/connect` | `admin` | Connect to an allowlisted stdio or SSRF-guarded HTTPS MCP server and sync tools. |
 | `POST /api/v1/mcp/servers/{id}/disconnect` | `admin` | Disable server and unregister its in-memory tool handlers. |
 | `POST /api/v1/mcp/servers/{id}/sync-tools` | `admin` | Re-sync MCP tool definitions into `registered_tools`. |
-| `PUT /api/v1/mcp/servers/{id}/secret` | `admin` | Store write-only AES-256-GCM-encrypted Bearer token for an HTTP MCP server. |
+| `PUT /api/v1/mcp/servers/{id}/secret` | `admin` | Store a write-only, AES-256-GCM-encrypted Bearer token (HTTP), or the value of one variable named in `env_key` (stdio). |
 | `DELETE /api/v1/mcp/servers/{id}/secret` | `admin` | Clear stored MCP Bearer token. |
 | `GET /api/v1/tools/history` | `viewer` | Query persisted `event_logs` tool execution history (`category="tool"`, optional `agent_id`, `limit`). |
 | `POST /api/v1/agents/{agent_id}/tools/invoke` | `operator` | Execute an approved builtin/plugin/MCP tool through `ToolExecutor` (default-deny tool + plugin/MCP assignment, timeout, output cap, redaction, WS events). |

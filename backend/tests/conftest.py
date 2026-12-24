@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.config import Settings
@@ -13,6 +14,11 @@ from app.main import create_app
 
 TEST_BOOTSTRAP_TOKEN = "test-bootstrap-token-123456"
 TEST_ADMIN_PASSWORD = "StrongTestPassword!2026"
+
+
+def mark_started(app: FastAPI, agent_id: str) -> None:
+    """Runs need a started agent, but not its helper process, so tests do not spawn one."""
+    app.state.supervisor._agents.set_states(agent_id, "running", "running")
 
 
 @pytest.fixture

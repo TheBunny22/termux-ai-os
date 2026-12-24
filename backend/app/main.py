@@ -17,7 +17,10 @@ from app.api.mcp import router as inbound_mcp_router
 from app.api.middleware import RequestContextMiddleware
 from app.api.rest.agent_core import profiles_router as execution_profiles_router
 from app.api.rest.agent_core import router as agent_core_router
+from app.api.rest.agent_setup import router as agent_setup_router
+from app.api.rest.agent_setup import templates_router
 from app.api.rest.agents import router as agents_router
+from app.api.rest.approvals import router as approvals_router
 from app.api.rest.auth import router as auth_router
 from app.api.rest.conversations import router as conversations_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
@@ -41,24 +44,32 @@ from app.db.repositories.conversations import ConversationRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
+from app.db.repositories.schedules import ScheduleRepository
 from app.db.repositories.skills import SkillRepository
 from app.db.repositories.system import SystemRepository
+from app.db.repositories.templates import TemplateRepository
 from app.events.bus import EventBus
 from app.logging_config import configure_logging
 from app.mcp.manager import McpManager
 from app.runtime.supervisor import ProcessSupervisor
 from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
+from app.security.secret_store import SecretStore
 from app.security.vault import SecretVault
 from app.services.agent_core_service import AgentCoreService
+from app.services.agent_files import AgentFileService
 from app.services.agent_service import AgentService
+from app.services.approvals import ApprovalService
 from app.services.auth_service import AuthService
+from app.services.blueprint_service import BlueprintService
 from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
 from app.services.memory_embedder import MemoryEmbedder
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.schedule_service import ScheduleService
+from app.services.search_settings import SearchSettings
 from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
 from app.tools.builtins.delegation import get_delegation_tools
@@ -70,6 +81,8 @@ from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
 logger = logging.getLogger("app.main")
+
+_PLUGIN_LOAD_WAIT_SEC = 15.0
 
 
 def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
@@ -135,8 +148,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     tool_registry = ToolRegistry(db)
     for definition, handler in get_builtin_tools():
         tool_registry.register(definition, handler)
-    for definition, handler in get_research_tools(resolved_settings):
-        tool_registry.register(definition, handler)
     tool_executor = ToolExecutor(
         resolved_settings,
         tool_registry,
@@ -145,7 +156,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         system_repo,
         event_bus=event_bus,
     )
-    mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, vault)
+    secret_store = SecretStore(db, vault)
+    search_settings = SearchSettings(resolved_settings, system_repo, secret_store)
+    for definition, handler in get_research_tools(resolved_settings, search_settings.current):
+        tool_registry.register(definition, handler)
+    mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, secret_store)
 
     health_service = HealthService(resolved_settings)
     auth_service = AuthService(
@@ -158,9 +173,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     provider_service = ProviderService(resolved_settings, provider_repo, system_repo, vault)
     supervisor = ProcessSupervisor(resolved_settings, agent_repo, system_repo, event_bus=event_bus)
-    agent_service = AgentService(
-        resolved_settings, agent_repo, provider_repo, system_repo, supervisor
-    )
     ext_service = ExtensionService(
         resolved_settings,
         ext_repo,
@@ -177,13 +189,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     for definition, handler in get_memory_tools(agent_core_service):
         tool_registry.register(definition, handler)
-    skill_service = SkillService(resolved_settings, SkillRepository(db), agent_repo, system_repo)
+    skill_repo = SkillRepository(db)
+    skill_service = SkillService(resolved_settings, skill_repo, agent_repo, system_repo)
     skill_service.sync()
     for definition, handler in get_skill_tools(skill_service):
         tool_registry.register(definition, handler)
     conversation_service = ConversationService(
         ConversationRepository(db), agent_repo, provider_service, system_repo
     )
+    approval_service = ApprovalService(system_repo, event_bus)
     run_service = RunService(
         runs_repo,
         agent_repo,
@@ -197,9 +211,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_executor=tool_executor,
         agent_core=agent_core_service,
         skills=skill_service,
+        approvals=approval_service,
     )
     for definition, handler in get_delegation_tools(run_service):
         tool_registry.register(definition, handler)
+    agent_service = AgentService(
+        resolved_settings,
+        agent_repo,
+        provider_repo,
+        system_repo,
+        supervisor,
+        run_service.cancel_agent_runs,
+    )
+    blueprint_service = BlueprintService(
+        TemplateRepository(db),
+        agent_repo,
+        provider_repo,
+        ext_repo,
+        skill_repo,
+        system_repo,
+        agent_service,
+        agent_core_service,
+        skill_service,
+    )
+    schedule_service = ScheduleService(ScheduleRepository(db), agent_repo, system_repo, run_service)
     system_service = SystemService(
         resolved_settings,
         db,
@@ -227,12 +262,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 flush=True,
             )
         run_service.reconcile_orphaned_runs()
+        # Plugins are ready before the first request, but a hanging one cannot block the start.
+        plugin_task = asyncio.create_task(asyncio.to_thread(ext_service.load_enabled_plugins))
+        await asyncio.wait({plugin_task}, timeout=_PLUGIN_LOAD_WAIT_SEC)
         await supervisor.start()
-        prune_task = asyncio.create_task(_prune_logs_daily(system_repo))
+        background = [
+            plugin_task,
+            asyncio.create_task(_prune_logs_daily(system_repo)),
+            asyncio.create_task(mcp_manager.reconnect_enabled()),
+            asyncio.create_task(schedule_service.run_forever()),
+        ]
         try:
             yield
         finally:
-            prune_task.cancel()
+            for task in background:
+                task.cancel()
             await run_service.shutdown()
             await supervisor.shutdown()
 
@@ -261,6 +305,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.agent_core_service = agent_core_service
     application.state.extension_service = ext_service
     application.state.run_service = run_service
+    application.state.blueprint_service = blueprint_service
+    application.state.agent_file_service = AgentFileService(
+        resolved_settings, agent_repo, system_repo
+    )
+    application.state.schedule_service = schedule_service
+    application.state.secret_store = secret_store
+    application.state.search_settings = search_settings
+    application.state.approval_service = approval_service
     application.state.conversation_service = conversation_service
     application.state.skill_service = skill_service
     application.state.system_service = system_service
@@ -281,9 +333,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(providers_router, prefix="/api/v1")
     application.include_router(agents_router, prefix="/api/v1")
+    application.include_router(agent_setup_router, prefix="/api/v1")
+    application.include_router(templates_router, prefix="/api/v1")
     application.include_router(execution_profiles_router, prefix="/api/v1")
     application.include_router(agent_core_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
+    application.include_router(approvals_router, prefix="/api/v1")
     application.include_router(conversations_router, prefix="/api/v1")
     application.include_router(skills_router, prefix="/api/v1")
     application.include_router(agent_skills_router, prefix="/api/v1")

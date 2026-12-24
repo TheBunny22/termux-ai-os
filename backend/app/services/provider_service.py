@@ -22,6 +22,7 @@ from app.providers.base import (
     ProviderAdapter,
     StreamChunk,
     ToolSpec,
+    with_wire_names,
 )
 from app.providers.custom_adapter import build_custom_adapter, sanitize_custom_headers
 from app.providers.opencode_adapter import OpenCodeAdapter
@@ -619,6 +620,7 @@ class ProviderService:
             timeout_sec=max(1.0, min(300.0, timeout_sec)),
             tools=tools or None,
         )
+        req, our_names = with_wire_names(req)
         attempt = 0
         while True:
             produced = False
@@ -634,6 +636,10 @@ class ProviderService:
                     retry = True
                     continue
                 produced = True
+                if chunk.tool_call is not None:
+                    name = our_names.get(chunk.tool_call.name, chunk.tool_call.name)
+                    call = chunk.tool_call.model_copy(update={"name": name})
+                    chunk = chunk.model_copy(update={"tool_call": call})
                 yield chunk
             if not retry:
                 return

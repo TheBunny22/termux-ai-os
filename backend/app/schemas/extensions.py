@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.domain.enums import McpStatus, McpTransport, PluginStatus, ToolRiskLevel, ToolSourceType
+
+
+def _check_env_key(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value):
+        raise ValueError("Use letters, digits, and _ in a variable name.")
+    if value.upper().startswith("TERMUX_AI_OS_"):
+        raise ValueError("The app's own settings cannot be passed to an MCP server.")
+    return value
+
+
+EnvKey = Annotated[str, AfterValidator(_check_env_key)]
 
 
 class PluginResponse(BaseModel):
@@ -29,7 +41,7 @@ class McpServerCreateRequest(BaseModel):
     transport: McpTransport
     endpoint: str = Field(min_length=1, max_length=512)
     args: list[str] = Field(default_factory=list, max_length=32)
-    env_keys: list[str] = Field(default_factory=list, max_length=32)
+    env_keys: list[EnvKey] = Field(default_factory=list, max_length=32)
     timeout_sec: int = Field(default=30, ge=1, le=300)
 
 
@@ -37,7 +49,7 @@ class McpServerUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=100)
     endpoint: str | None = Field(default=None, min_length=1, max_length=512)
     args: list[str] | None = Field(default=None, max_length=32)
-    env_keys: list[str] | None = Field(default=None, max_length=32)
+    env_keys: list[EnvKey] | None = Field(default=None, max_length=32)
     timeout_sec: int | None = Field(default=None, ge=1, le=300)
 
 
@@ -48,6 +60,8 @@ class McpServerResponse(BaseModel):
     endpoint: str
     args: list[str]
     env_keys: list[str]
+    # Masked hints of the saved secrets: "token" and one entry per variable name.
+    secrets: dict[str, str] = Field(default_factory=dict)
     working_dir: str | None = None
     timeout_sec: int
     enabled: bool
@@ -68,6 +82,8 @@ class RegisteredToolResponse(BaseModel):
     permission_scope: str
     risk_level: ToolRiskLevel
     enabled: bool
+    # False while the owning plugin is not loaded or its MCP server is not connected.
+    available: bool
     timeout_sec: int
     max_output_bytes: int
     updated_at: str
@@ -78,7 +94,9 @@ class PluginRegisterRequest(BaseModel):
 
 
 class McpSecretWriteRequest(BaseModel):
-    token: str = Field(min_length=1, max_length=2048)
+    token: str = Field(min_length=1, max_length=8192)
+    # Set for a stdio server: the variable that carries the value.
+    env_key: EnvKey | None = None
 
 
 class McpSecretStatusResponse(BaseModel):

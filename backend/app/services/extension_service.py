@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from app.config import Settings
 from app.db.repositories.extensions import ExtensionRepository
@@ -18,7 +20,7 @@ from app.domain.enums import (
     ToolSourceType,
     UserRole,
 )
-from app.domain.errors import AppError, conflict, not_found, policy_denied
+from app.domain.errors import AppError, conflict, not_found, policy_denied, validation_error
 from app.mcp.manager import McpManager
 from app.plugins.loader import inspect_plugin_dir, load_approved_plugin
 from app.schemas.extensions import (
@@ -61,7 +63,7 @@ def _plugin_from_row(row: sqlite3.Row) -> PluginResponse:
     )
 
 
-def _mcp_from_row(row: sqlite3.Row) -> McpServerResponse:
+def _mcp_from_row(row: sqlite3.Row, secrets: dict[str, str]) -> McpServerResponse:
     return McpServerResponse(
         id=str(row["id"]),
         name=str(row["name"]),
@@ -69,6 +71,7 @@ def _mcp_from_row(row: sqlite3.Row) -> McpServerResponse:
         endpoint=str(row["endpoint"]),
         args=list(json.loads(str(row["args_json"]))),
         env_keys=list(json.loads(str(row["env_keys_json"]))),
+        secrets=secrets,
         working_dir=str(row["working_dir"]) if row["working_dir"] else None,
         timeout_sec=int(row["timeout_sec"]),
         enabled=bool(row["enabled"]),
@@ -80,7 +83,7 @@ def _mcp_from_row(row: sqlite3.Row) -> McpServerResponse:
     )
 
 
-def _tool_from_row(row: sqlite3.Row) -> RegisteredToolResponse:
+def _tool_from_row(row: sqlite3.Row, available: bool) -> RegisteredToolResponse:
     return RegisteredToolResponse(
         id=str(row["id"]),
         source_type=ToolSourceType(str(row["source_type"])),
@@ -91,6 +94,7 @@ def _tool_from_row(row: sqlite3.Row) -> RegisteredToolResponse:
         permission_scope=str(row["permission_scope"]),
         risk_level=ToolRiskLevel(str(row["risk_level"])),
         enabled=bool(row["enabled"]),
+        available=available,
         timeout_sec=int(row["timeout_sec"]),
         max_output_bytes=int(row["max_output_bytes"]),
         updated_at=str(row["updated_at"]),
@@ -127,6 +131,12 @@ class ExtensionService:
         self._tool_registry = tool_registry
         self._tool_executor = tool_executor
         self._mcp_manager = mcp_manager
+
+    def _mcp(self, row: sqlite3.Row) -> McpServerResponse:
+        return _mcp_from_row(row, self._mcp_manager.secret_hints(str(row["id"])))
+
+    def _tool(self, row: sqlite3.Row) -> RegisteredToolResponse:
+        return _tool_from_row(row, self._tool_registry.get_handler(str(row["name"])) is not None)
 
     def _validate_mcp_target(self, transport: McpTransport, endpoint: str, args: list[str]) -> str:
         cleaned = endpoint.strip()
@@ -227,10 +237,28 @@ class ExtensionService:
         )
         return self.list_plugins(principal)
 
+    def load_enabled_plugins(self) -> None:
+        """Load the plugins that were enabled before the app stopped."""
+        for row in self._repo.list_plugins():
+            if row["enabled"]:
+                # A failed plugin shows its error on its own row and does not stop the others.
+                with contextlib.suppress(AppError):
+                    self._load_plugin_row(None, row, "plugin.restored")
+
     def _load_plugin_row(
-        self, principal: Principal, row: sqlite3.Row, action: str
+        self, principal: Principal | None, row: sqlite3.Row, action: str
     ) -> PluginResponse:
         plugin_id = str(row["id"])
+        actor: dict[str, Any] = {
+            "actor_type": principal.audit_actor_type if principal else "system",
+            "actor_id": principal.user_id if principal else None,
+            "request_id": principal.request_id if principal else None,
+            "ip_address": principal.ip_address if principal else None,
+        }
+        # Off until it has loaded: a plugin that takes the app down is not tried at every start.
+        self._repo.set_plugin_state(
+            plugin_id, False, PluginStatus.ERROR.value, last_error="Loading did not finish."
+        )
         try:
             tool_count = load_approved_plugin(
                 plugin_id=plugin_id,
@@ -239,7 +267,7 @@ class ExtensionService:
                 expected_hash=str(row["integrity_hash"]),
                 tool_registry=self._tool_registry,
             )
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             self._tool_registry.unregister_by_source(ToolSourceType.PLUGIN.value, plugin_id)
             err_msg = redact_text(exc.message if isinstance(exc, AppError) else str(exc))[:300]
             self._repo.set_plugin_state(
@@ -249,17 +277,14 @@ class ExtensionService:
                 last_error=err_msg,
             )
             self._system.append_audit(
-                actor_type=principal.audit_actor_type,
-                actor_id=principal.user_id,
                 action="plugin.load_failed",
                 target_type="plugin",
                 target_id=plugin_id,
                 outcome="denied"
                 if isinstance(exc, AppError) and exc.code == "POLICY_DENIED"
                 else "failure",
-                request_id=principal.request_id,
-                ip_address=principal.ip_address,
                 metadata={"reason": err_msg},
+                **actor,
             )
             if isinstance(exc, AppError):
                 raise
@@ -273,15 +298,12 @@ class ExtensionService:
         )
         assert updated is not None
         self._system.append_audit(
-            actor_type=principal.audit_actor_type,
-            actor_id=principal.user_id,
             action=action,
             target_type="plugin",
             target_id=plugin_id,
             outcome="success",
-            request_id=principal.request_id,
-            ip_address=principal.ip_address,
             metadata={"tools_loaded": tool_count},
+            **actor,
         )
         return _plugin_from_row(updated)
 
@@ -345,14 +367,14 @@ class ExtensionService:
     # --- MCP Servers ---
     def list_mcp_servers(self, principal: Principal) -> list[McpServerResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        return [_mcp_from_row(r) for r in self._repo.list_mcp_servers()]
+        return [self._mcp(r) for r in self._repo.list_mcp_servers()]
 
     def get_mcp_server(self, principal: Principal, server_id: str) -> McpServerResponse:
         require_role(principal.role, UserRole.VIEWER)
         row = self._repo.get_mcp_server(server_id)
         if not row:
             raise not_found("MCP server not found.")
-        return _mcp_from_row(row)
+        return self._mcp(row)
 
     def create_mcp_server(
         self,
@@ -371,7 +393,7 @@ class ExtensionService:
             env_keys=payload.env_keys,
             timeout_sec=payload.timeout_sec,
         )
-        server = _mcp_from_row(row)
+        server = self._mcp(row)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,
@@ -437,11 +459,11 @@ class ExtensionService:
             request_id=principal.request_id,
             ip_address=principal.ip_address,
         )
-        return _mcp_from_row(row)
+        return self._mcp(row)
 
     def delete_mcp_server(self, principal: Principal, server_id: str) -> None:
         require_role(principal.role, UserRole.ADMIN)
-        self._mcp_manager.clear_server_token(server_id)
+        self._mcp_manager.clear_secrets(server_id)
         self._tool_registry.unregister_by_source(ToolSourceType.MCP.value, server_id)
         if not self._repo.delete_mcp_server(server_id):
             raise not_found("MCP server not found.")
@@ -461,11 +483,20 @@ class ExtensionService:
         principal: Principal,
         server_id: str,
         token: str,
+        env_key: str | None = None,
     ) -> McpSecretStatusResponse:
         require_role(principal.role, UserRole.ADMIN)
-        if not self._repo.get_mcp_server(server_id):
+        row = self._repo.get_mcp_server(server_id)
+        if not row:
             raise not_found("MCP server not found.")
-        hint = self._mcp_manager.store_server_token(server_id, token.strip())
+        is_stdio = str(row["transport"]) == McpTransport.STDIO.value
+        if is_stdio and env_key not in json.loads(str(row["env_keys_json"])):
+            raise validation_error("Choose one of the variables listed for this server.")
+        if not is_stdio and env_key:
+            raise validation_error("An HTTP server takes a token, not a variable.")
+        if not token.strip():
+            raise validation_error("Enter a value.")
+        hint = self._mcp_manager.store_secret(server_id, token.strip(), env_key)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,
@@ -482,7 +513,7 @@ class ExtensionService:
         require_role(principal.role, UserRole.ADMIN)
         if not self._repo.get_mcp_server(server_id):
             raise not_found("MCP server not found.")
-        self._mcp_manager.clear_server_token(server_id)
+        self._mcp_manager.clear_secrets(server_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,
@@ -510,7 +541,7 @@ class ExtensionService:
             ip_address=principal.ip_address,
             metadata={"synced_tools": len(synced)},
         )
-        return McpSyncResponse(server=_mcp_from_row(row), synced_tools=synced)
+        return McpSyncResponse(server=self._mcp(row), synced_tools=synced)
 
     def disconnect_mcp_server(self, principal: Principal, server_id: str) -> McpServerResponse:
         require_role(principal.role, UserRole.ADMIN)
@@ -527,7 +558,7 @@ class ExtensionService:
             request_id=principal.request_id,
             ip_address=principal.ip_address,
         )
-        return _mcp_from_row(row)
+        return self._mcp(row)
 
     async def sync_mcp_tools(self, principal: Principal, server_id: str) -> McpSyncResponse:
         return await self.connect_mcp_server(principal, server_id)
@@ -542,7 +573,7 @@ class ExtensionService:
     ) -> list[RegisteredToolResponse]:
         require_role(principal.role, UserRole.VIEWER)
         return [
-            _tool_from_row(r)
+            self._tool(r)
             for r in self._repo.list_tools(source_type=source_type, source_id=source_id)
         ]
 
@@ -581,7 +612,7 @@ class ExtensionService:
             request_id=principal.request_id,
             ip_address=principal.ip_address,
         )
-        return _tool_from_row(row)
+        return self._tool(row)
 
     async def invoke_agent_tool(
         self,

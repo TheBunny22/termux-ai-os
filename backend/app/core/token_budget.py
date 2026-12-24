@@ -226,8 +226,9 @@ class TokenBudgetManager:
         memory_tokens = estimate_tokens(memory_text)
 
         room = max(0, input_limit - system_tokens - memory_tokens - user_tokens)
+        for_results = min(config.tool_reserve, room // 2) if tools else 0
         summary_text = saved_summary.strip()
-        remaining = min(config.history_budget, room - estimate_tokens(summary_text))
+        remaining = min(config.history_budget, room - for_results - estimate_tokens(summary_text))
 
         # Keep whole turns, newest first, and stop at the first one that does not fit: a gap in
         # the middle would leave answers without their questions.

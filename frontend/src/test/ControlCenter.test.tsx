@@ -7,6 +7,7 @@ import { WorkforceOffice } from "../features/overview/WorkforceOffice";
 import { WorkflowsPage } from "../features/workflows/WorkflowsPage";
 import { LiveWorkflowCanvas } from "../features/workflows/LiveWorkflowCanvas";
 import { parseRoute } from "../hooks/useRouter";
+import { assistantTemplate } from "./fixtures";
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -119,7 +120,7 @@ describe("AI Agent Control Center UI", () => {
               heartbeat_interval_sec: 10,
               max_concurrent_runs: 1,
               workspace_dir: "ws",
-              parameters: { temperature: 0.2, max_tokens: 1024, max_tool_steps: 6 },
+              parameters: { temperature: 0.2, max_tokens: 1024 },
               last_error: null,
               active_process: null,
               created_at: "2026-12-21T00:00:00Z",
@@ -148,7 +149,6 @@ describe("AI Agent Control Center UI", () => {
               context: {
                 context_window: 32000,
                 max_output_tokens: 2048,
-                system_reserve: 2000,
                 tool_reserve: 2000,
                 memory_reserve: 2500,
                 history_budget: 8000,
@@ -165,6 +165,9 @@ describe("AI Agent Control Center UI", () => {
                 no_progress_threshold: 2,
                 timeout_sec: 120,
                 parallel_tools: false,
+      ask_before: "never",
+      max_tokens_per_run: 0,
+      max_tokens_per_day: 0,
               },
               planning: { enabled: true, max_steps: 6 },
             },
@@ -245,6 +248,10 @@ describe("AI Agent Control Center UI", () => {
           ]),
         );
       }
+      if (url.endsWith("/api/v1/agent-templates")) {
+        return Promise.resolve(jsonResponse([assistantTemplate]));
+      }
+      if (url.endsWith("/api/v1/skills")) return Promise.resolve(jsonResponse([]));
       if (url.endsWith("/api/v1/execution-profiles")) {
         return Promise.resolve(jsonResponse([]));
       }
@@ -281,7 +288,7 @@ describe("AI Agent Control Center UI", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Next Step" }));
     await waitFor(() => {
-      expect(screen.getByText("3. Assign Tools (Safe Least-Privilege)")).toBeInTheDocument();
+      expect(screen.getByText("3. Tools & Skills")).toBeInTheDocument();
       expect(screen.getByText("web_search")).toBeInTheDocument();
     });
   });
@@ -356,6 +363,9 @@ describe("AI Agent Control Center UI", () => {
             },
           ]),
         );
+      }
+      if (url.endsWith("/api/v1/agents/a1/permissions") && init?.method !== "PUT") {
+        return Promise.resolve(jsonResponse([]));
       }
       if (url.endsWith("/api/v1/agents/a1/permissions") && init?.method === "PUT") {
         savedPerms = JSON.parse(String(init.body || "[]")) as unknown[];

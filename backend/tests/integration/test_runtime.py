@@ -224,3 +224,80 @@ async def test_concurrent_isolation_capacity_and_orphan_reconciliation(tmp_path:
         assert str(p2_after["pid"]) == str(p2_before["pid"])
     finally:
         await supervisor.shutdown()
+
+
+async def test_started_agents_return_after_a_server_restart(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None, env="test", data_dir=tmp_path / "data", serve_frontend=False
+    )
+    db = Database(settings.db_path)
+    apply_migrations(db)
+    agents = AgentRepository(db)
+    system = SystemRepository(db)
+    back = _make_agent(agents, settings, "comes-back")
+    crashed = _make_agent(agents, settings, "was-killed")
+    manual = _make_agent(agents, settings, "manual", restart_policy="never")
+    stopped = _make_agent(agents, settings, "stopped-by-user")
+
+    first = ProcessSupervisor(settings, agents, system)
+    for agent_id in (back, manual, stopped):
+        await first.start_agent(agent_id)
+    await first.stop_agent(stopped)
+    await first.shutdown()
+    # Android killed the whole app while this one was running.
+    agents.create_process(process_id="stale", agent_id=crashed, restart_attempt=0)
+    agents.update_process_started("stale", pid=999999, status="running")
+    agents.set_states(crashed, "running", "running")
+
+    def states() -> dict[str, tuple[str, str]]:
+        return {
+            str(r["slug"]): (str(r["lifecycle_state"]), str(r["desired_state"]))
+            for r in agents.list_agents()
+        }
+
+    second = ProcessSupervisor(settings, agents, system, monitor_interval_sec=0.05)
+    await second.start()
+    try:
+        for _ in range(100):
+            if states()["was-killed"][0] == states()["comes-back"][0] == "running":
+                break
+            await asyncio.sleep(0.05)
+        assert states() == {
+            "comes-back": ("running", "running"),
+            "was-killed": ("running", "running"),
+            "manual": ("stopped", "stopped"),
+            "stopped-by-user": ("stopped", "stopped"),
+        }
+    finally:
+        await second.shutdown()
+
+
+async def test_losing_the_helper_process_reports_an_error_but_keeps_the_agent_on(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        _env_file=None, env="test", data_dir=tmp_path / "data", serve_frontend=False
+    )
+    db = Database(settings.db_path)
+    apply_migrations(db)
+    agents = AgentRepository(db)
+    agent_id = _make_agent(agents, settings, "fragile", max_restarts=0)
+    supervisor = ProcessSupervisor(
+        settings, agents, SystemRepository(db), monitor_interval_sec=0.05
+    )
+    await supervisor.start()
+    try:
+        await supervisor.start_agent(agent_id)
+        proc = agents.get_active_process(agent_id)
+        assert proc is not None
+        os.kill(int(proc["pid"]), signal.SIGTERM)
+        for _ in range(100):
+            row = agents.get_agent(agent_id)
+            assert row is not None
+            if row["lifecycle_state"] == "error":
+                break
+            await asyncio.sleep(0.05)
+        assert (row["lifecycle_state"], row["desired_state"]) == ("error", "running")
+        assert "Max restarts" in str(row["last_error"])
+    finally:
+        await supervisor.shutdown()

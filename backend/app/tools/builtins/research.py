@@ -10,6 +10,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from collections import deque
+from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
@@ -325,6 +326,7 @@ def _parse_arxiv_feed(xml_bytes: bytes, limit: int) -> list[dict[str, Any]]:
 
 def get_research_tools(
     settings: Settings,
+    live: Callable[[], Settings] | None = None,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[tuple[ToolDefinition, ToolHandler]]:
@@ -332,12 +334,16 @@ def get_research_tools(
     limiter = _AgentRateLimiter(settings.web_search_rate_limit_per_min)
     default_timeout = settings.web_search_timeout_sec
     skip_dns = transport is not None
-    extra_secrets = tuple(s for s in (settings.web_search_api_key, settings.github_token) if s)
+    # Read again for every call: keys and provider can change in the app's settings.
+    current = live or (lambda: settings)
 
     def _safe_err(msg: str) -> str:
-        return redact_text(msg, extra_secrets=extra_secrets)[:300]
+        cfg = current()
+        keys = tuple(s for s in (cfg.web_search_api_key, cfg.github_token) if s)
+        return redact_text(msg, extra_secrets=keys)[:300]
 
     async def _web_search(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[str, Any]:
+        cfg = current()
         limiter.check(ctx.agent_id)
         query = str(args.get("query", "")).strip()
         if not query or len(query) > 400:
@@ -347,11 +353,11 @@ def get_research_tools(
         if recency is not None and recency not in _RECENCY_DDG:
             raise ValueError("Invalid recency filter; use one of: day, week, month, year.")
 
-        provider = settings.web_search_provider
+        provider = cfg.web_search_provider
         timeout = min(default_timeout, ctx.timeout_sec)
 
         if provider == "tavily":
-            if not settings.web_search_api_key:
+            if not cfg.web_search_api_key:
                 raise ValueError(
                     "WEB_SEARCH_PROVIDER=tavily requires TERMUX_AI_OS_WEB_SEARCH_API_KEY."
                 )
@@ -375,7 +381,7 @@ def get_research_tools(
                 resp = await client.post(
                     url,
                     headers={
-                        "Authorization": f"Bearer {settings.web_search_api_key}",
+                        "Authorization": f"Bearer {cfg.web_search_api_key}",
                         "User-Agent": _USER_AGENT,
                     },
                     json=payload,
@@ -398,7 +404,7 @@ def get_research_tools(
             return _wrap_untrusted({"provider": "tavily", "query": query, "results": results})
 
         if provider == "brave":
-            if not settings.web_search_api_key:
+            if not cfg.web_search_api_key:
                 raise ValueError(
                     "WEB_SEARCH_PROVIDER=brave requires TERMUX_AI_OS_WEB_SEARCH_API_KEY."
                 )
@@ -411,7 +417,7 @@ def get_research_tools(
                 max_bytes=_MAX_FETCH_BYTES,
                 headers={
                     "Accept": "application/json",
-                    "X-Subscription-Token": settings.web_search_api_key,
+                    "X-Subscription-Token": cfg.web_search_api_key,
                 },
                 params=params,
                 allow_private=settings.allow_private_urls,
@@ -439,11 +445,11 @@ def get_research_tools(
             return _wrap_untrusted({"provider": "brave", "query": query, "results": results})
 
         if provider == "searxng":
-            if not settings.web_search_base_url:
+            if not cfg.web_search_base_url:
                 raise ValueError(
                     "WEB_SEARCH_PROVIDER=searxng requires TERMUX_AI_OS_WEB_SEARCH_BASE_URL."
                 )
-            endpoint = f"{settings.web_search_base_url.rstrip('/')}/search"
+            endpoint = f"{cfg.web_search_base_url.rstrip('/')}/search"
             params = {"q": query, "format": "json"}
             if recency:
                 params["time_range"] = recency
@@ -610,13 +616,14 @@ def get_research_tools(
         return _wrap_untrusted({"source": "arxiv", "query": query, "results": papers})
 
     async def _github_search(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[str, Any]:
+        cfg = current()
         limiter.check(ctx.agent_id)
         mode = str(args.get("mode", "repositories")).strip().lower()
         max_results = _clamp_int(args.get("max_results", 5), 5, 1, _MAX_RESULTS)
         timeout = min(default_timeout, ctx.timeout_sec)
         headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
-        if settings.github_token:
-            headers["Authorization"] = f"Bearer {settings.github_token}"
+        if cfg.github_token:
+            headers["Authorization"] = f"Bearer {cfg.github_token}"
 
         import json as _json
 

@@ -38,8 +38,9 @@ async function request<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
+  const isFile = body instanceof Blob;
   if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
+    headers["Content-Type"] = isFile ? "application/octet-stream" : "application/json";
   }
   if (method !== "GET") {
     const csrf = memoryCsrfToken ?? readCsrfCookie();
@@ -52,7 +53,7 @@ async function request<T>(
     method,
     headers,
     credentials: "same-origin",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: isFile ? body : body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   });
 
@@ -76,6 +77,11 @@ async function request<T>(
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+/** Address of a file the browser downloads itself, with the session cookie. */
+export function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
 }
 
 export function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {

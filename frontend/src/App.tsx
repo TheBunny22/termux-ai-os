@@ -41,7 +41,7 @@ function getHeaderMeta(route: RouteMatch): {
     case "agent-new":
       return {
         title: "Create Agent",
-        subtitle: "Store model adapter, instructions, and supervision policy in SQLite",
+        subtitle: "Start from a template, a copy, or a file, and review every setting",
         activeNavId: "agents",
       };
     case "agent-details":
@@ -139,7 +139,13 @@ function AuthenticatedApp() {
       >
         {route.page === "overview" ? <OverviewPage onNavigate={navigate} /> : null}
         {route.page === "agents" ? <AgentsPage onNavigate={navigate} /> : null}
-        {route.page === "agent-new" ? <AgentWizardPage onNavigate={navigate} /> : null}
+        {route.page === "agent-new" ? (
+          <AgentWizardPage
+            key={route.copyFrom ?? "new"}
+            copyFrom={route.copyFrom}
+            onNavigate={navigate}
+          />
+        ) : null}
         {route.page === "agent-details" ? (
           <AgentDetailsPage agentId={route.agentId} onNavigate={navigate} />
         ) : null}

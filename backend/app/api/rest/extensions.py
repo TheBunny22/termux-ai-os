@@ -193,7 +193,9 @@ async def set_mcp_server_secret(
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("tools:control")),
 ) -> McpSecretStatusResponse:
-    return get_extension_service(request).set_mcp_secret(principal, server_id, payload.token)
+    return get_extension_service(request).set_mcp_secret(
+        principal, server_id, payload.token, payload.env_key
+    )
 
 
 @mcp_router.delete("/servers/{server_id}/secret", status_code=204)

@@ -162,26 +162,26 @@ class AgentCoreService:
     # ── Per-Agent Intelligence Config ───────────────────────────────────
     def get_effective_config(self, agent_id: str) -> AgentIntelligenceConfig:
         row = self._repo.get_intelligence_config(agent_id)
-        if not row:
-            return AgentIntelligenceConfig()
-        return AgentIntelligenceConfig.model_validate(json.loads(str(row["config_json"])))
+        config = (
+            AgentIntelligenceConfig.model_validate(json.loads(str(row["config_json"])))
+            if row
+            else AgentIntelligenceConfig()
+        )
+        agent = self._agents.get_agent(agent_id)
+        steps = json.loads(str(agent["parameters_json"])).get("max_tool_steps") if agent else None
+        if steps:
+            config.loop.max_iterations = min(config.loop.max_iterations, int(steps))
+        return config
 
     def get_intelligence(self, principal: Principal, agent_id: str) -> AgentIntelligenceResponse:
         require_role(principal.role, UserRole.VIEWER)
         self._require_agent(agent_id)
         row = self._repo.get_intelligence_config(agent_id)
-        if not row:
-            return AgentIntelligenceResponse(
-                agent_id=agent_id,
-                profile_id=None,
-                config=AgentIntelligenceConfig(),
-                updated_at=None,
-            )
         return AgentIntelligenceResponse(
             agent_id=agent_id,
-            profile_id=str(row["profile_id"]) if row["profile_id"] else None,
-            config=AgentIntelligenceConfig.model_validate(json.loads(str(row["config_json"]))),
-            updated_at=str(row["updated_at"]),
+            profile_id=str(row["profile_id"]) if row and row["profile_id"] else None,
+            config=self.get_effective_config(agent_id),
+            updated_at=str(row["updated_at"]) if row else None,
         )
 
     def update_intelligence(
@@ -210,6 +210,7 @@ class AgentCoreService:
             profile_id=payload.profile_id,
             config=resolved_config.model_dump(),
         )
+        self._agents.clear_step_limit(agent_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,

@@ -118,6 +118,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   const [showRunsPanel, setShowRunsPanel] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [executionState, setExecutionState] = useState<ExecutionState | null>(null);
+  const [starting, setStarting] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -668,6 +669,60 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
   const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
 
+  /**
+   * Sends or repeats a task. Live updates of the new run can arrive before the reply to the
+   * request does, so the old run is cleared first and nothing is reset afterwards.
+   */
+  const startRun = async (request: () => Promise<BackendRun>, failure: string) => {
+    const previous = activeRun;
+    activeRunIdRef.current = null;
+    setActiveRun(null);
+    setStreamText("");
+    setToolEvents([]);
+    setActivityEntries([]);
+    setReplayGap(false);
+    setCurrentStage("queued");
+    setCurrentStageMessage("Queued for execution…");
+    setRunError(null);
+    setRunErrorCode(null);
+    setSubmitting(true);
+    try {
+      const created = await request();
+      activeRunIdRef.current = created.id;
+      selectChat(created.conversation_id);
+      setActiveRun(created);
+      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-${created.id}`,
+          agent_id: created.agent_id,
+          run_id: created.id,
+          role: "user",
+          content: created.input_text,
+          tool_name: null,
+          tool_call_id: null,
+          created_at: created.created_at,
+        },
+      ]);
+      autoScrollRef.current = true;
+      // Already finished: its last update came too early to change this run.
+      if (terminalRunsRef.current.has(created.id)) void loadHistory(selectedAgentId, false);
+      return created;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : failure;
+      activeRunIdRef.current = previous?.id ?? null;
+      setActiveRun(previous);
+      setCurrentStage(null);
+      setCurrentStageMessage(null);
+      setRunError(message);
+      notify(message, "error");
+      return null;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const submitPrompt = async () => {
     if (!selectedAgentId || isRunning || submitting) return;
     const trimmed = prompt.trim();
@@ -675,43 +730,12 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       setPromptError("Enter a prompt message before sending.");
       return;
     }
-    setSubmitting(true);
     setPromptError("");
-    setRunError(null);
-    setRunErrorCode(null);
-    try {
-      const created = await runsApi.create(selectedAgentId, trimmed, activeChatIdRef.current);
-      selectChat(created.conversation_id);
-      setPrompt("");
-      setStreamText("");
-      setToolEvents([]);
-      setActivityEntries([]);
-      setReplayGap(false);
-      setActiveRun(created);
-      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-      setCurrentStage("queued");
-      setCurrentStageMessage("Queued for execution…");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${created.id}`,
-          agent_id: selectedAgentId,
-          run_id: created.id,
-          role: "user",
-          content: trimmed,
-          tool_name: null,
-          tool_call_id: null,
-          created_at: created.created_at,
-        },
-      ]);
-      autoScrollRef.current = true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not start run.";
-      setRunError(message);
-      notify(message, "error");
-    } finally {
-      setSubmitting(false);
-    }
+    const created = await startRun(
+      () => runsApi.create(selectedAgentId, trimmed, activeChatIdRef.current),
+      "Could not start run.",
+    );
+    if (created) setPrompt("");
   };
 
   const handleSend = (event: FormEvent) => {
@@ -737,41 +761,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     if (!selectedAgentId || !run || isRunning || submitting || retryInFlightRef.current) return;
     if (!TERMINAL_STATUSES.has(run.status)) return;
     retryInFlightRef.current = true;
-    setSubmitting(true);
-    setRunError(null);
-    setRunErrorCode(null);
-    try {
-      const created = await runsApi.retry(selectedAgentId, run.id);
-      setStreamText("");
-      setToolEvents([]);
-      setActivityEntries([]);
-      setReplayGap(false);
-      setActiveRun(created);
-      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-      setCurrentStage("queued");
-      setCurrentStageMessage("Retried run queued…");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${created.id}`,
-          agent_id: selectedAgentId,
-          run_id: created.id,
-          role: "user",
-          content: created.input_text,
-          tool_name: null,
-          tool_call_id: null,
-          created_at: created.created_at,
-        },
-      ]);
-      autoScrollRef.current = true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Retry failed.";
-      setRunError(message);
-      notify(message, "error");
-    } finally {
-      retryInFlightRef.current = false;
-      setSubmitting(false);
-    }
+    await startRun(() => runsApi.retry(selectedAgentId, run.id), "Retry failed.");
+    retryInFlightRef.current = false;
   };
 
   const handleSelectRunFromPanel = async (run: BackendRun) => {
@@ -835,6 +826,22 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
   const activeAgent = agentsRes.state.data.find((a) => a.id === selectedAgentId);
   const missingProvider = activeAgent ? !activeAgent.provider_id : false;
+  const isDisabled = activeAgent?.lifecycle_state === "disabled";
+  const notStarted = activeAgent ? isDisabled || activeAgent.desired_state !== "running" : false;
+
+  const handleStartAgent = async () => {
+    if (!activeAgent) return;
+    setStarting(true);
+    try {
+      if (isDisabled) await agentsApi.enable(activeAgent.id);
+      const updated = await agentsApi.start(activeAgent.id);
+      agentsRes.setData((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not start the agent.", "error");
+    } finally {
+      setStarting(false);
+    }
+  };
   const canRetryActive =
     activeRun !== null && TERMINAL_STATUSES.has(activeRun.status) && !isRunning && !submitting;
   const lastAssistantId = [...filteredMessages].reverse().find((m) => m.role === "assistant")?.id;
@@ -915,6 +922,23 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
         </div>
       ) : null}
 
+      {notStarted ? (
+        <div className="chat-banner chat-banner-warn" role="status">
+          <AlertCircleIcon />
+          <span>
+            This agent is {isDisabled ? "disabled" : "stopped"}. It answers after you start it.
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-compact"
+            disabled={starting}
+            onClick={() => void handleStartAgent()}
+          >
+            {starting ? "Starting…" : isDisabled ? "Enable & Start" : "Start Agent"}
+          </button>
+        </div>
+      ) : null}
+
       {wsStatus === "reconnecting" || wsStatus === "disconnected" ? (
         <div className="chat-banner chat-banner-muted" role="status">
           <AlertCircleIcon />
@@ -959,7 +983,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
                       ? "Try another keyword or clear your search filter."
                       : "Ask a question, request live research, or draft code. Responses stream in real time."}
                   </p>
-                  {!searchQuery && !missingProvider ? (
+                  {!searchQuery && !missingProvider && !notStarted ? (
                     <div className="chat-starters">
                       {PROMPT_STARTERS.map((starter) => (
                         <button
@@ -1034,7 +1058,6 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
                       errorCode={runErrorCode}
                       errorMessage={runError}
                       runId={activeRun?.id ?? null}
-                      maxToolSteps={activeAgent?.parameters.max_tool_steps ?? null}
                       canRetry={canRetryActive}
                       retrying={submitting}
                       onRetry={() => void handleRetry(activeRun)}
@@ -1067,11 +1090,13 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
             onCancel={() => void handleCancel()}
             isRunning={Boolean(isRunning)}
             submitting={submitting}
-            disabled={missingProvider}
+            disabled={missingProvider || notStarted}
             placeholder={
               missingProvider
                 ? "Assign a provider to this agent first…"
-                : `Message ${activeAgent?.name ?? "agent"}…`
+                : notStarted
+                  ? "Start this agent first…"
+                  : `Message ${activeAgent?.name ?? "agent"}…`
             }
             error={promptError}
             focusRef={composerRef}

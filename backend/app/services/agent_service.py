@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Awaitable, Callable
 
 from app.config import Settings
 from app.db.repositories.agents import AgentRepository
@@ -29,6 +30,7 @@ from app.schemas.agents import (
     AgentResponse,
     AgentUpdateRequest,
 )
+from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
 from app.services.principal import Principal
@@ -99,12 +101,14 @@ class AgentService:
         provider_repo: ProviderRepository,
         system_repo: SystemRepository,
         supervisor: ProcessSupervisor,
+        cancel_runs: Callable[[str], Awaitable[None]],
     ) -> None:
         self._settings = settings
         self._repo = repo
         self._providers = provider_repo
         self._system = system_repo
         self._supervisor = supervisor
+        self._cancel_runs = cancel_runs
 
     def _hydrate(self, row: sqlite3.Row) -> AgentResponse:
         proc = self._repo.get_active_process(str(row["id"]))
@@ -149,6 +153,7 @@ class AgentService:
         target_dir = resolve_within_root(self._settings.workspaces_dir, agent_id)
         if target_dir is not None:
             target_dir.mkdir(parents=True, exist_ok=True)
+        system = SystemSettingsResponse.model_validate(self._system.get_all_settings())
 
         row = self._repo.create_agent(
             agent_id=agent_id,
@@ -158,12 +163,12 @@ class AgentService:
             provider_id=payload.provider_id,
             model=payload.model.strip(),
             system_prompt=payload.system_prompt,
-            restart_policy=payload.restart_policy.value,
+            restart_policy=(payload.restart_policy or system.default_restart_policy).value,
             max_restarts=payload.max_restarts,
             heartbeat_interval_sec=payload.heartbeat_interval_sec,
             max_concurrent_runs=payload.max_concurrent_runs,
             workspace_dir=rel_workspace,
-            parameters=payload.parameters.model_dump(),
+            parameters=payload.parameters.model_dump(exclude_none=True),
         )
         agent = self._hydrate(row)
         self._system.append_log(
@@ -208,9 +213,11 @@ class AgentService:
         if new_provider and not self._providers.get_provider(new_provider):
             raise not_found("Referenced provider does not exist.")
 
-        current_params = AgentParameters.model_validate(
+        parameters = AgentParameters.model_validate(
             json.loads(str(existing["parameters_json"]))
-        )
+        ).model_dump(exclude_none=True)
+        if payload.parameters is not None:
+            parameters |= payload.parameters.model_dump(exclude_none=True)
         row = self._repo.update_agent(
             agent_id,
             slug=new_slug,
@@ -247,11 +254,7 @@ class AgentService:
                 if payload.max_concurrent_runs is not None
                 else int(existing["max_concurrent_runs"])
             ),
-            parameters=(
-                payload.parameters.model_dump()
-                if payload.parameters is not None
-                else current_params.model_dump()
-            ),
+            parameters=parameters,
         )
         assert row is not None
         self._system.append_audit(
@@ -307,6 +310,7 @@ class AgentService:
     async def stop_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
         await self._supervisor.stop_agent(agent_id, stop_reason="user_stop")
+        await self._cancel_runs(agent_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,
@@ -321,6 +325,7 @@ class AgentService:
 
     async def restart_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        await self._cancel_runs(agent_id)
         await self._supervisor.restart_agent(agent_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
@@ -346,6 +351,7 @@ class AgentService:
             last_error=None,
         )
         assert row is not None
+        await self._cancel_runs(agent_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
             actor_id=principal.user_id,

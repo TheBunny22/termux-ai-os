@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from app.providers.base import StreamChunk, ToolCallRequest
+from tests.conftest import mark_started
 from tests.integration.test_run_reliability import _console, _run, _wait
 
 GRANT = [{"scope_type": "tool", "resource_id": "agent_delegate", "action": "invoke"}]
@@ -26,6 +27,7 @@ async def _teammate(c: Any, lead_id: str, *, granted: bool = True) -> str:
     created = await c.post("/api/v1/agents", json=body)
     assert created.status_code == 201, created.text
     helper_id = str(created.json()["id"])
+    mark_started(c._transport.app, helper_id)
     for agent_id in [lead_id, helper_id] if granted else [lead_id]:
         url = f"/api/v1/agents/{agent_id}/permissions"
         resp = await c.put(url, json=[{**g, "allowed": True} for g in GRANT])

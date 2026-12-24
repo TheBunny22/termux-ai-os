@@ -12,21 +12,25 @@ from app.domain.enums import (
     RestartPolicy,
 )
 
+SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
 
 class AgentParameters(BaseModel):
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=64, le=128000)
-    max_tool_steps: int = Field(default=6, ge=1, le=25)
+    # Optional extra limit for API clients; saving the agent's loop settings replaces it.
+    max_tool_steps: int | None = Field(default=None, ge=1, le=25)
 
 
 class AgentCreateRequest(BaseModel):
-    slug: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    slug: str = Field(min_length=2, max_length=64, pattern=SLUG_PATTERN)
     name: str = Field(min_length=2, max_length=100)
     description: str = Field(default="", max_length=500)
     provider_id: str | None = None
     model: str = Field(min_length=1, max_length=160)
     system_prompt: str = Field(default="", max_length=16000)
-    restart_policy: RestartPolicy = RestartPolicy.ON_FAILURE
+    # None means the default_restart_policy system setting.
+    restart_policy: RestartPolicy | None = None
     max_restarts: int = Field(default=5, ge=0, le=50)
     heartbeat_interval_sec: int = Field(default=10, ge=2, le=120)
     max_concurrent_runs: int = Field(default=1, ge=1, le=10)
@@ -34,9 +38,7 @@ class AgentCreateRequest(BaseModel):
 
 
 class AgentUpdateRequest(BaseModel):
-    slug: str | None = Field(
-        default=None, min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
-    )
+    slug: str | None = Field(default=None, min_length=2, max_length=64, pattern=SLUG_PATTERN)
     name: str | None = Field(default=None, min_length=2, max_length=100)
     description: str | None = Field(default=None, max_length=500)
     provider_id: str | None = None

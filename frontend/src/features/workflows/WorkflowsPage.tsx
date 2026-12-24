@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { agentCoreApi, type ExecutionState } from "../../api/modules/agentCore";
-import { agentsApi, extensionsApi, providersApi } from "../../api/modules/controlPlane";
+import {
+  agentsApi,
+  extensionsApi,
+  providersApi,
+  type BackendTool,
+} from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
@@ -8,6 +13,7 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { useWebSocketEvents } from "../../hooks/useWebSocket";
+import { withToolGrant } from "../../utils/permissions";
 import { LiveWorkflowCanvas } from "./LiveWorkflowCanvas";
 
 interface WorkflowsPageProps {
@@ -117,7 +123,6 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps) {
         parameters: {
           temperature: current.parameters.temperature,
           maxTokens: current.parameters.max_tokens,
-          maxToolSteps: current.parameters.max_tool_steps,
         },
       });
       notify(nextProviderId ? "Provider connected to agent." : "Provider disconnected.");
@@ -129,23 +134,17 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps) {
     }
   };
 
-  const handleToolToggle = async (toolName: string) => {
+  const handleToolToggle = async (tool: BackendTool) => {
     setSavingConn(true);
-    const current = new Set(selectedAgent.tools);
-    const adding = !current.has(toolName);
-    if (adding) current.add(toolName);
-    else current.delete(toolName);
+    const adding = !selectedAgent.tools.includes(tool.name);
     try {
+      // Saving replaces the whole list, so start from every grant the agent has.
+      const current = await agentsApi.listPermissions(selectedAgent.agent_id);
       await agentsApi.replacePermissions(
         selectedAgent.agent_id,
-        Array.from(current).map((name) => ({
-          scope_type: "tool",
-          resource_id: name,
-          action: "invoke",
-          allowed: true,
-        })),
+        withToolGrant(current, tool, adding),
       );
-      notify(adding ? `Connected tool "${toolName}".` : `Disconnected tool "${toolName}".`);
+      notify(adding ? `Connected tool "${tool.name}".` : `Disconnected tool "${tool.name}".`);
       reload();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not update tool permissions.", "error");
@@ -296,12 +295,15 @@ export function WorkflowsPage({ onNavigate }: WorkflowsPageProps) {
                       <div>
                         <strong className="mono">{tool.name}</strong>{" "}
                         <StatusBadge label={tool.permission_scope} tone="muted" />
+                        {tool.available === false ? (
+                          <StatusBadge label="Not loaded" tone="error" />
+                        ) : null}
                       </div>
                       <button
                         type="button"
                         disabled={savingConn}
                         className={`btn btn-compact ${connected ? "btn-primary" : "btn-secondary"}`}
-                        onClick={() => void handleToolToggle(tool.name)}
+                        onClick={() => void handleToolToggle(tool)}
                       >
                         {connected ? "Connected" : "Connect"}
                       </button>

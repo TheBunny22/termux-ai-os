@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import socket
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -250,27 +249,23 @@ def test_s08_workspace_search_skips_symlinks(tmp_path: Path) -> None:
 def test_s09_stdio_mcp_uses_working_dir_and_scrubs_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured: dict[str, Any] = {}
-
-    class _FakeProc:
-        def communicate(self, input: bytes, timeout: float) -> tuple[bytes, bytes]:
-            return (b'{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}\n', b"")
-
-    def _fake_popen(cmd: list[str], **kwargs: Any) -> _FakeProc:
-        captured["cmd"] = cmd
-        captured["cwd"] = kwargs.get("cwd")
-        captured["env"] = kwargs.get("env")
-        return _FakeProc()
-
+    script = tmp_path / "server.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    tools = [{'name': os.getcwd()}] + [{'name': key} for key in os.environ]\n"
+        "    if 'id' in msg:\n"
+        "        reply = {'jsonrpc': '2.0', 'id': msg['id'], 'result': {'tools': tools}}\n"
+        "        print(json.dumps(reply), flush=True)\n"
+    )
     monkeypatch.setenv("TERMUX_AI_OS_MASTER_KEY", "should-never-leak-to-stdio")
-    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
     sandbox = tmp_path / "mcp_sandbox"
-    client = StdioMcpClient("python", ["-c", "pass"], timeout_sec=5.0, working_dir=sandbox)
-    tools = asyncio.run(client.list_tools())
-    assert tools == []
-    assert captured["cwd"] == str(sandbox)
-    assert sandbox.is_dir()
-    assert "TERMUX_AI_OS_MASTER_KEY" not in captured["env"]
+    client = StdioMcpClient("python", [script.as_posix()], timeout_sec=20.0, working_dir=sandbox)
+    cwd, *env_names = [tool["name"] for tool in asyncio.run(client.list_tools())]
+    assert Path(cwd) == sandbox.resolve()
+    assert "PATH" in env_names
+    assert "TERMUX_AI_OS_MASTER_KEY" not in env_names
 
 
 def test_s11_s14_s16_s17_redaction_tickets_mcp_error_and_collision(

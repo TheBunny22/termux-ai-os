@@ -44,6 +44,7 @@ const STAGE_LABELS: Record<string, string> = {
   initializing: "Starting",
   connecting_provider: "Connecting",
   tool_running: "Using tools",
+  waiting_approval: "Waiting for your approval",
   tool_skipped: "Tool skipped",
   processing_results: "Processing results",
   generating_response: "Generating response",

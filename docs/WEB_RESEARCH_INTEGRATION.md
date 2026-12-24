@@ -13,7 +13,9 @@ Documents the read-only, SSRF-guarded public web research tools implemented in `
 
 ## 2. Environment Configuration
 
-Copy desired overrides into `backend/.env` (never commit real API keys). See [backend/.env.example](../backend/.env.example):
+Choose the search provider and save its key in the dashboard under **Settings → Web Search**. Keys are stored encrypted, take effect at once, and win over `backend/.env`.
+
+To use the environment instead, copy desired overrides into `backend/.env` (never commit real API keys). See [backend/.env.example](../backend/.env.example):
 
 ```env
 TERMUX_AI_OS_WEB_SEARCH_PROVIDER=duckduckgo

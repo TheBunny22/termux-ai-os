@@ -169,7 +169,10 @@ class ProcessSupervisor:
         )
 
     def reconcile_orphans(self) -> int:
-        """Mark stale active process rows from prior control-plane crashes as crashed."""
+        """Mark stale active process rows from prior control-plane crashes as crashed.
+
+        Whether the agent should run stays as the user left it.
+        """
         now = utc_now_iso()
         stale = self._agents.list_active_processes()
         count = 0
@@ -183,10 +186,12 @@ class ProcessSupervisor:
                 exit_code=None,
                 stop_reason="control_plane_restart",
             )
+            agent_row = self._agents.get_agent(agent_id)
+            assert agent_row is not None
             self._agents.set_states(
                 agent_id,
                 AgentLifecycleState.CRASHED.value,
-                AgentDesiredState.STOPPED.value,
+                str(agent_row["desired_state"]),
                 last_error="Control plane restarted while worker was active.",
             )
             self._record_log(
@@ -199,10 +204,25 @@ class ProcessSupervisor:
             count += 1
         return count
 
+    def _queue_started_agents(self) -> None:
+        """Bring back the agents that were started, one per second to spare a phone's CPU."""
+        now = time.monotonic()
+        for position, row in enumerate(self._agents.list_started()):
+            agent_id = str(row["id"])
+            if str(row["restart_policy"]) == RestartPolicy.NEVER.value:
+                stopped = AgentLifecycleState.STOPPED.value
+                self._agents.set_states(agent_id, stopped, AgentDesiredState.STOPPED.value)
+                continue
+            self._pending_restarts[agent_id] = (now + position, 0)
+            self._agents.set_states(
+                agent_id, AgentLifecycleState.RESTARTING.value, AgentDesiredState.RUNNING.value
+            )
+
     async def start(self) -> None:
         """Start the background heartbeat & crash-recovery monitor loop."""
         self._shutdown_requested = False
         self.reconcile_orphans()
+        self._queue_started_agents()
         if self._monitor_task is None or self._monitor_task.done():
             self._monitor_task = asyncio.create_task(self._monitor_loop())
 
@@ -250,7 +270,7 @@ class ProcessSupervisor:
             workspace_dir=str(agent_row["workspace_dir"]),
             heartbeat_interval_sec=int(agent_row["heartbeat_interval_sec"]),
             max_concurrent_runs=int(agent_row["max_concurrent_runs"]),
-            max_tool_steps=int(params.get("max_tool_steps", 6)),
+            max_tool_steps=int(params.get("max_tool_steps") or 6),
             temperature=float(params.get("temperature", 0.2)),
             max_tokens=int(params.get("max_tokens", 1024)),
             allowed_tools=allowed_tools,
@@ -284,6 +304,7 @@ class ProcessSupervisor:
         workspace_dir.mkdir(parents=True, exist_ok=True)
 
         self._pending_restarts.pop(agent_id, None)
+        desired_before = str(agent_row["desired_state"])
         process_id = str(uuid.uuid4())
         init_payload = self._build_init_payload(agent_row, process_id)
 
@@ -352,7 +373,7 @@ class ProcessSupervisor:
             self._agents.set_states(
                 agent_id,
                 AgentLifecycleState.ERROR.value,
-                AgentDesiredState.STOPPED.value,
+                desired_before,
                 last_error="Worker failed ready handshake within startup timeout.",
             )
             raise AppError(
@@ -366,7 +387,7 @@ class ProcessSupervisor:
             self._agents.set_states(
                 agent_id,
                 AgentLifecycleState.ERROR.value,
-                AgentDesiredState.STOPPED.value,
+                desired_before,
                 last_error="Worker failed during initialization.",
             )
             raise AppError("RUNTIME_ERROR", "Worker failed during initialization.", 500) from exc
@@ -568,8 +589,23 @@ class ProcessSupervisor:
         for agent_id, (due_mono, next_attempt) in list(self._pending_restarts.items()):
             if now_mono >= due_mono:
                 self._pending_restarts.pop(agent_id, None)
-                with contextlib.suppress(Exception):
+                try:
                     await self.start_agent(agent_id, restart_attempt=next_attempt)
+                except Exception as exc:
+                    reason = exc.message if isinstance(exc, AppError) else type(exc).__name__
+                    full = isinstance(exc, AppError) and exc.code == "CAPACITY_EXCEEDED"
+                    self._agents.set_states(
+                        agent_id,
+                        (AgentLifecycleState.STOPPED if full else AgentLifecycleState.ERROR).value,
+                        (AgentDesiredState.STOPPED if full else AgentDesiredState.RUNNING).value,
+                        last_error=reason,
+                    )
+                    self._record_log(
+                        agent_id,
+                        level="error",
+                        source="supervisor.recovery",
+                        message=f"Could not start the agent again: {reason}",
+                    )
 
     async def _handle_heartbeat_timeout(self, agent_id: str, entry: SupervisedEntry) -> None:
         async with self._lock_for(agent_id):
@@ -629,11 +665,13 @@ class ProcessSupervisor:
         max_restarts = int(row["max_restarts"])
         desired = str(row["desired_state"])
 
+        # Runs do not need the helper process, so losing it reports an error but leaves the
+        # agent answering. Only the user's Stop or Disable takes it offline.
         if desired != AgentDesiredState.RUNNING.value or policy == RestartPolicy.NEVER:
             self._agents.set_states(
                 agent_id,
                 AgentLifecycleState.ERROR.value,
-                AgentDesiredState.STOPPED.value,
+                desired,
                 last_error=reason,
             )
             self._record_log(
@@ -649,7 +687,7 @@ class ProcessSupervisor:
             self._agents.set_states(
                 agent_id,
                 AgentLifecycleState.ERROR.value,
-                AgentDesiredState.STOPPED.value,
+                desired,
                 last_error=f"{reason} Max restarts ({max_restarts}) exceeded.",
             )
             self._record_log(

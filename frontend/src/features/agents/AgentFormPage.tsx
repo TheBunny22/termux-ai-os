@@ -57,7 +57,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
   const [maxConcurrentRuns, setMaxConcurrentRuns] = useState("1");
   const [temperature, setTemperature] = useState("0.2");
   const [maxTokens, setMaxTokens] = useState("1024");
-  const [maxToolSteps, setMaxToolSteps] = useState("6");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -78,7 +77,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
       setMaxConcurrentRuns(String(existing.max_concurrent_runs));
       setTemperature(String(existing.parameters.temperature));
       setMaxTokens(String(existing.parameters.max_tokens));
-      setMaxToolSteps(String(existing.parameters.max_tool_steps));
     } else if (providers[0]) {
       setProviderId(providers[0].id);
       setModel(providers[0].defaultModel || "");
@@ -151,10 +149,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
     if (!Number.isInteger(parsedTokens) || parsedTokens < 64 || parsedTokens > 128000) {
       nextErrors.maxTokens = "Must be between 64 and 128000.";
     }
-    const parsedSteps = Number(maxToolSteps);
-    if (!Number.isInteger(parsedSteps) || parsedSteps < 1 || parsedSteps > 25) {
-      nextErrors.maxToolSteps = "Must be between 1 and 25.";
-    }
 
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return null;
@@ -173,7 +167,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
       parameters: {
         temperature: parsedTemp,
         maxTokens: parsedTokens,
-        maxToolSteps: parsedSteps,
       },
     };
   };
@@ -343,7 +336,7 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
             />
           </FormField>
 
-          <div className="form-grid-3">
+          <div className="form-grid-2">
             <FormField id="agent-temp" label="Temperature" error={errors.temperature}>
               <input
                 id="agent-temp"
@@ -365,16 +358,6 @@ export function AgentFormPage({ agentId, onNavigate }: AgentFormPageProps) {
                 className="input"
                 value={maxTokens}
                 onChange={(e) => setMaxTokens(e.target.value)}
-              />
-            </FormField>
-            <FormField id="agent-steps" label="Max Tool Steps" error={errors.maxToolSteps}>
-              <input
-                id="agent-steps"
-                type="number"
-                inputMode="numeric"
-                className="input"
-                value={maxToolSteps}
-                onChange={(e) => setMaxToolSteps(e.target.value)}
               />
             </FormField>
           </div>

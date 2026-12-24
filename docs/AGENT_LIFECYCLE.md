@@ -44,6 +44,10 @@ stateDiagram-v2
 | `error` | Fatal configuration error or `max_restarts` exhausted | No | No |
 | `disabled` | Administratively disabled; supervisor ignores on reconciliation | No | No |
 
+**Runs follow the desired state.** A run, retry, delegated task, or schedule is accepted only when `desired_state` is `running`; otherwise the answer is `409` with the text "Start '<name>' first". Agents that were never started, including those from earlier versions, need one Start. A brief worker restart does not block runs.
+
+An agent without its own restart policy uses the default from Settings.
+
 ---
 
 ## 2. Desired State Reconciliation
@@ -60,7 +64,7 @@ The supervisor runs a lightweight reconciliation loop (default every 2 s):
    - Checks missed heartbeats (`now - last_heartbeat_at > 3 * heartbeat_interval_sec`).
    - Checks exited child processes and records `exit_code`.
    - Respects `max_running_agents` global capacity limit before spawning.
-   - Resets `restart_attempt` counter to `0` after an agent stays stably `running` for 5 minutes (configurable).
+   - The restart counter is not reset while an agent runs; a manual start begins again at `0`.
 
 ---
 
@@ -72,7 +76,7 @@ When launching an agent, `ProcessHandle` enforces:
 2. **Working Directory:** Canonicalized `$TERMUX_AI_OS_DATA_DIR/workspaces/agents/<agent_id>/` (created if missing, verified inside allowed root via `path_guard`, symlink escapes rejected).
 3. **Scrubbed Environment:** Worker inherits **only** minimal safe variables (`PATH` restricted, `HOME` set to workspace or safe dir, `LANG`/`LC_ALL=C.UTF-8`, `PYTHONUTF8=1`, `TERMUX_AI_OS_WORKER=1`). **Never** passes provider API keys, master key, DB path, or session secrets.
 4. **Resource Guardrails:**
-   - Cooperative IPC memory/step caps (`max_tool_steps`, `max_output_bytes`, run timeout).
+   - Runs are limited in the control plane (iterations, tool calls, tokens, output size, run timeout).
    - Best-effort POSIX `resource.setrlimit` on Linux/Termux where permitted by Android kernel (gracefully skipped with warning if denied).
    - Windows compatibility during dev: skips POSIX-only `setrlimit`/`SIGTERM` specifics and uses `process.terminate()` fallback.
 5. **Bounded Stderr Capture:** `stderr` is drained asynchronously by the supervisor, redacted, written to rotating JSONL files (`5 MB x 3` per agent), and emitted as `agent.log` events (capped per line).
@@ -174,7 +178,7 @@ stateDiagram-v2
     running --> timed_out : run_timeout_sec exceeded (RUN_TIMEOUT)
 ```
 
-- **Real stage milestones (`run.status`):** `queued` -> `initializing` -> `connecting_provider` -> `generating_response` (on first token delta) -> `saving` -> terminal status.
+- **Real stage milestones (`run.status`):** `queued` -> `initializing` -> `connecting_provider` -> `generating_response` (on first token delta) -> `saving` -> terminal status. A run that waits for a person is in `waiting_approval`.
 - **Terminal-state guard:** `RunRepository.complete_run()` updates rows strictly `WHERE id = ? AND status IN ('queued', 'running')`, preventing late or duplicate writes from clobbering terminal state.
 - **Startup orphan recovery:** `RunService.reconcile_orphaned_runs()` runs during FastAPI lifespan startup and marks stale `queued`/`running` rows as `failed` (`CONTROL_PLANE_RESTART`).
 - **Retry:** `POST /api/v1/agents/{agent_id}/runs/{run_id}/retry` creates a fresh run from any terminal run's prompt using the exact same RBAC (`operator`), scope (`runs:execute`), concurrency cap, and audit checks.

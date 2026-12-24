@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -125,20 +125,42 @@ class SystemMetricsResponse(BaseModel):
     collected_at: str
 
 
+WebSearchProvider = Literal["", "duckduckgo", "tavily", "brave", "searxng"]
+WebSearchUrl = Annotated[str, Field(max_length=300, pattern=r"^(https?://[^\s@]+)?$")]
+SearchSecretName = Literal["tavily", "brave", "github"]
+
+
 class SystemSettingsResponse(BaseModel):
     max_running_agents: int = Field(default=4, ge=1, le=20)
     log_retention_days: int = Field(default=14, ge=1, le=365)
-    metrics_interval_sec: int = Field(default=15, ge=5, le=300)
     default_restart_policy: RestartPolicy = RestartPolicy.ON_FAILURE
     session_idle_minutes: int = Field(default=120, ge=5, le=1440)
+    # Tokens all agents together may use per day. 0 means no limit.
+    daily_token_limit: int = Field(default=0, ge=0, le=1_000_000_000)
+    # Empty means the value from the server's .env file.
+    web_search_provider: WebSearchProvider = ""
+    web_search_base_url: WebSearchUrl = ""
 
 
 class SystemSettingsUpdateRequest(BaseModel):
     max_running_agents: int | None = Field(default=None, ge=1, le=20)
     log_retention_days: int | None = Field(default=None, ge=1, le=365)
-    metrics_interval_sec: int | None = Field(default=None, ge=5, le=300)
     default_restart_policy: RestartPolicy | None = None
     session_idle_minutes: int | None = Field(default=None, ge=5, le=1440)
+    daily_token_limit: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    web_search_provider: WebSearchProvider | None = None
+    web_search_base_url: WebSearchUrl | None = None
+
+
+class SearchSecretRequest(BaseModel):
+    value: str = Field(min_length=8, max_length=500, pattern=r"^[\x21-\x7e]+$")
+
+
+class SearchSecretResponse(BaseModel):
+    """Tells whether a key is saved. The key itself is never returned."""
+
+    name: SearchSecretName
+    hint: str | None = None
 
 
 class BackupResponse(BaseModel):

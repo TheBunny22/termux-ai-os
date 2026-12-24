@@ -311,7 +311,7 @@ Registered Model Context Protocol servers.
 | `transport` | `TEXT` | `NOT NULL CHECK(transport IN ('stdio','http'))` | Transport protocol |
 | `endpoint` | `TEXT` | `NOT NULL` | Executable allowlist key (`stdio`) or validated URL (`http`) |
 | `args_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | Explicit argv array (no shell string) |
-| `env_keys_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | Allowed env var references (values stay backend-side) |
+| `env_keys_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | Names of variables passed to a `stdio` server (values are encrypted in `stored_secrets`) |
 | `working_dir` | `TEXT` | `NULL` | Restricted cwd under data dir for `stdio` |
 | `timeout_sec` | `INTEGER` | `NOT NULL DEFAULT 30 CHECK(timeout_sec >= 1 AND timeout_sec <= 300)` | Call timeout |
 | `enabled` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))` | Admin toggle |
@@ -399,7 +399,7 @@ Typed non-secret operational settings.
 ---
 
 ### 3.18 `metrics_snapshots`
-Bounded rolling system metrics for sparklines in System Monitoring.
+Reserved for system metrics. Nothing writes to it today: System Monitoring reads live values.
 
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
@@ -420,7 +420,6 @@ Bounded rolling system metrics for sparklines in System Monitoring.
 ## 4. Retention, Rotation & Backup Policy
 
 - **`event_logs`:** Kept for `log_retention_days` (default 14); older rows are deleted at startup and daily.
-- **`metrics_snapshots`:** Default retention 24 hours at 15 s–30 s sampling (~2,880–5,760 rows max).
 - **`agent_processes`:** Retain latest 100 entries per agent (configurable).
 - **`audit_logs`:** Retained by default (90+ days configurable); never auto-purged silently for recent security history.
 - **Backups:** Use SQLite's online backup API (`sqlite3.Connection.backup()`) rather than raw file copying while WAL is active, writing to `$TERMUX_AI_OS_DATA_DIR/backups/` with mode `0600`.
@@ -470,6 +469,15 @@ Adds separate chats per agent and moves existing messages and runs into one "Ear
 ## Migration `0006_memory_vectors.sql`
 
 `agent_memory_vectors` holds one embedding per memory (`memory_id`, `model` as `<provider id>:<model>`, `content_hash`, `vector` as 32-bit floats). It stays empty unless an agent has an embedding model, and rows are deleted with their memory.
+
+## Migration `0007_stored_secrets.sql`
+
+`stored_secrets` holds encrypted values that belong to no provider: MCP tokens (`mcp:<server id>`), MCP variables (`mcp:<server id>:<VARIABLE>`), and web search keys. The `id` is bound into the encryption. MCP tokens saved before this migration were kept in memory only and must be entered once more.
+
+## Migration `0008_templates_schedules.sql`
+
+- `agent_templates`: own templates (`name` unique, `blueprint_json`).
+- `agent_schedules`: tasks on a schedule, with either `every_minutes` or `daily_at`, plus the next and last run. Deleted with their agent.
 
 ## Backup Before Updates
 

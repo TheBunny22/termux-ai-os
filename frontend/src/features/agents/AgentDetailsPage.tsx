@@ -3,6 +3,7 @@ import {
   agentsApi,
   extensionsApi,
   type BackendPermission,
+  type BackendTool,
   type BackendToolInvocation,
 } from "../../api/modules/controlPlane";
 import { ErrorState } from "../../components/states/ErrorState";
@@ -22,20 +23,17 @@ import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { getAgentStateBadge } from "../../utils/agentStateBadge";
 import { formatBytes, formatRelativeTime } from "../../utils/format";
+import { withToolGrant, type Grant } from "../../utils/permissions";
+import { AgentFilesSection } from "./AgentFilesSection";
 import { AgentIntelligenceSection } from "./AgentIntelligenceSection";
+import { AgentReuseSection } from "./AgentReuseSection";
+import { AgentSchedulesSection } from "./AgentSchedulesSection";
 import { AgentSkillsSection } from "./AgentSkillsSection";
 
 interface AgentDetailsPageProps {
   agentId: string;
   onNavigate: (path: string) => void;
 }
-
-const DEFAULT_TOOLS = [
-  "workspace.list_files",
-  "workspace.read_file",
-  "workspace.write_file",
-  "workspace.search_text",
-] as const;
 
 export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps) {
   const loader = useCallback(async () => {
@@ -84,7 +82,7 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
   };
 
   const togglePermissionGrant = async (
-    scopeType: BackendPermission["scope_type"],
+    scopeType: "plugin" | "mcp_server",
     resourceId: string,
     currentAllowed: boolean,
   ) => {
@@ -113,8 +111,17 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
       action: "invoke",
       allowed: !currentAllowed,
     });
+    await savePermissions(Array.from(merged.values()));
+  };
+
+  const toggleTool = async (tool: BackendTool, currentAllowed: boolean) => {
+    if (state.status !== "success") return;
+    await savePermissions(withToolGrant(state.data.perms, tool, !currentAllowed));
+  };
+
+  const savePermissions = async (next: Grant[]) => {
     try {
-      const saved = await agentsApi.replacePermissions(agentId, Array.from(merged.values()));
+      const saved = await agentsApi.replacePermissions(agentId, next);
       setData((prev) => ({ ...prev, perms: saved }));
       notify("Permissions saved to SQLite.");
     } catch (error) {
@@ -205,9 +212,10 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
   }
 
   const { agent, perms, processes, plugins, mcpServers, tools } = state.data;
-  const availableToolNames = Array.from(new Set([...DEFAULT_TOOLS, ...tools.map((t) => t.name)]));
+  const availableToolNames = tools.map((t) => t.name);
   const badge = getAgentStateBadge(agent.lifecycle_state);
-  const isRunning = agent.lifecycle_state === "running";
+  // What the user asked for. A started agent stays started while its process restarts.
+  const isStarted = agent.desired_state === "running";
   const isDisabled = agent.lifecycle_state === "disabled";
 
   return (
@@ -222,7 +230,7 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
           <span>All Agents</span>
         </button>
         <div className="action-group">
-          {isRunning ? (
+          {isStarted && !isDisabled ? (
             <>
               <button
                 type="button"
@@ -346,7 +354,9 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
           ) : (
             <div className="state-card">
               <h3>No active worker process</h3>
-              <p>Click Start to launch an isolated supervised subprocess for this agent.</p>
+              <p>{isStarted
+                  ? "The process is starting or restarting."
+                  : "The agent answers only after you click Start."}</p>
             </div>
           )}
         </div>
@@ -397,21 +407,18 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
         </div>
         <div className="grouped-card">
           <div className="grouped-list">
-            {availableToolNames.map((tool) => {
-              const meta = tools.find((t) => t.name === tool);
-              const grant = perms.find((p) => p.scope_type === "tool" && p.resource_id === tool);
+            {tools.map((tool) => {
+              const grant = perms.find(
+                (p) => p.scope_type === "tool" && p.resource_id === tool.name,
+              );
               const allowed = Boolean(grant?.allowed);
               return (
-                <div key={tool} className="grouped-row grouped-row-inline">
+                <div key={tool.id} className="grouped-row grouped-row-inline">
                   <Switch
                     checked={allowed}
-                    label={tool}
-                    description={
-                      meta
-                        ? `${meta.source_type} · ${meta.permission_scope} · ${meta.risk_level}${meta.enabled ? "" : " · disabled"}`
-                        : "builtin · invoke"
-                    }
-                    onChange={() => togglePermissionGrant("tool", tool, allowed)}
+                    label={tool.name}
+                    description={`${tool.source_type} · ${tool.permission_scope} · ${tool.risk_level} risk${tool.enabled ? "" : " · disabled"}${tool.available === false ? " · not loaded" : ""}`}
+                    onChange={() => void toggleTool(tool, allowed)}
                   />
                 </div>
               );
@@ -533,6 +540,12 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
 
       <AgentIntelligenceSection agentId={agentId} />
 
+      <AgentSchedulesSection agentId={agentId} />
+
+      <AgentFilesSection agentId={agentId} />
+
+      <AgentReuseSection agent={agent} onNavigate={onNavigate} />
+
       <section className="section-block">
         <div className="section-header">
           <h2>Danger Zone</h2>
@@ -557,7 +570,7 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
               <button
                 type="button"
                 className="btn btn-danger btn-compact"
-                disabled={busy || isRunning}
+                disabled={busy || isStarted || agent.lifecycle_state === "running"}
                 onClick={() => setConfirmDelete(true)}
               >
                 <TrashIcon />

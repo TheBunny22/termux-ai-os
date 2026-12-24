@@ -51,7 +51,7 @@
    - All state-changing cookie-authenticated requests (`POST`/`PUT`/`PATCH`/`DELETE`) **must** present a matching `X-CSRF-Token` header verified via constant-time compare against stored hash.
 6. **Scoped API Tokens:**
    - Generated with prefix `tao_` + 256-bit random secret; **shown once** on creation; stored hashed in `api_tokens`.
-   - Restricted by explicit scopes (e.g., `agents:read`, `agents:control`, `runs:execute`, `logs:read`) and optional expiry.
+   - Restricted by explicit scopes (`agents:read|write|control`, `runs:execute`, `approvals:decide`, `logs:read|control`, `providers:read|control`, `settings:read|control`, `tools:read|control`) and optional expiry. The dashboard suggests `agents:read` and `runs:execute`. Give `approvals:decide` only to a client that a person uses: with it, a program can approve its own agents' tools.
 7. **WebSocket Authentication:**
    - Authenticated prior to accepting subscriptions via `tao_session` cookie (strict `Origin` check) OR single-use 30 s ticket from `POST /api/v1/auth/ws-ticket`.
    - Long-lived Bearer tokens are **never** accepted in URL query parameters.
@@ -143,8 +143,9 @@ All permission checks run inside **internal services** (defense in depth), never
 - **Explicit trust warning:** In-process Python plugins execute with control-plane Python privileges (true Python sandboxing is not feasible inside CPython). The Plugin Manager UI must display this clearly and only allow `admin` users to enable trusted local plugins.
 - **MCP `stdio` hardening:**
   - Command must come from an explicit executable allowlist (`python`, `python3`, `node`; `python`/`python3` pinned to `sys.executable`, `node` resolved to an absolute path via `shutil.which`).
-  - Executed with `shell=False`, explicit `args_json` array rejecting shell metacharacters, per-server `working_dir` under `data_dir/mcp/<server_id>`, and a fixed scrubbed environment (`PATH`, `SYSTEMROOT`, `WINDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `PYTHONUTF8`). Note: `env_keys` passthrough is not yet implemented, and the guarantee for ADMIN-only stdio MCP servers is *no shell*, not *no arbitrary code* (`python -c` remains admin-trusted).
-- **MCP `http` hardening:** Protected by `url_guard` SSRF checks, timeouts, and response caps.
+  - Executed with `shell=False`, explicit `args_json` array rejecting shell metacharacters, per-server `working_dir` under `data_dir/mcp/<server_id>`, and a fixed scrubbed environment (`PATH`, `SYSTEMROOT`, `WINDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `PYTHONUTF8`). Variables named in `env_keys` are added for that server only; the app's own `TERMUX_AI_OS_*` names are refused. The guarantee for ADMIN-only stdio MCP servers is *no shell*, not *no arbitrary code* (`python -c` remains admin-trusted).
+- **MCP `http` hardening:** Protected by `url_guard` SSRF checks, timeouts, and an 8 MiB reply cap.
+- **Stored secrets:** MCP tokens, MCP variables, and web search keys are AES-256-GCM encrypted in `stored_secrets`. The row's purpose is part of the encryption, so a value cannot be moved to another row. The API returns only a masked hint.
 - **Per-agent gating:** Even globally enabled plugin/MCP tools cannot be invoked by an agent unless explicitly granted in `agent_permissions`.
 - **Inbound MCP Server (`POST /mcp`):** Disabled by default (`TERMUX_AI_OS_MCP_SERVER_ENABLED=false`). When enabled, exposes strictly read-only Tier 1 tools filtered by `Principal.role` and API token `scopes`, enforces `Origin` validation (DNS-rebinding defense), per-token rate limiting, strict argument schema validation (`additionalProperties: false`), timeout, `64 KiB` output cap, secret redaction, and audit logging. No shell commands, secrets, or mutations are exposed.
 - **Interactive Console & Markdown Sanitization:** `ChatMarkdown.tsx` renders pure React elements with zero `dangerouslySetInnerHTML` / raw HTML execution; links permit `http://` and `https://` only (`javascript:`/`data:` rejected). Activity timelines persist only redacted operational summaries — never private chain-of-thought, system prompts, or raw tokens. Run retries reuse full `operator` + `runs:execute` + concurrency-cap + audit checks.
@@ -155,6 +156,14 @@ All permission checks run inside **internal services** (defense in depth), never
 ### Agent Delegation
 
 `agent_delegate` works only between agents that an admin has granted it to, only inside a user-started run, and one level deep. The teammate uses its own permissions, so grant it only to agents that may share capabilities. Each delegated run is audited with its `parent_run_id`.
+
+### Approval Before Tools
+
+An agent can be told to ask before tools of a risk level or higher. Only an `operator` or a token with `approvals:decide` can answer; each answer is audited. No answer within 10 minutes, a cancelled run, or a restart all mean "not run". The input is shown with secrets redacted. New agents ask only if their template or creator says so, and an agent's own tools cannot change this setting. Tools that a person runs by hand on the agent page do not ask.
+
+### Templates, Files, and Schedules
+
+Imported files are validated like any other request, contain no secrets, and cannot grant tools without the `admin` role. File access stays inside the agent's folder, refuses links out of it, and downloads are always sent as attachments. A scheduled task has the same permissions and limits as a typed one.
 
 ### Agent Skills
 

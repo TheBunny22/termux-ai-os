@@ -14,11 +14,29 @@ import { useTheme, type ThemeMode } from "../../hooks/useTheme";
 import type { BackupRecord, RestartPolicy, RuntimeSettings } from "../../types/domain";
 import { formatRelativeTime } from "../../utils/format";
 import { useAuth } from "../auth/AuthContext";
+import { WebSearchSection } from "./WebSearchSection";
 
 const THEME_OPTIONS: readonly { value: ThemeMode; label: string }[] = [
   { value: "dark", label: "Dark" },
   { value: "light", label: "Light" },
 ];
+
+const TOKEN_SCOPES: readonly [string, string][] = [
+  ["agents:read", "See agents, chats, and results"],
+  ["runs:execute", "Send tasks to agents"],
+  ["agents:control", "Start and stop agents"],
+  ["agents:write", "Create, change, and delete agents"],
+  ["approvals:decide", "Approve or deny tools that wait"],
+  ["tools:read", "See tools, plugins, and MCP servers"],
+  ["tools:control", "Change tools, plugins, and MCP servers"],
+  ["providers:read", "See model providers"],
+  ["providers:control", "Change model providers"],
+  ["logs:read", "Read logs"],
+  ["logs:control", "Manage logs"],
+  ["settings:read", "See settings"],
+  ["settings:control", "Change settings"],
+];
+const DEFAULT_SCOPES = ["agents:read", "runs:execute"];
 
 export function SettingsPage() {
   const { user, logout } = useAuth();
@@ -44,6 +62,7 @@ export function SettingsPage() {
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenName, setTokenName] = useState("");
   const [tokenError, setTokenError] = useState("");
+  const [tokenScopes, setTokenScopes] = useState<string[]>(DEFAULT_SCOPES);
   const [onceTokenValue, setOnceTokenValue] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,15 +81,26 @@ export function SettingsPage() {
     if (draft.logRetentionDays < 1 || draft.logRetentionDays > 365) {
       errs.logRetentionDays = "Must be between 1 and 365 days.";
     }
-    if (draft.metricsIntervalSec < 5 || draft.metricsIntervalSec > 300) {
-      errs.metricsIntervalSec = "Must be between 5 and 300 seconds.";
+    const idle = draft.sessionIdleMinutes;
+    if (!Number.isInteger(idle) || idle < 5 || idle > 1440) {
+      errs.sessionIdleMinutes = "Must be between 5 and 1,440 minutes.";
+    }
+    const tokens = draft.dailyTokenLimit;
+    if (!Number.isInteger(tokens) || tokens < 0 || tokens > 1_000_000_000) {
+      errs.dailyTokenLimit = "Must be 0 (no limit) or up to 1,000,000,000.";
+    }
+    if (draft.webSearchProvider === "searxng" && !draft.webSearchBaseUrl.trim()) {
+      errs.webSearchBaseUrl = "SearXNG needs the address of your server.";
     }
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     setSaving(true);
     try {
-      const updated = await systemApi.updateSettings(draft);
+      const updated = await systemApi.updateSettings({
+        ...draft,
+        webSearchBaseUrl: draft.webSearchBaseUrl.trim(),
+      });
       setData((prev) => ({ ...prev, settings: updated }));
       notify("Settings saved to SQLite.");
     } catch (error) {
@@ -86,11 +116,12 @@ export function SettingsPage() {
       setTokenError("Enter at least 2 characters.");
       return;
     }
+    if (tokenScopes.length === 0) {
+      setTokenError("Choose at least one thing this token may do.");
+      return;
+    }
     try {
-      const { record, secretOnce } = await authApi.createToken(tokenName.trim(), [
-        "agents:read",
-        "agents:control",
-      ]);
+      const { record, secretOnce } = await authApi.createToken(tokenName.trim(), tokenScopes);
       setData((prev) => ({ ...prev, tokens: [record, ...prev.tokens] }));
       setOnceTokenValue(secretOnce);
       setTokenName("");
@@ -190,7 +221,7 @@ export function SettingsPage() {
 
       <form className="section-block" onSubmit={handleSaveSettings} noValidate>
         <div className="section-header">
-          <h2>Runtime Limits & Retention (SQLite)</h2>
+          <h2>Limits, Retention & Search</h2>
         </div>
         <div className="grouped-card form-card">
           <div className="form-grid-2">
@@ -229,20 +260,37 @@ export function SettingsPage() {
               />
             </FormField>
             <FormField
-              id="set-metrics"
-              label="Metrics Sampling (sec)"
-              hint="Sampling interval between 5 and 300 seconds."
-              error={errors.metricsIntervalSec}
+              id="set-idle"
+              label="Sign Out After (idle minutes)"
+              hint="Allowed range: 5–1,440 minutes."
+              error={errors.sessionIdleMinutes}
             >
               <input
-                id="set-metrics"
+                id="set-idle"
                 type="number"
                 inputMode="numeric"
                 min={5}
-                max={300}
+                max={1440}
                 className="input"
-                value={draft.metricsIntervalSec}
-                onChange={(e) => setDraft({ ...draft, metricsIntervalSec: Number(e.target.value) })}
+                value={draft.sessionIdleMinutes}
+                onChange={(e) => setDraft({ ...draft, sessionIdleMinutes: Number(e.target.value) })}
+              />
+            </FormField>
+            <FormField
+              id="set-daily-tokens"
+              label="Daily Token Limit"
+              hint="All agents together. New runs stop when it is reached. 0 means no limit."
+              error={errors.dailyTokenLimit}
+            >
+              <input
+                id="set-daily-tokens"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={1_000_000_000}
+                className="input"
+                value={draft.dailyTokenLimit}
+                onChange={(e) => setDraft({ ...draft, dailyTokenLimit: Number(e.target.value) })}
               />
             </FormField>
             <FormField
@@ -263,6 +311,44 @@ export function SettingsPage() {
                 <option value="never">Never</option>
               </select>
             </FormField>
+            <FormField
+              id="set-search"
+              label="Web Search Provider"
+              hint="Tavily and Brave need a key; save it under Search Keys."
+            >
+              <select
+                id="set-search"
+                className="input"
+                value={draft.webSearchProvider}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    webSearchProvider: e.target.value as RuntimeSettings["webSearchProvider"],
+                  })
+                }
+              >
+                <option value="">Server default</option>
+                <option value="duckduckgo">DuckDuckGo (no key)</option>
+                <option value="tavily">Tavily</option>
+                <option value="brave">Brave</option>
+                <option value="searxng">SearXNG (your own server)</option>
+              </select>
+            </FormField>
+            {draft.webSearchProvider === "searxng" ? (
+              <FormField
+                id="set-search-url"
+                label="SearXNG Address"
+                error={errors.webSearchBaseUrl}
+              >
+                <input
+                  id="set-search-url"
+                  type="url"
+                  className="input mono"
+                  value={draft.webSearchBaseUrl}
+                  onChange={(e) => setDraft({ ...draft, webSearchBaseUrl: e.target.value })}
+                />
+              </FormField>
+            ) : null}
           </div>
           <div className="form-submit-row">
             <button type="submit" className="btn btn-primary" disabled={saving}>
@@ -272,6 +358,8 @@ export function SettingsPage() {
         </div>
       </form>
 
+      <WebSearchSection />
+
       <section className="section-block">
         <div className="section-header">
           <h2>Scoped API Tokens (SHA-256 Hashed)</h2>
@@ -280,6 +368,8 @@ export function SettingsPage() {
             className="btn btn-secondary btn-compact"
             onClick={() => {
               setOnceTokenValue(null);
+              setTokenError("");
+              setTokenScopes(DEFAULT_SCOPES);
               setTokenOpen(true);
             }}
           >
@@ -407,7 +497,12 @@ export function SettingsPage() {
             <p className="mono token-once">{onceTokenValue}</p>
           </div>
         ) : (
-          <form id="create-token-form" onSubmit={handleCreateToken} noValidate>
+          <form
+            id="create-token-form"
+            className="form-stack"
+            onSubmit={handleCreateToken}
+            noValidate
+          >
             <FormField
               id="tok-name"
               label="Token Label"
@@ -423,6 +518,27 @@ export function SettingsPage() {
                 placeholder="e.g., Termux CLI Script"
               />
             </FormField>
+            <fieldset className="settings-group">
+              <legend className="field-label">This Token May</legend>
+              <div className="form-stack">
+                {TOKEN_SCOPES.map(([scope, label]) => (
+                  <label key={scope} className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={tokenScopes.includes(scope)}
+                      onChange={(e) =>
+                        setTokenScopes((prev) =>
+                          e.target.checked ? [...prev, scope] : prev.filter((s) => s !== scope),
+                        )
+                      }
+                    />
+                    <span>
+                      {label} <span className="mono field-hint">{scope}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           </form>
         )}
       </Modal>

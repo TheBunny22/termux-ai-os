@@ -165,6 +165,20 @@ class AgentRepository:
         )
         return self.get_agent(agent_id)
 
+    def list_started(self) -> list[sqlite3.Row]:
+        """Agents the user has started and not stopped since."""
+        return self._db.fetch_all(
+            "SELECT * FROM agents WHERE desired_state = 'running' ORDER BY created_at;"
+        )
+
+    def clear_step_limit(self, agent_id: str) -> None:
+        """Drop the API-only step limit once the loop settings are saved explicitly."""
+        self._db.execute(
+            "UPDATE agents SET parameters_json = json_remove(parameters_json, '$.max_tool_steps') "
+            "WHERE id = ?;",
+            (agent_id,),
+        )
+
     def delete_agent(self, agent_id: str) -> bool:
         with self._db.write() as conn:
             cur = conn.execute("DELETE FROM agents WHERE id = ?;", (agent_id,))
