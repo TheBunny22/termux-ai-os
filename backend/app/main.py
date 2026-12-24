@@ -158,9 +158,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     provider_service = ProviderService(resolved_settings, provider_repo, system_repo, vault)
     supervisor = ProcessSupervisor(resolved_settings, agent_repo, system_repo, event_bus=event_bus)
-    agent_service = AgentService(
-        resolved_settings, agent_repo, provider_repo, system_repo, supervisor
-    )
     ext_service = ExtensionService(
         resolved_settings,
         ext_repo,
@@ -200,6 +197,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     for definition, handler in get_delegation_tools(run_service):
         tool_registry.register(definition, handler)
+    agent_service = AgentService(
+        resolved_settings,
+        agent_repo,
+        provider_repo,
+        system_repo,
+        supervisor,
+        run_service.cancel_agent_runs,
+    )
     system_service = SystemService(
         resolved_settings,
         db,

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN
+from tests.conftest import TEST_ADMIN_PASSWORD, TEST_BOOTSTRAP_TOKEN, mark_started
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -165,6 +165,7 @@ def test_run_failure_branches_do_not_strand_runs_and_capacity_uses_count(tmp_pat
         )
         assert created.status_code == 201
         agent_id = str(created.json()["id"])
+        mark_started(app, agent_id)
 
         run_service = app.state.run_service
         runs_repo = app.state.db

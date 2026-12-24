@@ -76,6 +76,13 @@ class RunRepository:
             (agent_id, conversation_id, conversation_id, limit),
         )
 
+    def active_run_ids(self, agent_id: str) -> list[str]:
+        rows = self._db.fetch_all(
+            "SELECT id FROM agent_runs WHERE agent_id = ? AND status IN ('queued', 'running');",
+            (agent_id,),
+        )
+        return [str(r["id"]) for r in rows]
+
     def mark_running(self, run_id: str) -> bool:
         with self._db.write() as conn:
             cur = conn.execute(

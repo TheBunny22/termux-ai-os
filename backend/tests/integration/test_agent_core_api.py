@@ -11,6 +11,7 @@ from app.domain.enums import ProviderType
 from app.providers.base import ChatMessage, StreamChunk, TokenUsage, ToolCallRequest, ToolSpec
 from app.services.agent_core_service import AgentCoreService
 from app.services.provider_service import ProviderService
+from tests.conftest import mark_started
 
 
 async def test_profiles_intelligence_memory_isolation_and_run_state(
@@ -74,6 +75,7 @@ async def test_profiles_intelligence_memory_isolation_and_run_state(
         },
     )
     a1 = str(ag1.json()["id"])
+    mark_started(client._transport.app, a1)  # type: ignore[attr-defined]
     a2 = str(ag2.json()["id"])
 
     # Assigning Autonomous profile does NOT grant any tool permissions
@@ -281,6 +283,7 @@ async def test_parallel_read_only_tools_execute_when_enabled(
         },
     )
     aid = str(ag.json()["id"])
+    mark_started(client._transport.app, aid)  # type: ignore[attr-defined]
     await client.put(
         f"/api/v1/agents/{aid}/permissions",
         headers=headers,

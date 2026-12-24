@@ -26,7 +26,7 @@ from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
 from app.db.repositories.system import SystemRepository
-from app.domain.enums import PermissionScopeType, UserRole
+from app.domain.enums import AgentDesiredState, PermissionScopeType, UserRole
 from app.domain.errors import AppError, conflict, not_found, policy_denied
 from app.events.bus import EventBus
 from app.providers.base import ChatMessage, ToolCallRequest, ToolSpec
@@ -46,6 +46,7 @@ logger = logging.getLogger("app.services.run_service")
 _DEFAULT_RUN_TIMEOUT_SEC = 120.0
 # In-process cancels interrupt the task directly; the stored flag is only a fallback.
 _CANCEL_POLL_INTERVAL_SEC = 0.25
+_CANCEL_WAIT_SEC = 5.0
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 DELEGATE_TOOL_NAME = "agent_delegate"
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
@@ -135,7 +136,8 @@ class RunService:
         return {
             str(row["name"])
             for row in self._ext.list_tools()
-            if str(row["permission_scope"]) == "read_only" and bool(row["enabled"])
+            if str(row["permission_scope"]).endswith(("read_only", ":read"))
+            and bool(row["enabled"])
         }
 
     def _allowed_tool_specs(self, agent_id: str) -> list[ToolSpec]:
@@ -388,6 +390,10 @@ class RunService:
         delegated_by: str | None = None,
     ) -> RunResponse:
         agent_id = str(agent_row["id"])
+        if str(agent_row["desired_state"]) != AgentDesiredState.RUNNING.value:
+            raise conflict(
+                f"Start '{agent_row['name']}' first. A stopped or disabled agent does not work."
+            )
         conversation_id = self._conversations.open_for_run(
             agent_id, conversation_id, delegated_by=delegated_by
         )
@@ -456,11 +462,12 @@ class RunService:
         return _run_from_row(row)
 
     def _teammates(self, agent_id: str) -> list[sqlite3.Row]:
-        """Other enabled agents that were also granted the delegation tool."""
+        """Other started agents that were also granted the delegation tool."""
         return [
             row
             for row in self._agents.list_agents_with_tool(DELEGATE_TOOL_NAME)
-            if str(row["id"]) != agent_id and str(row["desired_state"]) != "disabled"
+            if str(row["id"]) != agent_id
+            and str(row["desired_state"]) == AgentDesiredState.RUNNING.value
         ]
 
     async def delegate(
@@ -584,6 +591,18 @@ class RunService:
                 task.cancel()
         return self.get_run(principal, agent_id, run_id)
 
+    async def cancel_agent_runs(self, agent_id: str) -> None:
+        """End everything the agent is working on, for when it is stopped or disabled."""
+        tasks = []
+        for run_id in self._runs.active_run_ids(agent_id):
+            self._runs.request_cancel(run_id)
+            task = self._active_tasks.get(run_id)
+            if task is not None:
+                task.cancel()
+                tasks.append(task)
+        if tasks:
+            await asyncio.wait(tasks, timeout=_CANCEL_WAIT_SEC)
+
     async def shutdown(self) -> None:
         tasks = list(self._active_tasks.values())
         for task in tasks:
@@ -700,30 +719,15 @@ class RunService:
         except (TypeError, ValueError):
             timeout_sec = _DEFAULT_RUN_TIMEOUT_SEC
 
-        tool_specs = self._allowed_tool_specs(agent_id)
+        limits = intel.loop
+        max_rounds = limits.max_iterations
+        tool_specs = self._allowed_tool_specs(agent_id) if limits.max_tool_calls else []
         teammates: list[sqlite3.Row] = []
         if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
             teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)
             if not teammates:
                 tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
-        try:
-            legacy_steps = int(params.get("max_tool_steps", intel.loop.max_tool_calls))
-        except (TypeError, ValueError):
-            legacy_steps = intel.loop.max_tool_calls
-        max_tool_steps = max(1, min(25, legacy_steps))
-        # Apply configured Agent Core loop bounds server-side.
-        effective_loop = intel.loop.model_copy(
-            update={"max_tool_calls": max_tool_steps}
-            if "max_tool_steps" in params and self._agent_core is None
-            else {}
-        )
-        if self._agent_core is not None and effective_loop.max_tool_calls > 0:
-            max_tool_steps = (
-                min(max_tool_steps, effective_loop.max_tool_calls)
-                if "max_tool_steps" in params
-                else effective_loop.max_tool_calls
-            )
-        loop_ctrl = AgenticLoopController(effective_loop)
+        loop_ctrl = AgenticLoopController(limits)
 
         # ── Agent Core: Chat History ────────────────────────────────────
         try:
@@ -800,6 +804,11 @@ class RunService:
                 "agents a task. They cannot see this conversation, so include all they need.\n"
             ) + "\n".join(f"- {t['slug']}: {str(t['description'])[:200]}" for t in teammates)
             system_prompt = system_prompt.strip()
+        if plan:
+            steps = "\n".join(f"{i}. {step.title}" for i, step in enumerate(plan, 1))
+            system_prompt = (
+                f"{system_prompt}\n\n[Plan]\nWork through these steps in order:\n{steps}".strip()
+            )
         built_ctx = self._token_budget.build(
             config=context_cfg,
             system_prompt=system_prompt,
@@ -856,7 +865,6 @@ class RunService:
         last_tool_error: dict[str, str] = {}
         disabled_tools_for_run: set[str] = set()
         read_only_tools = self._read_only_tool_names()
-        max_iters = max(max_tool_steps, effective_loop.max_iterations)
 
         self._emit_stage(
             run_id=run_id,
@@ -896,21 +904,25 @@ class RunService:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
             nonlocal last_cancel_check
-            for _step in range(max_iters + 1):
+            for _step in range(max_rounds + 1):
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
-                is_final_budget_pass = (_step >= max_tool_steps or force_final) and bool(tool_specs)
-                if is_final_budget_pass:
+                is_final_pass = _step >= max_rounds or force_final
+                if is_final_pass and tool_specs:
                     tool_step_limit_hit = True
                     completion_reason = force_reason or "tool_budget_reached"
+                    why = (
+                        "The last tool results brought nothing new."
+                        if force_reason == "no_progress_detected"
+                        else f"This run's tool limit is reached ({tool_calls_made} calls)."
+                    )
                     messages.append(
                         ChatMessage(
                             role="system",
                             content=(
-                                f"Tool step budget ({max_tool_steps}) or loop safeguard reached. "
-                                "Do not request any more tools. Summarize what you verified "
-                                "from the collected tool outputs and clearly state any gaps "
-                                "or unavailable tools."
+                                f"{why} Do not request any more tools. Summarize what you "
+                                "verified from the collected tool outputs and clearly state "
+                                "any gaps or unavailable tools."
                             ),
                         )
                     )
@@ -918,10 +930,7 @@ class RunService:
                         run_id=run_id,
                         agent_id=agent_id,
                         stage="processing_results",
-                        message=(
-                            f"Tool budget reached ({max_tool_steps}); "
-                            "summarizing collected results…"
-                        ),
+                        message=f"{why} Summarizing collected results…",
                     )
                 _fit_context()
                 step_text_parts: list[str] = []
@@ -936,8 +945,8 @@ class RunService:
                     temperature=float(params.get("temperature", 0.2)),
                     max_tokens=int(params.get("max_tokens", 1024)),
                     timeout_sec=timeout_sec,
-                    tools=None if is_final_budget_pass else (tool_specs if tool_specs else None),
-                    max_retries=effective_loop.max_retries,
+                    tools=None if is_final_pass else (tool_specs or None),
+                    max_retries=limits.max_retries,
                 ):
                     now = time.monotonic()
                     if now - last_cancel_check >= _CANCEL_POLL_INTERVAL_SEC:
@@ -1007,22 +1016,15 @@ class RunService:
                 if step_total_tokens is not None:
                     total_tokens = (total_tokens or 0) + step_total_tokens
 
-                if not step_tool_calls or self._tool_executor is None:
-                    if is_final_budget_pass and not "".join(step_text_parts).strip():
+                if not step_tool_calls or self._tool_executor is None or is_final_pass:
+                    if is_final_pass and not "".join(step_text_parts).strip():
                         raise AppError(
                             "TOOL_STEP_LIMIT",
-                            f"Agent reached maximum tool steps ({max_tool_steps}) "
-                            "without producing a final response.",
+                            f"The agent reached its tool limit ({tool_calls_made} calls in "
+                            f"{_step} rounds) without writing an answer.",
                             status_code=502,
                         )
                     return True
-
-                if _step >= max_tool_steps:
-                    raise AppError(
-                        "TOOL_STEP_LIMIT",
-                        f"Agent exceeded maximum tool steps ({max_tool_steps}).",
-                        status_code=502,
-                    )
 
                 messages.append(
                     ChatMessage(
@@ -1033,8 +1035,9 @@ class RunService:
                 )
                 parallel_results: dict[str, Any] = {}
                 if (
-                    effective_loop.parallel_tools
+                    limits.parallel_tools
                     and len(step_tool_calls) > 1
+                    and tool_calls_made + len(step_tool_calls) <= limits.max_tool_calls
                     and all(
                         tc.name in read_only_tools
                         and tc.name not in disabled_tools_for_run
@@ -1042,7 +1045,7 @@ class RunService:
                             f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, default=str)}",
                             0,
                         )
-                        < effective_loop.max_repeated_calls
+                        < limits.max_repeated_calls
                         for tc in step_tool_calls
                     )
                 ):
@@ -1080,47 +1083,43 @@ class RunService:
                     prior_count = seen_call_counts.get(sig_key, 0)
                     seen_call_counts[sig_key] = prior_count + 1
 
-                    # Loop / repeated-failure circuit breakers (avoids wasting budget).
-                    if tc.id not in parallel_results and tc.name in disabled_tools_for_run:
-                        tool_payload_text = json.dumps(
-                            {
-                                "error": "TOOL_CIRCUIT_OPEN",
-                                "message": (
-                                    f"Tool '{tc.name}' was skipped after repeated failures "
-                                    f"({last_tool_error.get(tc.name, 'unavailable')}). "
-                                    "Use another tool or summarize findings."
-                                ),
-                            }
+                    # Every call gets a result, also when a limit or safeguard skips it:
+                    # providers reject a request with unanswered tool calls.
+                    skipped: tuple[str, str, str] | None = None
+                    if tc.id in parallel_results:
+                        pass
+                    elif tool_calls_made >= limits.max_tool_calls:
+                        skipped = (
+                            "TOOL_CALL_LIMIT",
+                            f"Not run: the limit of {limits.max_tool_calls} tool calls for this "
+                            "run is used up. Answer with the results you have.",
+                            f"Skipped '{tc.name}': the tool call limit is reached.",
                         )
+                    elif tc.name in disabled_tools_for_run:
+                        skipped = (
+                            "TOOL_CIRCUIT_OPEN",
+                            f"Tool '{tc.name}' was skipped after repeated failures "
+                            f"({last_tool_error.get(tc.name, 'unavailable')}). "
+                            "Use another tool or summarize findings.",
+                            f"Skipped '{tc.name}' after repeated failures.",
+                        )
+                    elif prior_count >= limits.max_repeated_calls:
+                        skipped = (
+                            "TOOL_LOOP_DETECTED",
+                            f"Duplicate call to '{tc.name}' blocked to prevent a loop. "
+                            "Try different arguments, another tool, or conclude now.",
+                            f"Blocked duplicate call to '{tc.name}'.",
+                        )
+                    if skipped is not None:
+                        code, reason, notice = skipped
+                        tool_payload_text = json.dumps({"error": code, "message": reason})
                         tool_status = "skipped"
                         tool_duration = 0
                         self._emit_stage(
                             run_id=run_id,
                             agent_id=agent_id,
                             stage="tool_skipped",
-                            message=f"Skipped '{tc.name}' after repeated failures.",
-                            extra={"tool_name": tc.name},
-                        )
-                    elif (
-                        tc.id not in parallel_results
-                        and prior_count >= effective_loop.max_repeated_calls
-                    ):
-                        tool_payload_text = json.dumps(
-                            {
-                                "error": "TOOL_LOOP_DETECTED",
-                                "message": (
-                                    f"Duplicate call to '{tc.name}' blocked to prevent a loop. "
-                                    "Try different arguments, another tool, or conclude now."
-                                ),
-                            }
-                        )
-                        tool_status = "skipped"
-                        tool_duration = 0
-                        self._emit_stage(
-                            run_id=run_id,
-                            agent_id=agent_id,
-                            stage="tool_skipped",
-                            message=f"Blocked duplicate call to '{tc.name}'.",
+                            message=notice,
                             extra={"tool_name": tc.name},
                         )
                     else:
@@ -1178,7 +1177,7 @@ class RunService:
                                 last_tool_error[tc.name] = (tool_res.error_message or "tool error")[
                                     :180
                                 ]
-                                if err_count >= effective_loop.max_consecutive_failures:
+                                if err_count >= limits.max_consecutive_failures:
                                     disabled_tools_for_run.add(tc.name)
                         except AppError as exc:
                             tool_payload_text = json.dumps(
@@ -1192,7 +1191,7 @@ class RunService:
                             err_count = consecutive_tool_errors.get(tc.name, 0) + 1
                             consecutive_tool_errors[tc.name] = err_count
                             last_tool_error[tc.name] = redact_text(exc.message)[:180]
-                            if err_count >= effective_loop.max_consecutive_failures:
+                            if err_count >= limits.max_consecutive_failures:
                                 disabled_tools_for_run.add(tc.name)
 
                     self._runs.append_message(
@@ -1432,7 +1431,7 @@ class RunService:
                 "status": "completed",
                 "tool_calls_made": tool_calls_made,
                 "tool_step_limit_reached": tool_step_limit_hit,
-                "max_tool_steps": max_tool_steps,
+                "max_tool_steps": max_rounds,
                 "completion_reason": completion_reason,
                 "memory_refs": memory_refs,
                 "saved_memory_refs": saved_memory_refs,
