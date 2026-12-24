@@ -7,6 +7,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.history import repair_tool_pairs
 from app.core.intelligence import ContextConfig
 from app.providers.base import ChatMessage, ToolSpec
 
@@ -188,7 +189,7 @@ class TokenBudgetManager:
             if msg.role == "system":
                 continue
             dedupe_key = f"{msg.role}:{msg.content.strip()[:200]}"
-            if dedupe_key in seen_hashes and msg.role != "tool":
+            if dedupe_key in seen_hashes and msg.role != "tool" and not msg.tool_calls:
                 compactions += 1
                 continue
             seen_hashes.add(dedupe_key)
@@ -209,6 +210,9 @@ class TokenBudgetManager:
                 dropped.append(candidate)
         kept.reverse()
         dropped.reverse()
+        # Trimming can split a tool call from its result; providers reject such halves.
+        kept = repair_tool_pairs(kept)
+        used_hist = sum(estimate_message_tokens(m) for m in kept)
 
         summary_text: str | None = None
         summary_msg: ChatMessage | None = None

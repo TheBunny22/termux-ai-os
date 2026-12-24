@@ -10,6 +10,7 @@ import time
 import uuid
 from typing import Any
 
+from app.core.history import history_from_rows
 from app.core.intelligence import AgentIntelligenceConfig, PlanStepSchema
 from app.core.loop_controller import AgenticLoopController
 from app.core.memory_manager import wrap_untrusted_memories
@@ -649,19 +650,11 @@ class RunService:
         )
         prior_history: list[ChatMessage] = []
         if self._agent_core is not None and intel.context.history_budget > 0:
-            for row in self._runs.list_messages(agent_id, limit=40):
-                if str(row["run_id"] or "") == run_id:
-                    continue
-                role = str(row["role"])
-                if role in ("user", "assistant", "tool"):
-                    prior_history.append(
-                        ChatMessage(
-                            role=role,
-                            content=str(row["content"]),
-                            tool_name=str(row["tool_name"]) if row["tool_name"] else None,
-                            tool_call_id=str(row["tool_call_id"]) if row["tool_call_id"] else None,
-                        )
-                    )
+            prior_history = history_from_rows(
+                self._runs.list_messages(agent_id, limit=40),
+                exclude_run_id=run_id,
+                include_tools=bool(tool_specs),
+            )
         system_prompt = str(agent_row["system_prompt"]).strip()
         built_ctx = self._token_budget.build(
             config=intel.context,
