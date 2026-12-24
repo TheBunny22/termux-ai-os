@@ -369,6 +369,60 @@ describe("ConsolePage states, composer, and controls", () => {
     expect(screen.getByText("No matching messages")).toBeInTheDocument();
   });
 
+  it.each(["first message", "message after an earlier run"])(
+    "keeps live updates that arrive before the reply to the request (%s)",
+    async (kind) => {
+      const run = {
+        id: "new",
+        agent_id: "ag-1",
+        conversation_id: "c1",
+        status: "queued",
+        input_text: "Write a note",
+        output_text: null,
+        error_code: null,
+        error_message: null,
+        latency_ms: null,
+        total_tokens: null,
+        created_at: "2026-12-21T00:00:00.000Z",
+      };
+      const earlier = kind === "first message" ? [] : [{ ...run, id: "old", status: "completed" }];
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+        if (url.endsWith("/runs") && init?.method === "POST") {
+          wsHandler.current?.({
+            id: "e1",
+            type: "run.status",
+            channel: "agent:ag-1",
+            sequence: 2,
+            timestamp: "2026-12-21T00:00:00.000Z",
+            payload: {
+              agent_id: "ag-1",
+              run_id: "new",
+              stage: "waiting_approval",
+              message: "Waiting for your OK to use 'x'.",
+            },
+          });
+          return Promise.resolve(jsonResponse(run, 201));
+        }
+        if (url.includes("/runs")) return Promise.resolve(jsonResponse(earlier));
+        return Promise.resolve(jsonResponse([]));
+      });
+      render(
+        <ToastProvider>
+          <ConsolePage />
+        </ToastProvider>,
+      );
+      fireEvent.change(await screen.findByLabelText("Prompt message"), {
+        target: { value: "Write a note" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText("Write a note")).toBeInTheDocument();
+      expect(screen.getAllByText(/Waiting for your/).length).toBeGreaterThan(0);
+      expect(screen.queryByText("Queued for execution…")).not.toBeInTheDocument();
+    },
+  );
+
   it("renders persisted tool messages as collapsible ToolActivityCard items", async () => {
     const messages = [
       {

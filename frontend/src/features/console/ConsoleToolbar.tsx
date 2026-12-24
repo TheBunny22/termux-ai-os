@@ -35,6 +35,7 @@ const STAGE_CHIP_LABELS: Record<string, string> = {
   initializing: "Starting",
   connecting_provider: "Connecting",
   tool_running: "Using tools",
+  waiting_approval: "Needs approval",
   tool_call: "Using tools",
   processing_results: "Processing",
   generating_response: "Generating",

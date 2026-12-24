@@ -669,6 +669,60 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
   const isRunning = activeRun?.status === "queued" || activeRun?.status === "running";
 
+  /**
+   * Sends or repeats a task. Live updates of the new run can arrive before the reply to the
+   * request does, so the old run is cleared first and nothing is reset afterwards.
+   */
+  const startRun = async (request: () => Promise<BackendRun>, failure: string) => {
+    const previous = activeRun;
+    activeRunIdRef.current = null;
+    setActiveRun(null);
+    setStreamText("");
+    setToolEvents([]);
+    setActivityEntries([]);
+    setReplayGap(false);
+    setCurrentStage("queued");
+    setCurrentStageMessage("Queued for execution…");
+    setRunError(null);
+    setRunErrorCode(null);
+    setSubmitting(true);
+    try {
+      const created = await request();
+      activeRunIdRef.current = created.id;
+      selectChat(created.conversation_id);
+      setActiveRun(created);
+      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `local-${created.id}`,
+          agent_id: created.agent_id,
+          run_id: created.id,
+          role: "user",
+          content: created.input_text,
+          tool_name: null,
+          tool_call_id: null,
+          created_at: created.created_at,
+        },
+      ]);
+      autoScrollRef.current = true;
+      // Already finished: its last update came too early to change this run.
+      if (terminalRunsRef.current.has(created.id)) void loadHistory(selectedAgentId, false);
+      return created;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : failure;
+      activeRunIdRef.current = previous?.id ?? null;
+      setActiveRun(previous);
+      setCurrentStage(null);
+      setCurrentStageMessage(null);
+      setRunError(message);
+      notify(message, "error");
+      return null;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const submitPrompt = async () => {
     if (!selectedAgentId || isRunning || submitting) return;
     const trimmed = prompt.trim();
@@ -676,43 +730,12 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       setPromptError("Enter a prompt message before sending.");
       return;
     }
-    setSubmitting(true);
     setPromptError("");
-    setRunError(null);
-    setRunErrorCode(null);
-    try {
-      const created = await runsApi.create(selectedAgentId, trimmed, activeChatIdRef.current);
-      selectChat(created.conversation_id);
-      setPrompt("");
-      setStreamText("");
-      setToolEvents([]);
-      setActivityEntries([]);
-      setReplayGap(false);
-      setActiveRun(created);
-      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-      setCurrentStage("queued");
-      setCurrentStageMessage("Queued for execution…");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${created.id}`,
-          agent_id: selectedAgentId,
-          run_id: created.id,
-          role: "user",
-          content: trimmed,
-          tool_name: null,
-          tool_call_id: null,
-          created_at: created.created_at,
-        },
-      ]);
-      autoScrollRef.current = true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not start run.";
-      setRunError(message);
-      notify(message, "error");
-    } finally {
-      setSubmitting(false);
-    }
+    const created = await startRun(
+      () => runsApi.create(selectedAgentId, trimmed, activeChatIdRef.current),
+      "Could not start run.",
+    );
+    if (created) setPrompt("");
   };
 
   const handleSend = (event: FormEvent) => {
@@ -738,41 +761,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     if (!selectedAgentId || !run || isRunning || submitting || retryInFlightRef.current) return;
     if (!TERMINAL_STATUSES.has(run.status)) return;
     retryInFlightRef.current = true;
-    setSubmitting(true);
-    setRunError(null);
-    setRunErrorCode(null);
-    try {
-      const created = await runsApi.retry(selectedAgentId, run.id);
-      setStreamText("");
-      setToolEvents([]);
-      setActivityEntries([]);
-      setReplayGap(false);
-      setActiveRun(created);
-      setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-      setCurrentStage("queued");
-      setCurrentStageMessage("Retried run queued…");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${created.id}`,
-          agent_id: selectedAgentId,
-          run_id: created.id,
-          role: "user",
-          content: created.input_text,
-          tool_name: null,
-          tool_call_id: null,
-          created_at: created.created_at,
-        },
-      ]);
-      autoScrollRef.current = true;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Retry failed.";
-      setRunError(message);
-      notify(message, "error");
-    } finally {
-      retryInFlightRef.current = false;
-      setSubmitting(false);
-    }
+    await startRun(() => runsApi.retry(selectedAgentId, run.id), "Retry failed.");
+    retryInFlightRef.current = false;
   };
 
   const handleSelectRunFromPanel = async (run: BackendRun) => {
