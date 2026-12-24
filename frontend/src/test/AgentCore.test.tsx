@@ -24,7 +24,6 @@ const sampleProfile = {
       retrieval_limit: 8,
       importance_threshold: 0.3,
       auto_extract: true,
-      auto_summarize: true,
       retention_days: 90,
     },
     context: {
@@ -47,7 +46,7 @@ const sampleProfile = {
       timeout_sec: 180,
       parallel_tools: false,
     },
-    planning: { enabled: true, max_steps: 7, allow_replan: true },
+    planning: { enabled: true, max_steps: 7 },
   },
   created_at: "2026-12-21T00:00:00Z",
   updated_at: "2026-12-21T00:00:00Z",

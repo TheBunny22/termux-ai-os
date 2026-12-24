@@ -45,6 +45,12 @@ class SystemRepository:
             ),
         )
 
+    def prune_logs(self, retention_days: int) -> None:
+        self._db.execute(
+            "DELETE FROM event_logs WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?);",
+            (f"-{retention_days} days",),
+        )
+
     def query_logs(
         self,
         *,

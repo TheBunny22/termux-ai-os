@@ -419,7 +419,7 @@ Bounded rolling system metrics for sparklines in System Monitoring.
 
 ## 4. Retention, Rotation & Backup Policy
 
-- **`event_logs`:** Default retention 14 days or max 50,000 rows (pruned periodically by background maintenance job).
+- **`event_logs`:** Kept for `log_retention_days` (default 14); older rows are deleted at startup and daily.
 - **`metrics_snapshots`:** Default retention 24 hours at 15 s–30 s sampling (~2,880–5,760 rows max).
 - **`agent_processes`:** Retain latest 100 entries per agent (configurable).
 - **`audit_logs`:** Retained by default (90+ days configurable); never auto-purged silently for recent security history.

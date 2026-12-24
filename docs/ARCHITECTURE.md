@@ -74,8 +74,7 @@ flowchart TD
     Services --> Supervisor
     Supervisor <-->|"stdin/stdout NDJSON"| A1
     Supervisor <-->|"stdin/stdout NDJSON"| A2
-    A1 -.->|"Model/Tool Requests via IPC"| Supervisor
-    A2 -.->|"Model/Tool Requests via IPC"| Supervisor
+    Services -->|"Agent runs (RunService)"| Gateway
     Gateway --> OAI
     Gateway --> GEM
     Gateway --> OR
@@ -85,7 +84,7 @@ flowchart TD
     Tools --> MCP
 ```
 
-> **Key Security Property:** Agent worker processes **never** receive raw provider API keys. When an agent needs an LLM completion or a tool call, it emits a typed IPC request to the supervisor, which brokers the call through the **Provider Gateway** or **Tool Registry** after checking agent permissions and execution budgets. This keeps credentials strictly inside the control plane process.
+> **Key Security Property:** Agent worker processes **never** receive raw provider API keys. Runs execute inside the control plane (`RunService`), which calls the **Provider Gateway** and **Tool Registry** after checking agent permissions and execution budgets. Workers currently provide lifecycle supervision and heartbeats only.
 
 ---
 
@@ -188,7 +187,6 @@ Termux AI OS/
 │   │   │   ├── protocol.py          # NDJSON IPC message schemas & framing
 │   │   │   ├── supervisor.py        # Process supervisor, backoff, reconciliation
 │   │   │   ├── process_handle.py    # OS subprocess wrapper, env scrub, kill tree
-│   │   │   ├── broker.py            # Handles worker LLM/tool IPC requests securely
 │   │   │   └── worker.py            # Standalone entrypoint: python -m app.runtime.worker
 │   │   ├── services/                # Single source of business logic
 │   │   │   ├── auth_service.py
@@ -271,7 +269,7 @@ api/ (REST, JSON-RPC, WS)
            ├──► security/ (vault, RBAC, guards, redaction)
            ├──► providers/ (adapter gateway)
            ├──► tools/ , plugins/ , mcp/ (tool execution plane)
-           └──► runtime/ (process supervisor & IPC broker)
+           └──► runtime/ (process supervisor & heartbeat IPC)
 ```
 
 - `api/` handlers must **never** import `db/repositories/` directly or execute SQL.
@@ -368,7 +366,7 @@ All model providers implement one common interface:
 1. **Single-owner / small-team local control plane:** Termux AI OS primarily serves one device owner (with RBAC roles `admin`, `operator`, `viewer` ready for multi-user or read-only monitoring access).
 2. **External APIs first:** M1–M9 target cloud LLM providers (`openai`, `gemini`, `openrouter`, `deepseek`); local `llama.cpp` inference arrives in M10.
 3. **One process per active agent:** Gives strong crash isolation and independent restart/log/lifecycle tracking at the cost of a small Python interpreter overhead (~25–45 MB RSS per worker; mitigated by configurable concurrency cap).
-4. **Python 3.11+ & Node 20+ (dev/build only):** Termux hosts the Python backend + prebuilt `frontend/dist/`. Node.js is **not** required on Android at runtime.
+4. **Python 3.11+ & Node 22.22+ or 24.15+ (dev/build only):** Termux hosts the Python backend + prebuilt `frontend/dist/`. Node.js is **not** required on Android at runtime.
 5. **Single-node SQLite:** Concurrent writes stay moderate; WAL mode + short transactions + single-writer serialization prevent `database is locked` errors.
 
 ### Key Risks & Mitigations

@@ -141,7 +141,6 @@ describe("AI Agent Control Center UI", () => {
                 retrieval_limit: 6,
                 importance_threshold: 0.25,
                 auto_extract: true,
-                auto_summarize: true,
                 retention_days: 60,
               },
               context: {
@@ -164,7 +163,7 @@ describe("AI Agent Control Center UI", () => {
                 timeout_sec: 120,
                 parallel_tools: false,
               },
-              planning: { enabled: true, max_steps: 6, allow_replan: true },
+              planning: { enabled: true, max_steps: 6 },
             },
             updated_at: null,
           }),

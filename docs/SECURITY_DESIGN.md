@@ -152,6 +152,10 @@ All permission checks run inside **internal services** (defense in depth), never
 
 ---
 
+### Agent Delegation
+
+`agent_delegate` works only between agents that an admin has granted it to, only inside a user-started run, and one level deep. The teammate uses its own permissions, so grant it only to agents that may share capabilities. Each delegated run is audited with its `parent_run_id`.
+
 ### Agent Skills
 
 Skills are instruction text and are never executed. They start disabled, need `admin` approval of an exact SHA-256 fingerprint, are re-checked on every load, and grant no tool permission except the read-only `skill_load`. See [AGENT_SKILLS.md](AGENT_SKILLS.md).

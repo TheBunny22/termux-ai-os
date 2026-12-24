@@ -96,7 +96,7 @@ def test_memory_sanitization_secret_flag_and_injection_wrap() -> None:
 
 def test_planner_skips_trivial_and_tracks_multistep_phases() -> None:
     planner = PlanningEngine()
-    cfg = PlanningConfig(enabled=True, max_steps=5, allow_replan=True)
+    cfg = PlanningConfig(enabled=True, max_steps=5)
     assert planner.build_initial_plan(task="Hi", config=cfg, has_tools=False) == []
 
     plan = planner.build_initial_plan(

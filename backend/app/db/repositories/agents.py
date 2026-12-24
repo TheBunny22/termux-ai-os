@@ -180,6 +180,17 @@ class AgentRepository:
             (agent_id,),
         )
 
+    def list_agents_with_tool(self, tool_name: str) -> list[sqlite3.Row]:
+        return self._db.fetch_all(
+            """
+            SELECT a.* FROM agents a JOIN agent_permissions p ON p.agent_id = a.id
+            WHERE p.scope_type = 'tool' AND p.resource_id = ? AND p.action = 'invoke'
+              AND p.allowed = 1
+            ORDER BY a.slug;
+            """,
+            (tool_name,),
+        )
+
     def replace_permissions(
         self,
         agent_id: str,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -44,6 +45,7 @@ from app.events.bus import EventBus
 from app.logging_config import configure_logging
 from app.mcp.manager import McpManager
 from app.runtime.supervisor import ProcessSupervisor
+from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
 from app.security.vault import SecretVault
 from app.services.agent_core_service import AgentCoreService
@@ -55,6 +57,7 @@ from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
 from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
+from app.tools.builtins.delegation import get_delegation_tools
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.skills import get_skill_tools
@@ -87,6 +90,17 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
             return FileResponse(resolved)
 
         return FileResponse(index_file)
+
+
+async def _prune_logs_daily(system_repo: SystemRepository) -> None:
+    """Apply the log_retention_days setting at startup and once a day after that."""
+    while True:
+        try:
+            settings = SystemSettingsResponse.model_validate(system_repo.get_all_settings())
+            system_repo.prune_logs(settings.log_retention_days)
+        except Exception as exc:
+            logger.warning("Log pruning failed: %s.", type(exc).__name__)
+        await asyncio.sleep(24 * 60 * 60)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -171,6 +185,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         agent_core=agent_core_service,
         skills=skill_service,
     )
+    for definition, handler in get_delegation_tools(run_service):
+        tool_registry.register(definition, handler)
     system_service = SystemService(
         resolved_settings,
         db,
@@ -199,9 +215,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         run_service.reconcile_orphaned_runs()
         await supervisor.start()
+        prune_task = asyncio.create_task(_prune_logs_daily(system_repo))
         try:
             yield
         finally:
+            prune_task.cancel()
             await run_service.shutdown()
             await supervisor.shutdown()
 

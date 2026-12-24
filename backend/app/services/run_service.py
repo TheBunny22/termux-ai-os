@@ -22,7 +22,7 @@ from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
 from app.db.repositories.system import SystemRepository
 from app.domain.enums import PermissionScopeType, UserRole
-from app.domain.errors import AppError, conflict, not_found
+from app.domain.errors import AppError, conflict, not_found, policy_denied
 from app.events.bus import EventBus
 from app.providers.base import ChatMessage, ToolCallRequest, ToolSpec
 from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
@@ -41,6 +41,7 @@ _DEFAULT_RUN_TIMEOUT_SEC = 120.0
 # In-process cancels interrupt the task directly; the stored flag is only a fallback.
 _CANCEL_POLL_INTERVAL_SEC = 0.25
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
+DELEGATE_TOOL_NAME = "agent_delegate"
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
@@ -115,6 +116,7 @@ class RunService:
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
+        self._delegated_runs: set[str] = set()
 
     def _read_only_tool_names(self) -> set[str]:
         if self._ext is None:
@@ -333,7 +335,29 @@ class RunService:
         agent_row = self._agents.get_agent(agent_id)
         if not agent_row:
             raise not_found("Agent not found.")
+        return self._start_run(
+            agent_row,
+            payload.input_text,
+            initiated_by=principal.user_id,
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+        )
 
+    def _start_run(
+        self,
+        agent_row: sqlite3.Row,
+        input_text: str,
+        *,
+        initiated_by: str | None,
+        actor_type: str,
+        actor_id: str,
+        request_id: str | None = None,
+        ip_address: str | None = None,
+        parent_run_id: str | None = None,
+    ) -> RunResponse:
+        agent_id = str(agent_row["id"])
         max_concurrent = int(agent_row["max_concurrent_runs"])
         provider_id = str(agent_row["provider_id"]) if agent_row["provider_id"] else None
         provider_row = self._providers.get_provider(provider_id) if provider_id else None
@@ -344,8 +368,8 @@ class RunService:
         row = self._runs.create_run(
             run_id=run_id,
             agent_id=agent_id,
-            initiated_by=principal.user_id,
-            input_text=payload.input_text,
+            initiated_by=initiated_by,
+            input_text=input_text,
             provider_type=provider_type,
             model=model,
             max_concurrent=max_concurrent,
@@ -360,17 +384,18 @@ class RunService:
             agent_id=agent_id,
             run_id=run_id,
             role="user",
-            content=payload.input_text,
+            content=input_text,
         )
         self._system.append_audit(
-            actor_type=principal.audit_actor_type,
-            actor_id=principal.user_id,
+            actor_type=actor_type,
+            actor_id=actor_id,
             action="run.created",
             target_type="run",
             target_id=run_id,
             outcome="success",
-            request_id=principal.request_id,
-            ip_address=principal.ip_address,
+            request_id=request_id,
+            ip_address=ip_address,
+            metadata={"parent_run_id": parent_run_id} if parent_run_id else None,
         )
         self._emit_run_event(
             "run.queued",
@@ -385,14 +410,58 @@ class RunService:
             persist_message=f"Run queued for model '{model}'.",
         )
 
-        task = asyncio.create_task(self._execute_run(run_id, agent_id, payload.input_text))
+        if parent_run_id:
+            self._delegated_runs.add(run_id)
+        task = asyncio.create_task(self._execute_run(run_id, agent_id, input_text))
         self._active_tasks[run_id] = task
         task.add_done_callback(lambda t: self._on_run_task_done(t, run_id, agent_id))
         return _run_from_row(row)
 
+    def _teammates(self, agent_id: str) -> list[sqlite3.Row]:
+        """Other enabled agents that were also granted the delegation tool."""
+        return [
+            row
+            for row in self._agents.list_agents_with_tool(DELEGATE_TOOL_NAME)
+            if str(row["id"]) != agent_id and str(row["desired_state"]) != "disabled"
+        ]
+
+    async def delegate(
+        self, *, agent_id: str, parent_run_id: str | None, target_slug: str, task: str
+    ) -> dict[str, Any]:
+        """Run ``task`` on a teammate and return its answer. Delegation is one level deep."""
+        parent = self._runs.get_run(parent_run_id) if parent_run_id else None
+        if parent is None or parent_run_id in self._delegated_runs:
+            raise policy_denied("Delegation is only available to a run started by a user.")
+        payload = RunCreateRequest(input_text=task)
+        teammates = {str(row["slug"]): row for row in self._teammates(agent_id)}
+        if target_slug not in teammates:
+            raise policy_denied(f"Unknown teammate. Available: {', '.join(teammates) or 'none'}.")
+        run = self._start_run(
+            teammates[target_slug],
+            payload.input_text,
+            initiated_by=str(parent["initiated_by"]) if parent["initiated_by"] else None,
+            actor_type="system",
+            actor_id=agent_id,
+            parent_run_id=parent_run_id,
+        )
+        child = self._active_tasks[run.id]
+        try:
+            # Awaiting the task directly would lose our own cancellation: runs absorb theirs.
+            await asyncio.wait({child})
+        except asyncio.CancelledError:
+            child.cancel()
+            raise
+        row = self._runs.get_run(run.id)
+        status = str(row["status"]) if row else "failed"
+        if row is None or status != "completed":
+            reason = (row["error_message"] if row else None) or "no details"
+            raise AppError("DELEGATION_FAILED", f"{target_slug} run {status}: {reason}")
+        return {"agent": target_slug, "run_id": run.id, "answer": str(row["output_text"] or "")}
+
     def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
         """Safety net: a finished task must never leave its run queued or running."""
         self._active_tasks.pop(run_id, None)
+        self._delegated_runs.discard(run_id)
         cancelled = task.cancelled()
         exc = None if cancelled else task.exception()
         if exc is not None:
@@ -586,6 +655,11 @@ class RunService:
             timeout_sec = _DEFAULT_RUN_TIMEOUT_SEC
 
         tool_specs = self._allowed_tool_specs(agent_id)
+        teammates: list[sqlite3.Row] = []
+        if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
+            teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)
+            if not teammates:
+                tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
         try:
             legacy_steps = int(params.get("max_tool_steps", intel.loop.max_tool_calls))
         except (TypeError, ValueError):
@@ -663,6 +737,12 @@ class RunService:
         system_prompt = str(agent_row["system_prompt"]).strip()
         if self._skills is not None and any(t.name == SKILL_TOOL_NAME for t in tool_specs):
             system_prompt = f"{system_prompt}\n\n{self._skills.prompt_block(agent_id)}".strip()
+        if teammates:
+            system_prompt = (
+                f"{system_prompt}\n\n[Teammates]\nUse {DELEGATE_TOOL_NAME} to give one of these "
+                "agents a task. They cannot see this conversation, so include all they need.\n"
+            ) + "\n".join(f"- {t['slug']}: {str(t['description'])[:200]}" for t in teammates)
+            system_prompt = system_prompt.strip()
         built_ctx = self._token_budget.build(
             config=intel.context,
             system_prompt=system_prompt,

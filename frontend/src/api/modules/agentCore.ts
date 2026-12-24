@@ -10,7 +10,6 @@ export interface AgentIntelligenceConfig {
     retrieval_limit: number;
     importance_threshold: number;
     auto_extract: boolean;
-    auto_summarize: boolean;
     retention_days: number;
   };
   context: {
@@ -36,7 +35,6 @@ export interface AgentIntelligenceConfig {
   planning: {
     enabled: boolean;
     max_steps: number;
-    allow_replan: boolean;
   };
 }
 

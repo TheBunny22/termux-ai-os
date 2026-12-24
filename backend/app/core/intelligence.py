@@ -21,7 +21,6 @@ class MemoryConfig(BaseModel):
     retrieval_limit: int = Field(default=6, ge=0, le=25)
     importance_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
     auto_extract: bool = True
-    auto_summarize: bool = True
     retention_days: int = Field(default=60, ge=1, le=365)
 
 
@@ -50,7 +49,6 @@ class LoopConfig(BaseModel):
 class PlanningConfig(BaseModel):
     enabled: bool = True
     max_steps: int = Field(default=6, ge=1, le=15)
-    allow_replan: bool = True
 
 
 class AgentIntelligenceConfig(BaseModel):
