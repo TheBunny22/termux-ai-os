@@ -12,6 +12,8 @@ from app.domain.enums import (
     RestartPolicy,
 )
 
+SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
 
 class AgentParameters(BaseModel):
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
@@ -21,7 +23,7 @@ class AgentParameters(BaseModel):
 
 
 class AgentCreateRequest(BaseModel):
-    slug: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    slug: str = Field(min_length=2, max_length=64, pattern=SLUG_PATTERN)
     name: str = Field(min_length=2, max_length=100)
     description: str = Field(default="", max_length=500)
     provider_id: str | None = None
@@ -36,9 +38,7 @@ class AgentCreateRequest(BaseModel):
 
 
 class AgentUpdateRequest(BaseModel):
-    slug: str | None = Field(
-        default=None, min_length=2, max_length=64, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
-    )
+    slug: str | None = Field(default=None, min_length=2, max_length=64, pattern=SLUG_PATTERN)
     name: str | None = Field(default=None, min_length=2, max_length=100)
     description: str | None = Field(default=None, max_length=500)
     provider_id: str | None = None

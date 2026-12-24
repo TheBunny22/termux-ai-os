@@ -10,7 +10,7 @@ from app.domain.errors import policy_denied
 from app.security.path_guard import resolve_within_root
 from app.tools.base import ToolDefinition, ToolExecutionContext, ToolHandler
 
-_MAX_FILE_BYTES = 1_048_576  # 1 MiB cap per read/write
+MAX_FILE_BYTES = 1_048_576  # 1 MiB cap per read/write
 
 
 async def _time_now(_args: dict[str, Any], _ctx: ToolExecutionContext) -> str:
@@ -35,7 +35,7 @@ async def _read_file(args: dict[str, Any], ctx: ToolExecutionContext) -> str:
         raise policy_denied("Path escapes the agent's restricted workspace directory.")
     if not target.is_file():
         raise FileNotFoundError(f"File '{rel_path}' does not exist in workspace.")
-    if target.stat().st_size > _MAX_FILE_BYTES:
+    if target.stat().st_size > MAX_FILE_BYTES:
         raise ValueError("File exceeds maximum allowed read size (1 MiB).")
     return target.read_text(encoding="utf-8", errors="replace")
 
@@ -44,7 +44,7 @@ async def _write_file(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[s
     rel_path = str(args.get("path", ""))
     content = str(args.get("content", ""))
     encoded = content.encode("utf-8")
-    if len(encoded) > _MAX_FILE_BYTES:
+    if len(encoded) > MAX_FILE_BYTES:
         raise ValueError("Content exceeds maximum allowed write size (1 MiB).")
     target = resolve_within_root(ctx.workspace_dir, rel_path)
     if target is None:
@@ -69,7 +69,7 @@ async def _search_text(args: dict[str, Any], ctx: ToolExecutionContext) -> list[
         safe_path = resolve_within_root(ctx.workspace_dir, rel.as_posix())
         if safe_path is None or not safe_path.is_file():
             continue
-        if safe_path.stat().st_size > _MAX_FILE_BYTES:
+        if safe_path.stat().st_size > MAX_FILE_BYTES:
             continue
         try:
             text = safe_path.read_text(encoding="utf-8", errors="ignore")

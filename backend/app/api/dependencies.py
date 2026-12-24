@@ -11,14 +11,18 @@ from app.domain.errors import forbidden, unauthenticated
 from app.security.rbac import require_scope as _enforce_scope
 from app.security.tokens import hash_token
 from app.services.agent_core_service import AgentCoreService
+from app.services.agent_files import AgentFileService
 from app.services.agent_service import AgentService
 from app.services.approvals import ApprovalService
 from app.services.auth_service import AuthService
+from app.services.blueprint_service import BlueprintService
 from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.schedule_service import ScheduleService
+from app.services.search_settings import SearchSettings
 from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
 
@@ -49,6 +53,26 @@ def get_provider_service(request: Request) -> ProviderService:
 
 def get_extension_service(request: Request) -> ExtensionService:
     svc: ExtensionService = request.app.state.extension_service
+    return svc
+
+
+def get_blueprint_service(request: Request) -> BlueprintService:
+    svc: BlueprintService = request.app.state.blueprint_service
+    return svc
+
+
+def get_agent_file_service(request: Request) -> AgentFileService:
+    svc: AgentFileService = request.app.state.agent_file_service
+    return svc
+
+
+def get_schedule_service(request: Request) -> ScheduleService:
+    svc: ScheduleService = request.app.state.schedule_service
+    return svc
+
+
+def get_search_settings(request: Request) -> SearchSettings:
+    svc: SearchSettings = request.app.state.search_settings
     return svc
 
 

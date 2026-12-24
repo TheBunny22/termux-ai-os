@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.api.dependencies import get_system_service, require_principal, require_scope
+from app.api.dependencies import (
+    get_search_settings,
+    get_system_service,
+    require_principal,
+    require_scope,
+)
 from app.schemas.system import (
     AuditEntryResponse,
     BackupResponse,
     BackupRestoreResponse,
     LogEntryResponse,
+    SearchSecretName,
+    SearchSecretRequest,
+    SearchSecretResponse,
     SystemInfoResponse,
     SystemMetricsResponse,
     SystemOverviewResponse,
@@ -115,6 +123,37 @@ async def update_settings(
     _: None = Depends(require_scope("settings:control")),
 ) -> SystemSettingsResponse:
     return get_system_service(request).update_settings(principal, payload)
+
+
+@router.get("/settings/secrets", response_model=list[SearchSecretResponse])
+async def list_search_secrets(
+    request: Request,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:read")),
+) -> list[SearchSecretResponse]:
+    return get_search_settings(request).list_secrets(principal)
+
+
+@router.put("/settings/secrets/{name}", response_model=SearchSecretResponse)
+async def save_search_secret(
+    request: Request,
+    name: SearchSecretName,
+    payload: SearchSecretRequest,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:control")),
+) -> SearchSecretResponse:
+    return get_search_settings(request).save_secret(principal, name, payload.value)
+
+
+@router.delete("/settings/secrets/{name}", status_code=204)
+async def delete_search_secret(
+    request: Request,
+    name: SearchSecretName,
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("settings:control")),
+) -> Response:
+    get_search_settings(request).delete_secret(principal, name)
+    return Response(status_code=204)
 
 
 @router.get("/system/backups", response_model=list[BackupResponse])

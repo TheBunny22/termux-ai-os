@@ -155,6 +155,15 @@ class ConversationService:
         latest = self._repo.latest_user_chat(agent_id) or self._repo.create(agent_id)
         return str(latest["id"])
 
+    def open_for_schedule(
+        self, agent_id: str, conversation_id: str | None, schedule_name: str
+    ) -> str:
+        """A schedule keeps one chat of its own, and gets a new one when that was deleted."""
+        if conversation_id is not None and self._repo.get(agent_id, conversation_id):
+            return conversation_id
+        title = f"Schedule: {schedule_name}"[:_TITLE_CHARS]
+        return str(self._repo.create(agent_id, title=title, source="delegated")["id"])
+
     def record_use(self, conversation_id: str, input_text: str) -> None:
         title = " ".join(redact_text(input_text).split())[:_TITLE_CHARS]
         self._repo.record_use(conversation_id, title)

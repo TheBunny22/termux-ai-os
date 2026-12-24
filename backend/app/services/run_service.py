@@ -424,6 +424,29 @@ class RunService:
             conversation_id=payload.conversation_id,
         )
 
+    def start_scheduled(
+        self,
+        agent_id: str,
+        prompt: str,
+        *,
+        schedule_name: str,
+        conversation_id: str | None,
+        created_by: str | None,
+    ) -> RunResponse:
+        """Start a run for a schedule, in the schedule's own chat."""
+        agent_row = self._agents.get_agent(agent_id)
+        if not agent_row:
+            raise not_found("Agent not found.")
+        return self._start_run(
+            agent_row,
+            prompt,
+            initiated_by=created_by,
+            actor_type="system",
+            actor_id="schedule",
+            conversation_id=conversation_id,
+            schedule_name=schedule_name,
+        )
+
     def _start_run(
         self,
         agent_row: sqlite3.Row,
@@ -437,15 +460,21 @@ class RunService:
         parent_run_id: str | None = None,
         conversation_id: str | None = None,
         delegated_by: str | None = None,
+        schedule_name: str | None = None,
     ) -> RunResponse:
         agent_id = str(agent_row["id"])
         if str(agent_row["desired_state"]) != AgentDesiredState.RUNNING.value:
             raise conflict(
                 f"Start '{agent_row['name']}' first. A stopped or disabled agent does not work."
             )
-        conversation_id = self._conversations.open_for_run(
-            agent_id, conversation_id, delegated_by=delegated_by
-        )
+        if schedule_name is not None:
+            conversation_id = self._conversations.open_for_schedule(
+                agent_id, conversation_id, schedule_name
+            )
+        else:
+            conversation_id = self._conversations.open_for_run(
+                agent_id, conversation_id, delegated_by=delegated_by
+            )
         max_concurrent = int(agent_row["max_concurrent_runs"])
         provider_id = str(agent_row["provider_id"]) if agent_row["provider_id"] else None
         provider_row = self._providers.get_provider(provider_id) if provider_id else None
@@ -464,7 +493,7 @@ class RunService:
             conversation_id=conversation_id,
         )
         if row is None:
-            if delegated_by is not None:
+            if delegated_by is not None or schedule_name is not None:
                 self._conversations.discard_if_empty(conversation_id)
             raise AppError(
                 "CAPACITY_EXCEEDED",
