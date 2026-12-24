@@ -1,6 +1,6 @@
 # System Control Center: Discussion and Architecture Plan
 
-> **Status:** M11 is built (2026-12-24); results are in section 8. M12 and later are proposals. Decisions marked **Open** need the owner.
+> **Status:** M11 and M12 are built (2026-12-24); results are in sections 8 and 9. M13 and later are proposals. Decisions marked **Open** need the owner.
 > **Note:** section 2 describes the app before M11.
 > **Checked against:** commit `3284e5e`.
 > **Source:** the owner's feature brief, sections 0 to 10. The brief ends in the middle of section 10 ("Show: -"), so anything after that is not covered.
@@ -220,7 +220,55 @@ One at a time, each useful alone and released through its own pull request.
 
 ---
 
-## 9. Risks
+## 9. M12 in detail
+
+**Goal:** the agent proposes a change, a card shows exactly what will change, and the app applies it only after an administrator approves.
+
+**Decisions made while planning**
+
+- **O3:** every change asks, as recommended.
+- **What is stored is what is applied.** `after_json` holds the checked values that the card shows, so there is no separate `arguments_json`. The before values take the place of `target_version`: a proposal is refused when any of them has changed.
+- **The tool does not wait.** It stores the proposal and returns. A proposal waits for 24 hours, also across a restart. A newer one from the same tool for the same target replaces the older card. At most ten wait at a time.
+- **Not offered, because the page must show more than a card can:** deleting an agent, a provider's address or headers, and turning on a plugin, MCP server, or skill. Turning those off is offered.
+- **Extra statuses:** `undoing` and `undone`.
+
+**Order of work:** (1) table, service, and one tool from chat to undo; (2) the other tools; (3) cards; (4) tests, browser check, and documents.
+
+| Files | Change |
+|---|---|
+| `db/migrations/0010_system_actions.sql`, `db/repositories/system_actions.py` | New table |
+| `services/system_targets.py` | Reads, checks, and writes one agent, provider, tool, memory, or the settings as plain fields, through the existing services |
+| `services/system_action_service.py` | Propose, approve, refuse, undo, and check interrupted changes |
+| `tools/builtins/system_changes.py` | `system.create_agent`, `update_agent`, `agent_access`, `control_agent`, `test_agent`, `update_provider`, `update_extension`, `update_memory`, `update_settings`, and `system.changes` to read the outcome |
+| `api/rest/control.py`, `api/rpc/dispatcher.py` | List, decide, undo |
+| `features/control/ControlActions.tsx` | Cards and recent changes |
+
+| # | Acceptance criterion | Test case | Test type | Result |
+|---|---|---|---|---|
+| 1 | No change tool changes anything before approval, whatever text it read | Snapshot of every table around each tool | Integration, AI system | PASS |
+| 2 | Only a signed-in administrator can list, approve, or undo; the agent cannot approve | Each role, API token, REST and RPC | Security | PASS |
+| 3 | The stored change is applied exactly once | Approve twice at the same time | Integration | PASS |
+| 4 | A target that changed in the meantime is not touched | Edit between proposal and approval | Integration | PASS |
+| 5 | Text that looks like a key is refused and not stored | Key in instructions, memory, and message | Security | PASS |
+| 6 | The system agent and its tools cannot be a target; unsafe fields are refused | Its name, ID, `system.*` tools, provider address, plugin on | Security | PASS |
+| 7 | New access is listed first on the card | Tools, fewer questions, more tokens | API, component | PASS |
+| 8 | An agent made by chat is stopped, asks before riskier tools, and can be tested before it is started | Whole path with a stand-in model | User journey | PASS |
+| 9 | Undo restores the old values, and refuses when they changed since | Every kind that can be undone | Integration | PASS |
+| 10 | After a restart, a proposal still waits, and an interrupted change is checked, never repeated | New app on the same database | Integration | PASS |
+| 11 | An upgrade keeps all data, and the table refuses bad values | Migrate a filled database | Database | PASS |
+| 12 | The audit log names the person, the change, and the outcome | Approve, refuse, undo | Security | PASS |
+| 13 | The cards show loading, empty, success, and error, and fit 360 px | Component tests, then a browser check | Component, manual | PASS |
+| 14 | A real model proposes sensible changes | Live question set | Manual, live | NOT RUN: no provider key |
+
+**Tests:** `backend/tests/integration/test_control_changes.py` (1 to 12), `frontend/src/test/ControlPage.test.tsx` (13), and `backend/tests/integration/test_control_center_live.py` (14). The browser check used a stand-in model at 360 and 1280 px.
+
+**QA skills:** as for M11.
+
+**Out of scope for M12:** model routing, resuming tasks, source code, and workflows.
+
+---
+
+## 10. Risks
 
 | Risk | Answer |
 |---|---|

@@ -26,7 +26,7 @@ from app.main import create_app
 from app.providers.base import ChatMessage, StreamChunk, ToolCallRequest
 from app.security.passwords import hash_password
 from app.security.rbac import DOCUMENTED_TOKEN_SCOPES
-from app.services.agent_access import SYSTEM_TOOL_NAMES
+from app.services.agent_access import SYSTEM_READ_TOOLS, SYSTEM_TOOL_NAMES
 from app.services.doc_search import APP_ROOT, DocSearch
 from app.services.principal import Principal
 from app.services.system_agent_service import SYSTEM_PROMPT, SYSTEM_SKILL_ID
@@ -382,6 +382,7 @@ def _every_call(agent: str, run_id: str) -> list[tuple[str, dict[str, Any]]]:
         ("system.memory", {"agent": agent, "query": "tea"}),
         ("system.docs", {"query": "token limit"}),
         ("system.docs", {"file": "docs/AGENT_CORE.md"}),
+        ("system.changes", {}),
     ]
 
 
@@ -441,7 +442,7 @@ async def test_every_tool_reads_without_secrets_or_changes(tmp_path: Path) -> No
             for hidden in ("masked_hint", "password_hash", "ciphertext", "ip_address"):
                 assert hidden not in result.output, (name, hidden)
             used.add(name)
-        assert used == SYSTEM_TOOL_NAMES
+        assert used == SYSTEM_READ_TOOLS
         after = snapshot()
         # Searching memories counts how often each was used; nothing else may differ.
         assert {t for t in tables if before[t] != after[t]} <= {"agent_memories"}
@@ -627,7 +628,7 @@ def test_an_upgrade_keeps_every_agent(tmp_path: Path) -> None:
             (f"id{i}", f"slug{i}"),
         )
     before = [tuple(r) for r in db.fetch_all("SELECT * FROM agents;")]
-    assert apply_migrations(db) == ["0009_system_agent"]
+    assert apply_migrations(db)[0] == "0009_system_agent"
     after = [tuple(r) for r in db.fetch_all("SELECT * FROM agents;")]
     assert after == [(*row, 0) for row in before]
     assert db.fetch_all("PRAGMA foreign_key_check;") == []

@@ -116,8 +116,9 @@ export function ControlSetup({
         </div>
         <div className="grouped-card form-card">
           <p className="field-hint">
-            Ask how the app works, why a task failed, or what an agent is set up to do. It can only
-            read: it cannot change, start, or delete anything. Only administrators can use it.
+            Ask how the app works or why a task failed, or have an agent created or changed. It only
+            proposes: you see each change first and approve or refuse it. Only administrators can
+            use it.
           </p>
           <FormField id="control-provider" label="Provider">
             <select

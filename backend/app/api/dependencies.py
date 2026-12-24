@@ -24,6 +24,7 @@ from app.services.run_service import RunService
 from app.services.schedule_service import ScheduleService
 from app.services.search_settings import SearchSettings
 from app.services.skill_service import SkillService
+from app.services.system_action_service import SystemActionService
 from app.services.system_agent_service import SystemAgentService
 from app.services.system_service import SystemService
 
@@ -84,6 +85,11 @@ def get_approval_service(request: Request) -> ApprovalService:
 
 def get_system_agent_service(request: Request) -> SystemAgentService:
     svc: SystemAgentService = request.app.state.system_agent_service
+    return svc
+
+
+def get_system_action_service(request: Request) -> SystemActionService:
+    svc: SystemActionService = request.app.state.system_action_service
     return svc
 
 

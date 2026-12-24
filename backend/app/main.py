@@ -48,6 +48,7 @@ from app.db.repositories.runs import RunRepository
 from app.db.repositories.schedules import ScheduleRepository
 from app.db.repositories.skills import SkillRepository
 from app.db.repositories.system import SystemRepository
+from app.db.repositories.system_actions import SystemActionRepository
 from app.db.repositories.templates import TemplateRepository
 from app.events.bus import EventBus
 from app.logging_config import configure_logging
@@ -73,13 +74,16 @@ from app.services.run_service import RunService
 from app.services.schedule_service import ScheduleService
 from app.services.search_settings import SearchSettings
 from app.services.skill_service import SkillService
+from app.services.system_action_service import SystemActionService
 from app.services.system_agent_service import SystemAgentService
 from app.services.system_service import SystemService
+from app.services.system_targets import SystemTargets
 from app.tools.builtins.delegation import get_delegation_tools
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.skills import get_skill_tools
 from app.tools.builtins.system import get_system_tools
+from app.tools.builtins.system_changes import get_system_change_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -261,6 +265,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs=DocSearch(),
     ):
         tool_registry.register(definition, handler)
+    system_targets = SystemTargets(
+        agents=agent_service,
+        blueprints=blueprint_service,
+        core=agent_core_service,
+        runs=run_service,
+        providers=provider_service,
+        extensions=ext_service,
+        skills=skill_service,
+        system=system_service,
+    )
+    system_action_service = SystemActionService(
+        SystemActionRepository(db), system_targets, agent_repo, system_repo, event_bus
+    )
+    for definition, handler in get_system_change_tools(
+        actions=system_action_service,
+        targets=system_targets,
+        agents=agent_service,
+        core=agent_core_service,
+        providers=provider_service,
+        extensions=ext_service,
+        skills=skill_service,
+    ):
+        tool_registry.register(definition, handler)
     system_agent_service = SystemAgentService(
         agent_repo,
         provider_repo,
@@ -344,6 +371,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.conversation_service = conversation_service
     application.state.skill_service = skill_service
     application.state.system_service = system_service
+    application.state.system_action_service = system_action_service
     application.state.system_agent_service = system_agent_service
 
     application.add_middleware(RequestContextMiddleware)

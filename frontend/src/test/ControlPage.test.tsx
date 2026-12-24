@@ -63,6 +63,8 @@ let status: object;
 let providers: object[];
 let calls: { method: string; url: string; body: unknown }[];
 let failing: boolean;
+let actions: Record<string, unknown>[];
+let decided: Record<string, unknown>;
 
 function answer(data: unknown, code = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -77,12 +79,18 @@ beforeEach(() => {
   providers = [provider];
   calls = [];
   failing = false;
+  actions = [];
+  decided = {};
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     const method = init?.method ?? "GET";
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : null;
     calls.push({ method, url, body });
     if (failing) return answer({ error: { code: "X", message: "Server is busy." } }, 503);
+    if (url.includes("/control/actions")) {
+      if (method === "POST") actions = actions.map((a) => ({ ...a, ...decided }));
+      return answer(method === "POST" ? actions[0] : actions);
+    }
     if (url.includes("/control")) {
       if (method === "PUT") status = (body as { enabled: boolean }).enabled ? on : { ...on, enabled: false };
       return answer(status);
@@ -126,7 +134,7 @@ describe("Control Center page", () => {
     fireEvent.click(button);
     expect(await screen.findByRole("log")).toBeInTheDocument();
     expect(puts()).toEqual([{ provider_id: "p1", model: "small-model", enabled: true }]);
-    expect(screen.getByText("Reading only")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing changes until you approve/)).toBeInTheDocument();
     // The list of ordinary agents is never requested.
     expect(calls.some((c) => /\/agents(\?|$)/.test(c.url))).toBe(false);
   });
@@ -194,6 +202,123 @@ describe("Control Center page", () => {
     fireEvent.click(button);
     await waitFor(() => expect(screen.getByText("Server is busy.")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Turn On" })).toBeEnabled();
+  });
+});
+
+const change = {
+  id: "a1",
+  tool_name: "system.update_agent",
+  target_type: "agent",
+  target_id: "x",
+  title: "Change the agent 'Writer'",
+  notes: ["New access: web_fetch (medium risk)."],
+  changes: [
+    { field: "tools", before: ["time.now"], after: ["time.now", "web_fetch"] },
+    { field: "system_prompt", before: "", after: "<b>Write</b>" },
+    { field: "memory.enabled", before: true, after: false },
+    { field: "loop.max_tokens_per_day", before: 0, after: 500 },
+    { field: "loop.ask_before", before: "never", after: "medium" },
+  ],
+  status: "pending",
+  undoable: false,
+  error: null,
+  created_at: "2026-01-01T00:00:00Z",
+  decided_at: null,
+  expires_at: "2026-01-02T00:00:00Z",
+};
+const posts = () => calls.filter((c) => c.method === "POST" && c.url.includes("/actions"));
+
+describe("Proposed changes", () => {
+  beforeEach(() => {
+    status = { ...on, skill_approved: true };
+  });
+
+  it("shows the exact values and what to look at first, then sends one answer", async () => {
+    actions = [change];
+    decided = { status: "applied", undoable: true };
+    open();
+    const card = await screen.findByRole("article", { name: change.title });
+    expect(within(card).getByRole("listitem")).toHaveTextContent("New access: web_fetch");
+    expect(card).toHaveTextContent("ToolsNowtime.nowNewtime.now, web_fetch");
+    expect(card).toHaveTextContent("InstructionsNowNoneNew<b>Write</b>");
+    expect(card).toHaveTextContent("Memory: enabledNowOnNewOff");
+    expect(card).toHaveTextContent("NowNo limitNew500");
+    expect(card).toHaveTextContent("NowNeverNewBefore medium- and high-risk tools");
+    expect(card).toHaveTextContent("Nothing has changed yet.");
+
+    const approve = within(card).getByRole("button", { name: `Approve: ${change.title}` });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    expect(await screen.findByText(`${change.title}: done.`)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
+    expect(posts().map((c) => [c.url, c.body])).toEqual([
+      ["/api/v1/control/actions/a1", { approve: true }],
+    ]);
+  });
+
+  it("can be refused", async () => {
+    actions = [change];
+    decided = { status: "refused" };
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: /^Refuse:/ }));
+    expect(await screen.findByText(`${change.title}: refused.`)).toBeInTheDocument();
+    expect(posts()[0]?.body).toEqual({ approve: false });
+  });
+
+  it("says why an approved change was not made", async () => {
+    actions = [change];
+    decided = { status: "failed", error: "It was changed in the meantime." };
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: /^Approve:/ }));
+    expect(await screen.findByText(/It was changed in the meantime/)).toBeInTheDocument();
+    expect(screen.queryByText(/: done\./)).toBeNull();
+  });
+
+  it("keeps the card when the answer cannot be sent", async () => {
+    actions = [change];
+    open();
+    const approve = await screen.findByRole("button", { name: /^Approve:/ });
+    failing = true;
+    fireEvent.click(approve);
+    expect((await screen.findAllByText("Server is busy.")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(approve).toBeEnabled());
+  });
+
+  it("lists earlier changes and can undo one", async () => {
+    actions = [
+      {
+        ...change,
+        title: "Create the agent 'News'",
+        changes: [{ field: "slug", before: null, after: "news" }],
+        status: "applied",
+        undoable: true,
+      },
+    ];
+    decided = { status: "undone", undoable: false };
+    open();
+    await screen.findByRole("log");
+    expect(screen.queryByText("Create the agent 'News'")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Changes" }));
+    fireEvent.click(await screen.findByText("Create the agent 'News'"));
+    expect(screen.getByText("Done")).toBeInTheDocument();
+    expect(screen.queryByText("Now")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Undo:/ }));
+    expect(await screen.findByText("Undone")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo:/ })).toBeNull();
+    expect(posts()[0]?.url).toBe("/api/v1/control/actions/a1/undo");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Chat" }));
+    expect(await screen.findByRole("log")).toBeInTheDocument();
+  });
+
+  it("explains an empty list, and an error with a retry", async () => {
+    open();
+    await screen.findByRole("log");
+    failing = true;
+    fireEvent.click(screen.getByRole("button", { name: "Changes" }));
+    expect(await screen.findByText("Could not load the proposed changes")).toBeInTheDocument();
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No changes yet")).toBeInTheDocument();
   });
 });
 

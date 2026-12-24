@@ -21,6 +21,7 @@ flowchart LR
     M8 --> M9["M9: Termux Packaging & E2E"]
     M9 --> M10["M10: Local llama.cpp (Later)"]
     M9 --> M11["M11: Control Center, read only"]
+    M11 --> M12["M12: Control Center, changes with approval"]
 ```
 
 ---
@@ -177,7 +178,13 @@ flowchart LR
 
 ### M11 — Control Center, Read Only *(Built; not yet tried with a real model)*
 - **Scope:** a protected system agent for administrators, eight read tools, its skill, and the Control page.
-- **Acceptance criteria and results, and M12 to M15:** [SYSTEM_CONTROL_CENTER_PLAN.md](SYSTEM_CONTROL_CENTER_PLAN.md).
+- **Acceptance criteria and results:** [SYSTEM_CONTROL_CENTER_PLAN.md](SYSTEM_CONTROL_CENTER_PLAN.md), section 8.
+
+---
+
+### M12 — Control Center, Changes with Approval *(Built; not yet tried with a real model)*
+- **Scope:** the system agent proposes changes, an administrator approves or refuses each one on a card, and most can be undone.
+- **Acceptance criteria and results:** [SYSTEM_CONTROL_CENTER_PLAN.md](SYSTEM_CONTROL_CENTER_PLAN.md), section 9. M13 to M15 are still proposals.
 
 ---
 

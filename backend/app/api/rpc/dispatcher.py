@@ -18,13 +18,14 @@ from app.api.dependencies import (
     get_provider_service,
     get_run_service,
     get_skill_service,
+    get_system_action_service,
     get_system_agent_service,
     get_system_service,
     require_principal,
 )
 from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
-from app.schemas.control import ControlSettingsRequest
+from app.schemas.control import ControlDecisionRequest, ControlSettingsRequest
 from app.schemas.conversations import ConversationUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
 from app.schemas.runs import ApprovalDecisionRequest, RunCreateRequest
@@ -365,9 +366,27 @@ async def _control_configure(req: Request, p: Principal, params: dict[str, Any])
     return await get_system_agent_service(req).configure(p, payload)
 
 
+async def _control_actions(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_system_action_service(req).list_actions(p)
+
+
+async def _control_action_decide(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = ControlDecisionRequest.model_validate(params)
+    return await get_system_action_service(req).decide(
+        p, str(params.get("action_id") or ""), payload.approve
+    )
+
+
+async def _control_action_undo(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return await get_system_action_service(req).undo(p, str(params.get("action_id") or ""))
+
+
 _METHODS: dict[str, RpcHandler] = {
     "control.get": _control_get,
     "control.configure": _control_configure,
+    "control.action.list": _control_actions,
+    "control.action.decide": _control_action_decide,
+    "control.action.undo": _control_action_undo,
     "system.overview": _system_overview,
     "system.metrics": _system_metrics,
     "system.info": _system_info,

@@ -41,6 +41,8 @@ from app.services.agent_access import (
 )
 from app.services.principal import Principal
 
+_MAX_AGENTS = 200
+
 
 def _process_from_row(row: sqlite3.Row) -> AgentProcessResponse:
     return AgentProcessResponse(
@@ -143,6 +145,22 @@ class AgentService:
     def get_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.VIEWER)
         return self._hydrate(require_agent(self._repo, principal, agent_id))
+
+    def list_all(self, principal: Principal) -> list[AgentResponse]:
+        return self.list_agents(principal, limit=_MAX_AGENTS)
+
+    def find_agent(self, principal: Principal, wanted: str) -> AgentResponse:
+        """By ID or slug, else by a name that only one agent has. Never the system agent."""
+        wanted = wanted.strip().lower()
+        agents = self.list_all(principal)
+        found = [a for a in agents if wanted in (a.id, a.slug)] or [
+            a for a in agents if a.name.lower() == wanted
+        ]
+        if not found:
+            raise not_found("No agent with that name or ID. Call system.agents to see all.")
+        if len(found) > 1:
+            raise conflict(f"{len(found)} agents have this name. Use the ID instead.")
+        return found[0]
 
     def can_watch(self, principal: Principal, channel: str) -> bool:
         """Live events of the system agent are only for administrators."""

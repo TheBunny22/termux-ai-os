@@ -4,17 +4,17 @@ import { providersApi } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
-import { AlertCircleIcon, ChevronDownIcon } from "../../components/ui/Icons";
-import { StatusBadge } from "../../components/ui/StatusBadge";
+import { AlertCircleIcon, ChevronDownIcon, SettingsIcon, ShieldIcon } from "../../components/ui/Icons";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { useAuth } from "../auth/AuthContext";
 import { ConsolePage } from "../console/ConsolePage";
+import { ControlActions } from "./ControlActions";
 import { ControlSetup } from "./ControlSetup";
 
 const STARTERS = [
   "Is everything working? Check the app and tell me what needs attention.",
   "Which tasks failed recently, and why?",
-  "How does an agent decide what to remember?",
+  "Create an agent for me. Ask what it should do.",
 ];
 
 interface ControlPageProps {
@@ -45,6 +45,7 @@ function ControlCenter({ onNavigate }: ControlPageProps) {
   }, []);
   const { state, reload, setData } = useAsyncResource(loader);
   const [editing, setEditing] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
 
   if (state.status !== "success") {
     return (
@@ -85,11 +86,30 @@ function ControlCenter({ onNavigate }: ControlPageProps) {
     );
   }
 
+  if (showChanges) {
+    return (
+      <div className="control-page">
+        <div className="page-stack">
+          <div className="control-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setShowChanges(false)}
+            >
+              Back to Chat
+            </button>
+          </div>
+          <ControlActions agentId={agent.id} showHistory />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <ConsolePage
       fixedAgent={agent}
       starters={STARTERS}
-      welcome="Ask about your agents, tasks, providers, logs, or how the app works. It looks things up and changes nothing."
+      welcome="Ask about your agents, tasks, providers, logs, or how the app works. It can also propose changes. Nothing changes until you approve."
       toolbarTitle={
         <div className="control-title">
           <button
@@ -98,14 +118,25 @@ function ControlCenter({ onNavigate }: ControlPageProps) {
             aria-label={`Change model, currently ${agent.model} from ${status.provider_name ?? "unknown provider"}`}
             onClick={() => setEditing(true)}
           >
+            <SettingsIcon width="16" height="16" />
             <span className="chat-agent-name">{agent.model}</span>
             <ChevronDownIcon width="15" height="15" />
           </button>
-          <StatusBadge label="Reading only" tone="muted" />
+          <button
+            type="button"
+            className="chat-tool-btn"
+            aria-label="Changes"
+            title="Changes"
+            onClick={() => setShowChanges(true)}
+          >
+            <ShieldIcon />
+          </button>
         </div>
       }
       notice={
-        status.skill_approved ? null : (
+        <>
+        <ControlActions agentId={agent.id} showHistory={false} />
+        {status.skill_approved ? null : (
           <div className="chat-banner chat-banner-warn" role="status">
             <AlertCircleIcon />
             <span>It knows the app better after you approve its guide.</span>
@@ -117,7 +148,8 @@ function ControlCenter({ onNavigate }: ControlPageProps) {
               Review
             </button>
           </div>
-        )
+        )}
+        </>
       }
     />
   );

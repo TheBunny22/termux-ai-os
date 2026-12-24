@@ -410,7 +410,10 @@ class RunService:
         principal: Principal,
         agent_id: str,
         payload: RunCreateRequest,
+        *,
+        even_if_stopped: bool = False,
     ) -> RunResponse:
+        """``even_if_stopped`` is for one approved test of an agent before it is started."""
         require_role(principal.role, UserRole.OPERATOR)
         agent_row = require_agent(self._agents, principal, agent_id)
         return self._start_run(
@@ -423,6 +426,7 @@ class RunService:
             ip_address=principal.ip_address,
             conversation_id=payload.conversation_id,
             principal=principal,
+            even_if_stopped=even_if_stopped,
         )
 
     def start_scheduled(
@@ -463,11 +467,15 @@ class RunService:
         delegated_by: str | None = None,
         schedule_name: str | None = None,
         principal: Principal | None = None,
+        even_if_stopped: bool = False,
     ) -> RunResponse:
         agent_id = str(agent_row["id"])
         if bool(agent_row["is_system"]) and principal is None:
             raise policy_denied("The system agent works only for a signed-in administrator.")
-        if str(agent_row["desired_state"]) != AgentDesiredState.RUNNING.value:
+        state = str(agent_row["desired_state"])
+        if state != AgentDesiredState.RUNNING.value and not (
+            even_if_stopped and state == AgentDesiredState.STOPPED.value
+        ):
             raise conflict(
                 f"Start '{agent_row['name']}' first. A stopped or disabled agent does not work."
             )

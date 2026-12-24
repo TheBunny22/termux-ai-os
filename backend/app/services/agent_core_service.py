@@ -309,6 +309,14 @@ class AgentCoreService:
             raise AppError("MEMORY_EMPTY", "Memory content is empty after sanitization.", 400)
         return entry
 
+    def get_memory(
+        self, principal: Principal, agent_id: str, memory_id: str
+    ) -> MemoryEntryResponse | None:
+        require_role(principal.role, UserRole.VIEWER)
+        self._require_agent(principal, agent_id)
+        row = self._repo.get_memory(agent_id, memory_id)
+        return _memory_from_row(row) if row else None
+
     def list_memories(
         self,
         principal: Principal,

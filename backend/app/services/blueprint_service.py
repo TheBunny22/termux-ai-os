@@ -250,7 +250,7 @@ class BlueprintService:
                 provider_id = str(row["id"])
         if not blueprint.model.strip():
             raise validation_error("Choose a model for the agent.")
-        grants = self._grants(blueprint.tools, warnings)
+        grants = self.grants(blueprint.tools, warnings)
         skills = self._available_skills(blueprint.skills, warnings)
 
         agent = self._agents.create_agent(
@@ -286,7 +286,7 @@ class BlueprintService:
             agent=self._agents.get_agent(principal, agent.id), warnings=warnings
         )
 
-    def _grants(self, names: list[str], warnings: list[str]) -> list[AgentPermissionInput]:
+    def grants(self, names: list[str], warnings: list[str]) -> list[AgentPermissionInput]:
         """Tool grants, plus the plugin or MCP server each tool belongs to."""
         known = {str(row["name"]): row for row in self._ext.list_tools()}
         wanted: dict[tuple[PermissionScopeType, str], None] = {}
@@ -309,6 +309,10 @@ class BlueprintService:
             AgentPermissionInput(scope_type=scope, resource_id=resource, allowed=True)
             for scope, resource in wanted
         ]
+
+    def missing_skills(self, names: list[str]) -> list[str]:
+        available = self._available_skills(names, [])
+        return [name for name in names if name not in available]
 
     def _available_skills(self, names: list[str], warnings: list[str]) -> list[str]:
         available: list[str] = []

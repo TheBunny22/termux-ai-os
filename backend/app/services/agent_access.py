@@ -9,7 +9,7 @@ from app.domain.enums import UserRole
 from app.domain.errors import conflict, not_found
 from app.services.principal import Principal
 
-SYSTEM_TOOL_NAMES = frozenset(
+SYSTEM_READ_TOOLS = frozenset(
     {
         "system.status",
         "system.agents",
@@ -19,8 +19,24 @@ SYSTEM_TOOL_NAMES = frozenset(
         "system.logs",
         "system.memory",
         "system.docs",
+        "system.changes",
     }
 )
+# These only propose. An administrator approves or refuses each change.
+SYSTEM_CHANGE_TOOLS = frozenset(
+    {
+        "system.create_agent",
+        "system.update_agent",
+        "system.agent_access",
+        "system.control_agent",
+        "system.test_agent",
+        "system.update_provider",
+        "system.update_extension",
+        "system.update_memory",
+        "system.update_settings",
+    }
+)
+SYSTEM_TOOL_NAMES = SYSTEM_READ_TOOLS | SYSTEM_CHANGE_TOOLS
 
 
 def can_use_system_agent(principal: Principal) -> bool:

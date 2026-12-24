@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Control Center, Changes with Approval (2026-12-24)
+
+### Before you update
+- **Approve the guide `termux-ai-os-system` once more** on the Skills page. Its text changed.
+
+### Added
+- **The Control Center can propose changes (`0010_system_actions.sql`):** create, change, test, start, and stop agents, choose their tools and skills, and change providers, tools, memories, and settings. A card shows each value before and after. Nothing changes until an administrator approves it.
+- **Changes** in the Control toolbar: what was proposed, how it ended, and Undo for most of it.
+- `/api/v1/control/actions` and `control.action.*`.
+- An approved test task can run on an agent that is not started yet.
+
 ## Unreleased — Control Center, Read Only (2026-12-24)
 
 ### Added

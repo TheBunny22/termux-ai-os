@@ -169,9 +169,11 @@ Imported files are validated like any other request, contain no secrets, and can
 
 - **Who:** only a signed-in administrator. Every service that takes an agent ID checks this through `services/agent_access.py`; others get "not found". This includes logs, approvals, and live events.
 - **Whose rights:** its tools run as the person who asked. The executor reads that person's session and role again before every call, so signing out or losing the role stops the next one. Audit entries name the person. Schedules and other agents cannot start it.
-- **Which tools:** the `system.*` tools belong to it alone. The executor refuses them for any other agent, even with a grant in the database. All of them only read.
+- **Which tools:** the `system.*` tools belong to it alone. The executor refuses them for any other agent, even with a grant in the database. They read or propose; none of them changes anything.
+- **Changes:** a proposal is checked and stored with its exact values. Only a signed-in administrator can approve it, in the app and with a CSRF token; no tool can. The server then applies the stored values once, through the usual services, with that administrator's rights. It refuses when the target changed in the meantime. Interrupted changes are looked at, never repeated. Proposing, approving, refusing, and undoing are in the audit log.
+- **Never proposed:** changes to the system agent or its tools, keys, provider addresses and headers, users, API tokens, backups, deleting agents, and turning on plugins, MCP servers, or skills. New access is always named first on the card.
 - **Secrets:** results leave out keys, key hints, header options, MCP arguments and secrets, and addresses lose user names and query strings. Text that looks like a key or password is also removed from chats, memories, and instructions that it reads. This works by pattern (`security/redaction.py`), so an unusual format can slip through.
-- **Untrusted text:** every result is labelled as data. A model can still be misled by such text, but no tool here can change anything.
+- **Untrusted text:** every result is labelled as data. A model can still be misled by such text. The worst result is a wrong proposal, so read the card before you approve.
 - **Leaves the device:** what it reads goes to the chosen provider. The page says so before it is turned on. A provider that runs on the device keeps everything there.
 
 ### Agent Skills
