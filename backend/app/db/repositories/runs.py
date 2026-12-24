@@ -186,7 +186,13 @@ class RunRepository:
         return row
 
     def list_messages(self, agent_id: str, limit: int = 100) -> list[sqlite3.Row]:
-        return self._db.fetch_all(
-            "SELECT * FROM agent_messages WHERE agent_id = ? ORDER BY created_at ASC LIMIT ?;",
+        """Return the most recent ``limit`` messages in chronological order."""
+        rows = self._db.fetch_all(
+            """
+            SELECT * FROM agent_messages WHERE agent_id = ?
+            ORDER BY created_at DESC, rowid DESC LIMIT ?;
+            """,
             (agent_id, limit),
         )
+        rows.reverse()
+        return rows
