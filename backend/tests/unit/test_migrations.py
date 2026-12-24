@@ -21,6 +21,7 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "0004_skills",
         "0005_conversations",
         "0006_memory_vectors",
+        "0007_stored_secrets",
     ]
 
     second_run = apply_migrations(db)
@@ -90,12 +91,13 @@ def test_existing_database_is_backed_up_before_an_update(tmp_path: Path) -> None
         apply_migrations(db, backups_dir=blocked)
     assert db.fetch_one("SELECT MAX(version) AS v FROM schema_migrations;")["v"] == 4  # type: ignore[index]
 
-    assert len(apply_migrations(db, backups_dir=backups)) == 2
+    newer = len(list(DEFAULT_MIGRATIONS_DIR.glob("*.sql"))) - 4
+    assert len(apply_migrations(db, backups_dir=backups)) == newer
     apply_migrations(db, backups_dir=backups)
     [backup] = backups.iterdir()
     assert backup.name.startswith("pre-update-")
 
     # Restoring the older copy and updating it again gives a working database.
     db.restore_from(backup)
-    assert len(apply_migrations(db)) == 2
+    assert len(apply_migrations(db)) == newer
     assert db.fetch_all("SELECT * FROM agent_conversations;") == []

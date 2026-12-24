@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any, Literal
@@ -79,6 +81,40 @@ class StreamChunk(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     retryable: bool = False
+
+
+def with_wire_names(request: CompletionRequest) -> tuple[CompletionRequest, dict[str, str]]:
+    """Rename tools for the provider and return ``{sent name: our name}``.
+
+    OpenAI and Claude reject a request whose tool names contain anything but letters, digits,
+    ``_`` and ``-``; OpenAI also stops at 64 characters. Ours contain dots.
+    """
+    ours: dict[str, str] = {}
+    sent: dict[str, str] = {}
+
+    def rename(name: str) -> str:
+        if name not in sent:
+            wire = re.sub(r"[^a-zA-Z0-9_-]", "_", name)
+            if len(wire) > 64 or wire in ours:
+                wire = f"{wire[:55]}_{hashlib.sha256(name.encode()).hexdigest()[:8]}"
+            sent[name] = wire
+            ours[wire] = name
+        return sent[name]
+
+    tools = [t.model_copy(update={"name": rename(t.name)}) for t in request.tools or []]
+    messages = [
+        m.model_copy(
+            update={
+                "tool_name": rename(m.tool_name) if m.tool_name else None,
+                "tool_calls": [
+                    c.model_copy(update={"name": rename(c.name)}) for c in m.tool_calls or []
+                ]
+                or None,
+            }
+        )
+        for m in request.messages
+    ]
+    return request.model_copy(update={"tools": tools or None, "messages": messages}), ours
 
 
 def parse_vectors(items: Any, field: str, expected: int) -> list[list[float]]:

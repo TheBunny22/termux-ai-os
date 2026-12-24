@@ -49,6 +49,7 @@ from app.mcp.manager import McpManager
 from app.runtime.supervisor import ProcessSupervisor
 from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
+from app.security.secret_store import SecretStore
 from app.security.vault import SecretVault
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
@@ -70,6 +71,8 @@ from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
 logger = logging.getLogger("app.main")
+
+_PLUGIN_LOAD_WAIT_SEC = 15.0
 
 
 def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
@@ -145,7 +148,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         system_repo,
         event_bus=event_bus,
     )
-    mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, vault)
+    secret_store = SecretStore(db, vault)
+    mcp_manager = McpManager(resolved_settings, db, ext_repo, tool_registry, secret_store)
 
     health_service = HealthService(resolved_settings)
     auth_service = AuthService(
@@ -232,12 +236,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 flush=True,
             )
         run_service.reconcile_orphaned_runs()
+        # Plugins are ready before the first request, but a hanging one cannot block the start.
+        plugin_task = asyncio.create_task(asyncio.to_thread(ext_service.load_enabled_plugins))
+        await asyncio.wait({plugin_task}, timeout=_PLUGIN_LOAD_WAIT_SEC)
         await supervisor.start()
-        prune_task = asyncio.create_task(_prune_logs_daily(system_repo))
+        background = [
+            plugin_task,
+            asyncio.create_task(_prune_logs_daily(system_repo)),
+            asyncio.create_task(mcp_manager.reconnect_enabled()),
+        ]
         try:
             yield
         finally:
-            prune_task.cancel()
+            for task in background:
+                task.cancel()
             await run_service.shutdown()
             await supervisor.shutdown()
 
