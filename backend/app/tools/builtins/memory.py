@@ -7,14 +7,21 @@ from typing import Any
 from app.core.intelligence import MemoryTypeName
 from app.core.memory_manager import memory_text
 from app.domain.enums import ToolRiskLevel, ToolSourceType
+from app.domain.errors import validation_error
 from app.services.agent_core_service import AgentCoreService
 from app.tools.base import ToolDefinition, ToolExecutionContext, ToolHandler
 
+MEMORY_TOOL_NAMES = frozenset({"memory_search", "memory_store"})
 _VALID_MEMORY_TYPES: set[str] = {"working", "short_term", "long_term", "episodic", "semantic"}
 
 
 def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition, ToolHandler]]:
+    def require_memory(agent_id: str) -> None:
+        if not agent_core.get_effective_config(agent_id).memory.enabled:
+            raise validation_error("Memory is turned off for this agent.")
+
     async def memory_search(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[str, Any]:
+        require_memory(ctx.agent_id)
         query = str(args.get("query", "")).strip()
         if not query:
             return {"results": [], "count": 0}
@@ -47,6 +54,7 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
         }
 
     async def memory_store(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[str, Any]:
+        require_memory(ctx.agent_id)
         content = str(args.get("content", "")).strip()
         if not content:
             return {"stored": False, "reason": "Content is empty."}

@@ -42,6 +42,7 @@ from app.services.conversation_service import ConversationService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
 from app.services.skill_service import SKILL_TOOL_NAME, SkillService
+from app.tools.builtins.memory import MEMORY_TOOL_NAMES
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
@@ -801,6 +802,8 @@ class RunService:
         limits = intel.loop
         max_rounds = limits.max_iterations
         tool_specs = self._allowed_tool_specs(agent_id) if limits.max_tool_calls else []
+        if not intel.memory.enabled:
+            tool_specs = [t for t in tool_specs if t.name not in MEMORY_TOOL_NAMES]
         teammates: list[sqlite3.Row] = []
         if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
             teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)

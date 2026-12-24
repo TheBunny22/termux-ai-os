@@ -245,6 +245,34 @@ async def test_no_memory_sends_only_the_current_message(tmp_path: Path) -> None:
         assert not any("Asha" in m.content for m in requests[-1]["messages"])
 
 
+async def test_memory_tools_are_off_when_memory_is_off(tmp_path: Path) -> None:
+    requests: list[dict[str, Any]] = []
+    grants = [
+        {"scope_type": "tool", "resource_id": name, "action": "invoke", "allowed": True}
+        for name in ("memory_search", "memory_store")
+    ]
+    async with _console(tmp_path) as (app, c, aid):
+        app.state.provider_service.stream_with_provider = _greedy_model(requests)
+        url = f"/api/v1/agents/{aid}"
+        await c.put(f"{url}/permissions", json=grants)
+        store = {"tool_name": "memory_store", "arguments": {"content": "Asha likes green tea"}}
+        search = {"tool_name": "memory_search", "arguments": {"query": "green tea"}}
+
+        assert (await c.post(f"{url}/tools/invoke", json=store)).json()["status"] == "ok"
+        await _run(c, aid, "with memory")
+        first_run = len(requests)
+        await _save(c, aid, memory={"enabled": False})
+        await _run(c, aid, "without memory")
+
+        offered = [{t.name for t in r["tools"] or []} for r in requests]
+        assert offered[0] == {"memory_search", "memory_store"}
+        assert offered[first_run] == set()
+        for call in (store, search):
+            refused = await c.post(f"{url}/tools/invoke", json=call)
+            assert "Memory is turned off" in refused.text
+            assert "green tea" not in refused.text
+
+
 async def test_plan_reaches_the_model_only_when_planning_is_on(tmp_path: Path) -> None:
     requests: list[dict[str, Any]] = []
     async with _console(tmp_path) as (app, c, aid):
