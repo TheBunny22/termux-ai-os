@@ -25,7 +25,7 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
             if isinstance(raw_type, str) and raw_type in _VALID_MEMORY_TYPES
             else None
         )
-        entries = agent_core.retrieve_relevant_memories(
+        entries = await agent_core.recall_memories(
             agent_id=ctx.agent_id,
             query=query,
             memory_types=mtypes,
@@ -78,7 +78,7 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
         replaced = bool(args.get("replaces")) and agent_core.replace_memory(
             ctx.agent_id, str(args["replaces"]), entry.id
         )
-        related = agent_core.retrieve_relevant_memories(
+        related = await agent_core.recall_memories(
             agent_id=ctx.agent_id, query=content[:4000], memory_types=[mtype], limit=4
         )
         return {

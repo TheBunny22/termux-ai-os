@@ -753,7 +753,7 @@ class RunService:
                 stage="retrieving_memory",
                 message="Retrieving relevant agent memory…",
             )
-            retrieved = self._agent_core.retrieve_relevant_memories(
+            retrieved = await self._agent_core.recall_memories(
                 agent_id=agent_id,
                 query=input_text,
                 memory_types=intel.memory.types,

@@ -56,6 +56,7 @@ from app.services.auth_service import AuthService
 from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
+from app.services.memory_embedder import MemoryEmbedder
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
 from app.services.skill_service import SkillService
@@ -112,7 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(resolved_settings.log_level)
 
     db = Database(resolved_settings.db_path)
-    apply_migrations(db)
+    apply_migrations(db, backups_dir=resolved_settings.backups_dir)
 
     vault = SecretVault(
         secrets_dir=resolved_settings.secrets_dir,
@@ -168,7 +169,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_executor,
         mcp_manager,
     )
-    agent_core_service = AgentCoreService(agent_core_repo, agent_repo, system_repo)
+    agent_core_service = AgentCoreService(
+        agent_core_repo,
+        agent_repo,
+        system_repo,
+        MemoryEmbedder(agent_core_repo, agent_repo, provider_service),
+    )
     for definition, handler in get_memory_tools(agent_core_service):
         tool_registry.register(definition, handler)
     skill_service = SkillService(resolved_settings, SkillRepository(db), agent_repo, system_repo)

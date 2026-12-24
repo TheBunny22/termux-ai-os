@@ -20,6 +20,7 @@ from app.providers.base import (
     StreamChunk,
     TokenUsage,
     ToolCallRequest,
+    parse_vectors,
 )
 from app.providers.http_utils import (
     is_retryable_status,
@@ -269,6 +270,24 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             finish_reason=finish_reason,
             tool_calls=tool_calls,
         )
+
+    async def embed(
+        self, texts: list[str], *, model: str, base_url: str, api_key: str
+    ) -> list[list[float]]:
+        async with self._client(base_url, 20.0) as client:
+            data = await request_json_with_retry(
+                lambda: client.post(
+                    "/embeddings",
+                    headers=self._headers(api_key),
+                    json={"model": model, "input": texts, "encoding_format": "float"},
+                ),
+                api_key=api_key,
+                max_retries=self._max_retries,
+            )
+        items = data.get("data")
+        if isinstance(items, list):
+            items = sorted(items, key=lambda i: i.get("index", 0) if isinstance(i, dict) else 0)
+        return parse_vectors(items, "embedding", len(texts))
 
     async def stream(
         self,

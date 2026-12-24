@@ -13,9 +13,9 @@ from app.db.repositories.agents import AgentRepository
 from app.db.repositories.conversations import ConversationRepository
 from app.db.repositories.system import SystemRepository
 from app.domain.enums import UserRole
-from app.domain.errors import not_found
+from app.domain.errors import conflict, not_found
 from app.providers.base import ChatMessage
-from app.schemas.conversations import ConversationResponse
+from app.schemas.conversations import ConversationResponse, ConversationUpdateRequest
 from app.security.rbac import require_role
 from app.security.redaction import redact_text
 from app.services.principal import Principal
@@ -111,17 +111,31 @@ class ConversationService:
         if latest is not None and self._repo.is_empty(str(latest["id"])):
             return _to_response(latest)
         row = self._repo.create(agent_id)
-        self._system.append_audit(
-            actor_type=principal.audit_actor_type,
-            actor_id=principal.user_id,
-            action="conversation.created",
-            target_type="conversation",
-            target_id=str(row["id"]),
-            outcome="success",
-            request_id=principal.request_id,
-            ip_address=principal.ip_address,
-        )
+        self._audit(principal, "conversation.created", str(row["id"]))
         return _to_response(row)
+
+    def rename_conversation(
+        self,
+        principal: Principal,
+        agent_id: str,
+        conversation_id: str,
+        payload: ConversationUpdateRequest,
+    ) -> ConversationResponse:
+        require_role(principal.role, UserRole.OPERATOR)
+        self.require_conversation(agent_id, conversation_id)
+        self._repo.rename(conversation_id, redact_text(payload.title))
+        self._audit(principal, "conversation.renamed", conversation_id)
+        return _to_response(self.require_conversation(agent_id, conversation_id))
+
+    def delete_conversation(
+        self, principal: Principal, agent_id: str, conversation_id: str
+    ) -> None:
+        """Permanently delete a chat, its messages, and its runs. Saved memories stay."""
+        require_role(principal.role, UserRole.OPERATOR)
+        self.require_conversation(agent_id, conversation_id)
+        if not self._repo.delete_idle(conversation_id):
+            raise conflict("Stop the active run in this chat before deleting it.")
+        self._audit(principal, "conversation.deleted", conversation_id)
 
     def require_conversation(self, agent_id: str, conversation_id: str) -> sqlite3.Row:
         row = self._repo.get(agent_id, conversation_id)
@@ -184,7 +198,7 @@ class ConversationService:
                 self._provider_service.complete_with_provider(
                     agent_id=agent_id,
                     provider_id=provider_id,
-                    model=model,
+                    model=config.summary_model or model,
                     messages=[
                         ChatMessage(role="system", content=_SUMMARY_PROMPT),
                         ChatMessage(role="user", content=request + _transcript(older)),
@@ -200,6 +214,16 @@ class ConversationService:
             self._repo.save_summary(conversation_id, notes, str(older[-1]["id"]))
         except Exception as exc:
             logger.warning("Could not summarize a chat: %s.", type(exc).__name__)
+            self._system.append_log(
+                level="warning",
+                category="run",
+                source="conversation.summary_failed",
+                message=(
+                    f"Could not summarize older messages with '{config.summary_model or model}'"
+                    f" ({type(exc).__name__}). Will retry after the next run."
+                ),
+                agent_id=agent_id,
+            )
             return False
         finally:
             self._summarizing.discard(conversation_id)
@@ -207,10 +231,26 @@ class ConversationService:
             level="info",
             category="run",
             source="conversation.summarized",
-            message=f"Summarized {len(older)} older chat message(s).",
+            message=(
+                f"Summarized {len(older)} older chat message(s) with '{response.model}' "
+                f"({response.usage.total_tokens or 'unknown'} tokens)."
+            ),
             agent_id=agent_id,
+            payload={"model": response.model, "total_tokens": response.usage.total_tokens},
         )
         return True
+
+    def _audit(self, principal: Principal, action: str, conversation_id: str) -> None:
+        self._system.append_audit(
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            action=action,
+            target_type="conversation",
+            target_id=conversation_id,
+            outcome="success",
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+        )
 
     def _require_agent(self, agent_id: str) -> None:
         if not self._agents.get_agent(agent_id):

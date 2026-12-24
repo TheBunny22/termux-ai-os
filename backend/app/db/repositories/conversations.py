@@ -76,6 +76,25 @@ class ConversationRepository:
             (utc_now_iso(), title, conversation_id),
         )
 
+    def rename(self, conversation_id: str, title: str) -> None:
+        self._db.execute(
+            "UPDATE agent_conversations SET title = ? WHERE id = ?;", (title, conversation_id)
+        )
+
+    def delete_idle(self, conversation_id: str) -> bool:
+        """Delete a chat with its runs and messages, unless a run is still active in it."""
+        with self._db.write() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM agent_conversations WHERE id = ? AND NOT EXISTS (
+                    SELECT 1 FROM agent_runs
+                    WHERE conversation_id = ? AND status IN ('queued', 'running')
+                );
+                """,
+                (conversation_id, conversation_id),
+            )
+            return cur.rowcount > 0
+
     def delete_empty(self, conversation_id: str) -> None:
         self._db.execute(
             """

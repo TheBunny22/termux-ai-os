@@ -535,6 +535,30 @@ class ProviderService:
         )
         return merged
 
+    def _open_enabled(
+        self, provider_id: str
+    ) -> tuple[sqlite3.Row, ProviderType, ProviderAdapter, str]:
+        row = self._repo.get_provider(provider_id)
+        if not row:
+            raise not_found("Referenced provider not found.")
+        if not bool(row["enabled"]):
+            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
+
+        provider_type = ProviderType(str(row["provider_type"]))
+        options = dict(json.loads(str(row["options_json"])))
+        adapter = self._adapter_for(provider_type, options)
+        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        return row, provider_type, adapter, api_key
+
+    async def embed_with_provider(
+        self, *, provider_id: str, model: str, texts: list[str]
+    ) -> list[list[float]]:
+        """Embed texts with the agent's own provider."""
+        row, _, adapter, api_key = self._open_enabled(provider_id)
+        return await adapter.embed(
+            texts, model=model, base_url=str(row["base_url"]), api_key=api_key
+        )
+
     async def complete_with_provider(
         self,
         *,
@@ -546,16 +570,7 @@ class ProviderService:
         max_tokens: int,
     ) -> CompletionResponse:
         """Execute a completion using the caller/agent's own provider & model config."""
-        row = self._repo.get_provider(provider_id)
-        if not row:
-            raise not_found("Referenced provider not found.")
-        if not bool(row["enabled"]):
-            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
-
-        provider_type = ProviderType(str(row["provider_type"]))
-        options = dict(json.loads(str(row["options_json"])))
-        adapter = self._adapter_for(provider_type, options)
-        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        row, provider_type, adapter, api_key = self._open_enabled(provider_id)
         req = CompletionRequest(
             model=model,
             messages=messages,
@@ -595,15 +610,7 @@ class ProviderService:
         max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
         """Stream a completion, retrying transient failures until the first chunk arrives."""
-        row = self._repo.get_provider(provider_id)
-        if not row:
-            raise not_found("Referenced provider not found.")
-        if not bool(row["enabled"]):
-            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
-        provider_type = ProviderType(str(row["provider_type"]))
-        options = dict(json.loads(str(row["options_json"])))
-        adapter = self._adapter_for(provider_type, options)
-        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        row, _, adapter, api_key = self._open_enabled(provider_id)
         req = CompletionRequest(
             model=model,
             messages=messages,

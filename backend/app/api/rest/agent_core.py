@@ -112,7 +112,7 @@ async def search_memories(
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("agents:read")),
 ) -> list[MemoryEntryResponse]:
-    return get_agent_core_service(request).search_memories(principal, agent_id, payload)
+    return await get_agent_core_service(request).search_memories(principal, agent_id, payload)
 
 
 @router.get("/{agent_id}/memory/summary", response_model=MemorySummaryResponse)

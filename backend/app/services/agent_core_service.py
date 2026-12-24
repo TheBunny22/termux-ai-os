@@ -24,6 +24,7 @@ from app.core.intelligence import (
 )
 from app.core.memory_manager import (
     PINNED_IMPORTANCE,
+    blend_relevance,
     build_memory_digest,
     compute_expires_at,
     contains_potential_secret,
@@ -39,6 +40,7 @@ from app.domain.enums import UserRole
 from app.domain.errors import AppError, conflict, not_found
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping
+from app.services.memory_embedder import MemoryEmbedder
 from app.services.principal import Principal
 
 
@@ -110,8 +112,10 @@ class AgentCoreService:
         repo: AgentCoreRepository,
         agent_repo: AgentRepository,
         system_repo: SystemRepository,
+        embedder: MemoryEmbedder | None = None,
     ) -> None:
         self._repo = repo
+        self._embedder = embedder
         self._agents = agent_repo
         self._system = system_repo
 
@@ -319,6 +323,36 @@ class AgentCoreService:
         rows = self._repo.list_memories(agent_id, memory_types=types, limit=min(200, max(1, limit)))
         return [_memory_from_row(r) for r in rows]
 
+    async def recall_memories(
+        self,
+        *,
+        agent_id: str,
+        query: str,
+        memory_types: list[MemoryTypeName] | None = None,
+        limit: int = 6,
+        importance_threshold: float = 0.0,
+        include_pinned: bool = False,
+        exclude_run_ids: set[str] | None = None,
+    ) -> list[MemoryEntryResponse]:
+        """Search by keywords, and by meaning too when the agent has an embedding model."""
+        config = self.get_effective_config(agent_id).memory
+        similarities: dict[str, float] = {}
+        if self._embedder is not None and config.embedding_model and limit > 0:
+            similarities = await self._embedder.similarities(
+                agent_id, config.embedding_model, query
+            )
+        return self.retrieve_relevant_memories(
+            agent_id=agent_id,
+            query=query,
+            memory_types=memory_types,
+            limit=limit,
+            importance_threshold=importance_threshold,
+            include_pinned=include_pinned,
+            exclude_run_ids=exclude_run_ids,
+            similarities=similarities,
+            min_similarity=config.embedding_min_similarity,
+        )
+
     def retrieve_relevant_memories(
         self,
         *,
@@ -329,6 +363,8 @@ class AgentCoreService:
         importance_threshold: float = 0.0,
         include_pinned: bool = False,
         exclude_run_ids: set[str] | None = None,
+        similarities: dict[str, float] | None = None,
+        min_similarity: float = 0.0,
     ) -> list[MemoryEntryResponse]:
         """Memories matching ``query``, best first; pinned ones lead when requested.
 
@@ -352,6 +388,12 @@ class AgentCoreService:
         relevance = rank_relevance(
             query, [f"{row['summary'] or ''} {row['content']}" for row in candidates]
         )
+        if similarities:
+            relevance = blend_relevance(
+                relevance,
+                [similarities.get(str(row["id"]), 0.0) for row in candidates],
+                min_similarity,
+            )
         scored: list[tuple[bool, float, sqlite3.Row]] = []
         for row, rel in zip(candidates, relevance, strict=True):
             imp = float(row["importance"])
@@ -377,12 +419,12 @@ class AgentCoreService:
             return False
         return self._repo.delete_memory(agent_id, old_id)
 
-    def search_memories(
+    async def search_memories(
         self, principal: Principal, agent_id: str, payload: MemorySearchRequest
     ) -> list[MemoryEntryResponse]:
         require_role(principal.role, UserRole.VIEWER)
         self._require_agent(agent_id)
-        return self.retrieve_relevant_memories(
+        return await self.recall_memories(
             agent_id=agent_id,
             query=payload.query,
             memory_types=payload.memory_types,

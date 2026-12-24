@@ -108,7 +108,7 @@ def test_existing_messages_move_into_one_chat(tmp_path: Path) -> None:
             (f"m{i}", now),
         )
 
-    assert apply_migrations(db) == ["0005_conversations"]
+    assert apply_migrations(db)[0] == "0005_conversations"
     chats = db.fetch_all("SELECT * FROM agent_conversations;")
     assert [(r["agent_id"], r["title"]) for r in chats] == [("a1", "Earlier chat")]
     moved = db.fetch_all("SELECT DISTINCT conversation_id FROM agent_messages;")

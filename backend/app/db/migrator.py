@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -44,8 +46,16 @@ def _discover_migrations(migrations_dir: Path) -> list[tuple[int, str, Path]]:
     return found
 
 
-def apply_migrations(db: Database, migrations_dir: Path = DEFAULT_MIGRATIONS_DIR) -> list[str]:
+def apply_migrations(
+    db: Database,
+    migrations_dir: Path = DEFAULT_MIGRATIONS_DIR,
+    *,
+    backups_dir: Path | None = None,
+) -> list[str]:
     """Apply pending SQL migrations in deterministic version order.
+
+    With ``backups_dir``, an existing database is copied there first. If the copy fails, so
+    does the call, and the database is left as it was.
 
     Raises RuntimeError if an already-applied migration file was modified.
     """
@@ -55,8 +65,16 @@ def apply_migrations(db: Database, migrations_dir: Path = DEFAULT_MIGRATIONS_DIR
         int(row["version"]): (str(row["name"]), str(row["checksum"])) for row in applied_rows
     }
 
+    migrations = _discover_migrations(migrations_dir)
+    if backups_dir is not None and applied and any(m[0] not in applied for m in migrations):
+        stamp = utc_now_iso().replace(":", "-").replace(".", "-")
+        backup = backups_dir / f"pre-update-{stamp}.db"
+        db.backup_to(backup)
+        with contextlib.suppress(OSError):
+            os.chmod(backup, 0o600)
+
     newly_applied: list[str] = []
-    for version, name, path in _discover_migrations(migrations_dir):
+    for version, name, path in migrations:
         sql = path.read_text(encoding="utf-8")
         checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
 

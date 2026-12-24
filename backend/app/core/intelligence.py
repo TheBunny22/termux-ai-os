@@ -22,6 +22,10 @@ class MemoryConfig(BaseModel):
     importance_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
     auto_extract: bool = True
     retention_days: int = Field(default=60, ge=1, le=365)
+    # Empty means keyword search only. When set, memory text is sent to the agent's provider.
+    embedding_model: str = Field(default="", max_length=160)
+    # Typical scores differ between embedding models; 0.3 suits OpenAI text-embedding-3.
+    embedding_min_similarity: float = Field(default=0.3, ge=0.0, le=1.0)
 
 
 class ContextConfig(BaseModel):
@@ -33,6 +37,8 @@ class ContextConfig(BaseModel):
     history_budget: int = Field(default=8000, ge=0, le=256000)
     safety_margin: int = Field(default=1500, ge=128, le=32000)
     auto_compact: bool = True
+    # Model that writes chat summaries, on the agent's provider. Empty means the agent's model.
+    summary_model: str = Field(default="", max_length=160)
 
 
 class LoopConfig(BaseModel):

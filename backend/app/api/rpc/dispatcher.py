@@ -22,6 +22,7 @@ from app.api.dependencies import (
 )
 from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
+from app.schemas.conversations import ConversationUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
 from app.schemas.runs import RunCreateRequest
 from app.schemas.skills import AgentSkillsUpdateRequest, SkillApproveRequest
@@ -173,6 +174,22 @@ async def _conversation_list(req: Request, p: Principal, params: dict[str, Any])
 
 async def _conversation_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
     return get_conversation_service(req).create_conversation(p, _req_str(params, "agent_id"))
+
+
+async def _conversation_rename(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).rename_conversation(
+        p,
+        _req_str(params, "agent_id"),
+        _req_str(params, "conversation_id"),
+        ConversationUpdateRequest(title=_req_str(params, "title")),
+    )
+
+
+async def _conversation_delete(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    get_conversation_service(req).delete_conversation(
+        p, _req_str(params, "agent_id"), _req_str(params, "conversation_id")
+    )
+    return {"deleted": True}
 
 
 async def _run_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
@@ -344,6 +361,8 @@ _METHODS: dict[str, RpcHandler] = {
     "agent.messages.list": _agent_messages,
     "agent.conversation.list": _conversation_list,
     "agent.conversation.create": _conversation_create,
+    "agent.conversation.rename": _conversation_rename,
+    "agent.conversation.delete": _conversation_delete,
     "agent.run.create": _run_create,
     "agent.run.list": _run_list,
     "agent.run.get": _run_get,
@@ -392,6 +411,8 @@ _METHOD_SCOPES: dict[str, str] = {
     "agent.messages.list": "agents:read",
     "agent.conversation.list": "agents:read",
     "agent.conversation.create": "runs:execute",
+    "agent.conversation.rename": "runs:execute",
+    "agent.conversation.delete": "runs:execute",
     "agent.run.create": "runs:execute",
     "agent.run.list": "agents:read",
     "agent.run.get": "agents:read",

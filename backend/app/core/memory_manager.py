@@ -85,8 +85,9 @@ def _terms(text: str) -> frozenset[str]:
 def rank_relevance(query: str, texts: list[str]) -> list[float]:
     """Keyword relevance (0..1) of each text, weighting words that few memories contain.
 
-    ponytail: scans every stored memory (300 by default) and matches words, not meaning.
-    Move to embeddings if paraphrased questions must be answered.
+    Matches words only; ``blend_relevance`` adds meaning when the agent has an embedding model.
+
+    ponytail: scans every stored memory (300 by default).
     """
     docs = [_terms(text) for text in texts]
     query_terms = _terms(query)
@@ -97,6 +98,19 @@ def rank_relevance(query: str, texts: list[str]) -> list[float]:
         return [0.0] * len(docs)
     scores = [min(1.0, sum(weights[t] for t in doc & query_terms) / best) for doc in docs]
     return [s if s >= _MIN_RELEVANCE else 0.0 for s in scores]
+
+
+def blend_relevance(
+    keyword: list[float], similarity: list[float], min_similarity: float
+) -> list[float]:
+    """Average keyword relevance with similarity in meaning, relative to the closest memory."""
+    best = max(similarity, default=0.0)
+    if best <= 0.0 or best < min_similarity:
+        return keyword
+    return [
+        (word + (sim / best if sim >= min_similarity else 0.0)) / 2
+        for word, sim in zip(keyword, similarity, strict=True)
+    ]
 
 
 def score_memory(

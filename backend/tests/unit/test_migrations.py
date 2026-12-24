@@ -19,6 +19,7 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "0003_agent_core",
         "0004_skills",
         "0005_conversations",
+        "0006_memory_vectors",
     ]
 
     second_run = apply_migrations(db)
