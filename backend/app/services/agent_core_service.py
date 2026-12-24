@@ -328,8 +328,12 @@ class AgentCoreService:
         limit: int = 6,
         importance_threshold: float = 0.0,
         include_pinned: bool = False,
+        exclude_run_ids: set[str] | None = None,
     ) -> list[MemoryEntryResponse]:
-        """Memories matching ``query``, best first; pinned ones lead when requested."""
+        """Memories matching ``query``, best first; pinned ones lead when requested.
+
+        ``exclude_run_ids`` skips automatic records of runs the caller already has in full.
+        """
         if limit <= 0:
             return []
         self._repo.prune_expired_memories(agent_id)
@@ -338,7 +342,13 @@ class AgentCoreService:
             memory_types=list(memory_types) if memory_types else None,
             limit=5000,
         )
-        candidates = [r for r in candidates if float(r["importance"]) >= importance_threshold]
+        known_runs = exclude_run_ids or set()
+        candidates = [
+            r
+            for r in candidates
+            if float(r["importance"]) >= importance_threshold
+            and not (r["memory_type"] == "episodic" and r["run_id"] in known_runs)
+        ]
         relevance = rank_relevance(
             query, [f"{row['summary'] or ''} {row['content']}" for row in candidates]
         )

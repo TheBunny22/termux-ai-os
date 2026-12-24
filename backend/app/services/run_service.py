@@ -725,6 +725,19 @@ class RunService:
             )
         loop_ctrl = AgenticLoopController(effective_loop)
 
+        # ── Agent Core: Chat History ────────────────────────────────────
+        try:
+            max_output = int(params.get("max_tokens", 1024))
+        except (TypeError, ValueError):
+            max_output = 1024
+        context_cfg = intel.context.model_copy(
+            update={"max_output_tokens": max(intel.context.max_output_tokens, max_output)}
+        )
+        saved_summary = ""
+        history_rows: list[sqlite3.Row] = []
+        if conversation_id is not None and context_cfg.history_budget > 0:
+            saved_summary, history_rows = self._conversations.load_history(conversation_id)
+
         # ── Agent Core: Memory Retrieval ────────────────────────────────
         memory_refs: list[str] = []
         saved_memory_refs: list[str] = []
@@ -747,6 +760,7 @@ class RunService:
                 limit=intel.memory.retrieval_limit,
                 importance_threshold=intel.memory.importance_threshold,
                 include_pinned=True,
+                exclude_run_ids={str(r["run_id"]) for r in history_rows},
             )
             memory_refs = [m.id for m in retrieved]
             memory_block = wrap_untrusted_memories(retrieved)
@@ -774,22 +788,9 @@ class RunService:
             stage="building_context",
             message="Building token-budgeted prompt context…",
         )
-        try:
-            max_output = int(params.get("max_tokens", 1024))
-        except (TypeError, ValueError):
-            max_output = 1024
-        context_cfg = intel.context.model_copy(
-            update={"max_output_tokens": max(intel.context.max_output_tokens, max_output)}
+        prior_history = history_from_rows(
+            history_rows, exclude_run_id=run_id, include_tools=bool(tool_specs)
         )
-        prior_history: list[ChatMessage] = []
-        saved_summary = ""
-        if conversation_id is not None and context_cfg.history_budget > 0:
-            saved_summary, history_rows = self._conversations.load_history(conversation_id)
-            prior_history = history_from_rows(
-                history_rows,
-                exclude_run_id=run_id,
-                include_tools=bool(tool_specs),
-            )
         system_prompt = str(agent_row["system_prompt"]).strip()
         if self._skills is not None and any(t.name == SKILL_TOOL_NAME for t in tool_specs):
             system_prompt = f"{system_prompt}\n\n{self._skills.prompt_block(agent_id)}".strip()

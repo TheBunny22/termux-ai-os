@@ -61,6 +61,11 @@ async def test_earlier_outcome_reaches_the_model(tmp_path: Path) -> None:
         app.state.provider_service.stream_with_provider = fake_stream
         await _run(c, aid, "Decide which database we should use")
         await _run(c, aid, "Remind me of the database")
+        # The same chat already holds that turn, so its automatic record is not sent twice.
+        assert not any("<memory_context" in m.content for m in sent)
+
+        await c.post(f"/api/v1/agents/{aid}/conversations")
+        await _run(c, aid, "Remind me of the database")
         block = next(m.content for m in sent if "<memory_context" in m.content)
         assert "CockroachDB" in block
 
