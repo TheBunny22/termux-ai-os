@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -38,6 +40,9 @@ from app.security.redaction import redact_text
 from app.security.url_guard import validate_outbound_url
 from app.security.vault import SecretVault
 from app.services.principal import Principal
+
+_STREAM_BACKOFF_BASE_SEC = 0.5
+_STREAM_BACKOFF_CAP_SEC = 8.0
 
 
 def _sanitize_options(raw: dict[str, Any], provider_type: ProviderType) -> dict[str, Any]:
@@ -587,7 +592,9 @@ class ProviderService:
         max_tokens: int,
         timeout_sec: float = 120.0,
         tools: list[ToolSpec] | None = None,
+        max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
+        """Stream a completion, retrying transient failures until the first chunk arrives."""
         row = self._repo.get_provider(provider_id)
         if not row:
             raise not_found("Referenced provider not found.")
@@ -605,5 +612,24 @@ class ProviderService:
             timeout_sec=max(1.0, min(300.0, timeout_sec)),
             tools=tools or None,
         )
-        async for chunk in adapter.stream(req, base_url=str(row["base_url"]), api_key=api_key):
-            yield chunk
+        attempt = 0
+        while True:
+            produced = False
+            retry = False
+            async for chunk in adapter.stream(req, base_url=str(row["base_url"]), api_key=api_key):
+                # Once output was forwarded, a retry would duplicate text or tool calls.
+                if (
+                    chunk.type == "error"
+                    and chunk.retryable
+                    and not produced
+                    and attempt < max_retries
+                ):
+                    retry = True
+                    continue
+                produced = True
+                yield chunk
+            if not retry:
+                return
+            delay = min(_STREAM_BACKOFF_CAP_SEC, _STREAM_BACKOFF_BASE_SEC * 2**attempt)
+            await asyncio.sleep(delay * random.uniform(1.0, 1.25))
+            attempt += 1

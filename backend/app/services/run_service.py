@@ -773,6 +773,7 @@ class RunService:
                     max_tokens=int(params.get("max_tokens", 1024)),
                     timeout_sec=timeout_sec,
                     tools=None if is_final_budget_pass else (tool_specs if tool_specs else None),
+                    max_retries=effective_loop.max_retries,
                 ):
                     now = time.monotonic()
                     if now - last_cancel_check >= _CANCEL_POLL_INTERVAL_SEC:

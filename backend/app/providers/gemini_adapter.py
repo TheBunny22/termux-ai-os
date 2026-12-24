@@ -22,7 +22,12 @@ from app.providers.base import (
     TokenUsage,
     ToolCallRequest,
 )
-from app.providers.http_utils import make_client, request_json_with_retry, sanitize_provider_error
+from app.providers.http_utils import (
+    is_retryable_status,
+    make_client,
+    request_json_with_retry,
+    sanitize_provider_error,
+)
 
 
 def _parse_gemini_usage(raw: Any) -> TokenUsage:
@@ -302,6 +307,7 @@ class GeminiAdapter(ProviderAdapter):
                         type="error",
                         error_code=err.code,
                         error_message=err.message,
+                        retryable=is_retryable_status(response.status_code),
                     )
                     return
 
@@ -337,4 +343,9 @@ class GeminiAdapter(ProviderAdapter):
             )
         except httpx.HTTPError as exc:
             err = sanitize_provider_error(str(exc) or type(exc).__name__, api_key=api_key)
-            yield StreamChunk(type="error", error_code=err.code, error_message=err.message)
+            yield StreamChunk(
+                type="error",
+                error_code=err.code,
+                error_message=err.message,
+                retryable=True,
+            )

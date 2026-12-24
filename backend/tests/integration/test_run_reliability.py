@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -15,6 +17,7 @@ from app.api.dependencies import SESSION_COOKIE_NAME
 from app.core.history import repair_tool_pairs
 from app.main import create_app
 from app.providers.base import ChatMessage, CompletionRequest, StreamChunk, ToolCallRequest
+from app.providers.openai_adapter import OpenAIAdapter
 from app.providers.openai_compatible import _serialize_openai_messages
 from app.schemas.runs import RunCreateRequest
 from tests.integration.test_chat_runs import (
@@ -207,3 +210,76 @@ async def test_f04_cancel_still_stops_an_active_stream(tmp_path: Path) -> None:
         # Flag set only in the database: the periodic check must still notice it.
         assert app.state.run_service._runs.request_cancel(run_id)
         assert (await _wait(c, aid, run_id))["status"] == "cancelled"
+
+
+async def _stream_against(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, responses: list[httpx.Response]
+) -> tuple[int, list[StreamChunk]]:
+    """Stream through the real gateway and OpenAI adapter with canned HTTP replies."""
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return responses[min(calls, len(responses)) - 1]
+
+    service = app.state.provider_service
+    adapter = OpenAIAdapter(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(service, "_adapter_for", lambda *_a: adapter)
+    monkeypatch.setattr("app.services.provider_service._STREAM_BACKOFF_BASE_SEC", 0.0)
+    provider_id = str(service._repo.list_providers()[0]["id"])
+    chunks = [
+        chunk
+        async for chunk in service.stream_with_provider(
+            provider_id=provider_id,
+            model="m",
+            messages=[ChatMessage(role="user", content="hi")],
+            temperature=0.2,
+            max_tokens=16,
+            max_retries=2,
+        )
+    ]
+    return calls, chunks
+
+
+async def test_f05_stream_retries_only_transient_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok = 'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+
+    async with _console(tmp_path) as (app, _c, _aid):
+        calls, chunks = await _stream_against(
+            app, monkeypatch, [httpx.Response(503), httpx.Response(200, text=ok)]
+        )
+        assert calls == 2
+        assert [c.type for c in chunks] == ["text_delta", "done"]
+
+        # Bounded: a persistent outage surfaces exactly one error.
+        calls, chunks = await _stream_against(app, monkeypatch, [httpx.Response(429)])
+        assert calls == 3
+        assert [c.error_code for c in chunks] == ["PROVIDER_RATE_LIMITED"]
+
+        # Bad credentials are permanent and must not be retried.
+        calls, chunks = await _stream_against(app, monkeypatch, [httpx.Response(401)])
+        assert calls == 1
+        assert [c.error_code for c in chunks] == ["PROVIDER_AUTH_ERROR"]
+
+
+async def test_f05_stream_never_retries_after_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    class DroppingAdapter:
+        async def stream(self, *_a: Any, **_kw: Any) -> AsyncIterator[StreamChunk]:
+            nonlocal calls
+            calls += 1
+            yield StreamChunk(type="text_delta", delta="half")
+            yield StreamChunk(type="error", error_code="PROVIDER_ERROR", retryable=True)
+
+    async with _console(tmp_path) as (app, c, aid):
+        monkeypatch.setattr(
+            app.state.provider_service, "_adapter_for", lambda *_a: DroppingAdapter()
+        )
+        failed = await _run(c, aid, "hi")
+        assert (failed["status"], failed["output_text"], calls) == ("failed", "half", 1)

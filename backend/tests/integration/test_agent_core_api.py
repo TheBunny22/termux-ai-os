@@ -149,6 +149,7 @@ async def test_profiles_intelligence_memory_isolation_and_run_state(
         max_tokens: int,
         timeout_sec: float = 120.0,
         tools: list[ToolSpec] | None = None,
+        max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
         captured_messages.extend(messages)
         yield StreamChunk(type="text_delta", delta="Verified SQLite WAL setup.")
@@ -221,6 +222,7 @@ async def test_profiles_intelligence_memory_isolation_and_run_state(
         max_tokens: int,
         timeout_sec: float = 120.0,
         tools: list[ToolSpec] | None = None,
+        max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
         yield StreamChunk(type="error", error_code="PROVIDER_TIMEOUT", error_message="timed out")
 
@@ -309,6 +311,7 @@ async def test_parallel_read_only_tools_execute_when_enabled(
         max_tokens: int,
         timeout_sec: float = 120.0,
         tools: list[ToolSpec] | None = None,
+        max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
         nonlocal round_num
         round_num += 1
