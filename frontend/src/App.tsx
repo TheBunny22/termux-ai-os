@@ -14,6 +14,7 @@ import { OverviewPage } from "./features/overview/OverviewPage";
 import { PluginsPage } from "./features/plugins/PluginsPage";
 import { ProvidersPage } from "./features/providers/ProvidersPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { SkillsPage } from "./features/skills/SkillsPage";
 import { SystemPage } from "./features/system/SystemPage";
 import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { useRouter, type RouteMatch } from "./hooks/useRouter";
@@ -60,6 +61,12 @@ function getHeaderMeta(route: RouteMatch): {
         title: "Provider Manager",
         subtitle: "Interchangeable adapters with AES-256-GCM encrypted keys",
         activeNavId: "providers",
+      };
+    case "skills":
+      return {
+        title: "Skills",
+        subtitle: "Reviewed instructions your agents load when a task needs them",
+        activeNavId: "skills",
       };
     case "plugins":
       return {
@@ -140,6 +147,7 @@ function AuthenticatedApp() {
           <AgentFormPage agentId={route.agentId} onNavigate={navigate} />
         ) : null}
         {route.page === "providers" ? <ProvidersPage /> : null}
+        {route.page === "skills" ? <SkillsPage /> : null}
         {route.page === "plugins" ? <PluginsPage /> : null}
         {route.page === "mcp" ? <McpPage /> : null}
         {route.page === "console" ? (

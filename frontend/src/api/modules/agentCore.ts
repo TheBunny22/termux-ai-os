@@ -10,8 +10,9 @@ export interface AgentIntelligenceConfig {
     retrieval_limit: number;
     importance_threshold: number;
     auto_extract: boolean;
-    auto_summarize: boolean;
     retention_days: number;
+    embedding_model: string;
+    embedding_min_similarity: number;
   };
   context: {
     context_window: number;
@@ -22,6 +23,7 @@ export interface AgentIntelligenceConfig {
     history_budget: number;
     safety_margin: number;
     auto_compact: boolean;
+    summary_model: string;
   };
   loop: {
     max_iterations: number;
@@ -36,7 +38,6 @@ export interface AgentIntelligenceConfig {
   planning: {
     enabled: boolean;
     max_steps: number;
-    allow_replan: boolean;
   };
 }
 

@@ -119,12 +119,16 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 ### 3.4 Runs & Interactive Console
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
-| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; returns run record (`202 Accepted`) |
-| `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent |
+| `GET` | `/agents/{agent_id}/conversations` | `viewer+` | List the agent's chats, most recent first |
+| `POST` | `/agents/{agent_id}/conversations` | `operator+` | Start a new chat (`201`); returns the latest chat if it is still empty |
+| `PATCH` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Rename a chat (`title`, 1 to 80 characters) |
+| `DELETE` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Permanently delete a chat with its messages and runs (`204`); `409` while a run is active in it. Saved memories stay |
+| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; optional `conversation_id`, else the most recent chat continues (`202 Accepted`) |
+| `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent (optional `conversation_id`) |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | `viewer+` | Run details, usage, status, error |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | `operator+` | Request cooperative cancellation |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/retry` | `operator+` | Retry a terminal run (`202 Accepted`, creates a fresh run with same prompt) |
-| `GET` | `/agents/{agent_id}/messages` | `viewer+` | Conversation history (paginated) |
+| `GET` | `/agents/{agent_id}/messages` | `viewer+` | Newest 100 messages in order (optional `conversation_id`) |
 
 ### 3.5 Providers (Credentials Stay Backend-Side)
 | Method | Path | Auth | Purpose |
@@ -149,6 +153,19 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `POST` | `/plugins/{plugin_id}/disable` | `admin` | Disable plugin & unregister its tools |
 | `POST` | `/plugins/{plugin_id}/reload` | `admin` | Reload enabled plugin safely |
 | `DELETE` | `/plugins/{plugin_id}` | `admin` | Unregister plugin metadata |
+
+### 3.6.1 Agent Skills
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/skills` | `viewer+` | List known skills with approval state |
+| `POST` | `/skills/discover` | `admin` | Rescan bundled skills and `$DATA_DIR/skills/` |
+| `GET` | `/skills/{skill_id}` | `viewer+` | Current instructions, file list, and `content_hash` for review |
+| `POST` | `/skills/{skill_id}/enable` | `admin` | Approve the reviewed `{ "content_hash" }`; `409` if files changed |
+| `POST` | `/skills/{skill_id}/disable` | `admin` | Disable for all agents |
+| `GET` | `/agents/{agent_id}/skills` | `viewer+` | Skills assigned to an agent |
+| `PUT` | `/agents/{agent_id}/skills` | `admin` | Replace assignments with `{ "skill_ids": [...] }` (max 20); also sets the agent's `skill_load` grant |
+
+API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` / `agents:control` for agent assignments.
 
 ### 3.7 MCP Servers & Unified Tools
 | Method | Path | Auth | Purpose |
@@ -268,12 +285,18 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `agent` | `agent.list`, `agent.get`, `agent.processes.list`, `agent.messages.list` | `viewer` | `AgentService` / `RunService` |
 | `agent` | `agent.create`, `agent.update`, `agent.start`, `agent.stop`, `agent.restart` | `operator` | `AgentService` |
 | `agent` | `agent.delete`, `agent.disable`, `agent.enable`, `agent.permissions.update` | `admin` | `AgentService` |
+| `agent.conversation` | `agent.conversation.list` | `viewer` | `ConversationService` |
+| `agent.conversation` | `agent.conversation.create`, `agent.conversation.rename`, `agent.conversation.delete` | `operator` | `ConversationService` |
 | `agent.run` | `agent.run.list`, `agent.run.get` | `viewer` | `RunService` |
 | `agent.run` | `agent.run.create`, `agent.run.cancel` | `operator` | `RunService` |
 | `provider` | `provider.list`, `provider.models.list` | `viewer` | `ProviderService` |
 | `provider` | `provider.test` | `operator` | `ProviderService` |
 | `plugin` | `plugin.list` | `viewer` | `ExtensionService` |
 | `plugin` | `plugin.enable`, `plugin.disable`, `plugin.reload` | `admin` | `ExtensionService` |
+| `skill` | `skill.list`, `skill.get` | `viewer` | `SkillService` |
+| `skill` | `skill.discover`, `skill.enable`, `skill.disable` | `admin` | `SkillService` |
+| `agent.skills` | `agent.skills.list` | `viewer` | `SkillService` |
+| `agent.skills` | `agent.skills.set` | `admin` | `SkillService` |
 | `mcp` | `mcp.list` | `viewer` | `ExtensionService` |
 | `mcp` | `mcp.syncTools` | `admin` | `ExtensionService` |
 | `tool` | `tool.list`, `tool.history` | `viewer` | `ExtensionService` |

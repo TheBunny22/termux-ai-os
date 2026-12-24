@@ -203,9 +203,7 @@ class AgentCoreRepository:
         new_content = content if content is not None else str(existing["content"])
         new_summary = summary if summary is not None else existing["summary"]
         new_imp = importance if importance is not None else float(existing["importance"])
-        new_meta = (
-            json.dumps(metadata) if metadata is not None else str(existing["metadata_json"])
-        )
+        new_meta = json.dumps(metadata) if metadata is not None else str(existing["metadata_json"])
         new_hash = content_hash if content_hash is not None else str(existing["content_hash"])
         new_ver = int(existing["version"]) + (1 if bump_version else 0)
         self._db.execute(
@@ -243,6 +241,46 @@ class AgentCoreRepository:
                 (agent_id, *memory_ids),
             )
 
+    # ── Memory Vectors ──────────────────────────────────────────────────
+    def memories_without_vector(self, agent_id: str, model: str, limit: int) -> list[sqlite3.Row]:
+        """Memories with no vector, or one from another model or an older version of the text."""
+        return self._db.fetch_all(
+            """
+            SELECT m.id, m.content, m.content_hash FROM agent_memories m
+            LEFT JOIN agent_memory_vectors v
+                ON v.memory_id = m.id AND v.model = ? AND v.content_hash = m.content_hash
+            WHERE m.agent_id = ? AND v.memory_id IS NULL
+            ORDER BY m.importance DESC, m.updated_at DESC LIMIT ?;
+            """,
+            (model, agent_id, limit),
+        )
+
+    def list_vectors(
+        self, agent_id: str, model: str, limit: int | None = None
+    ) -> list[sqlite3.Row]:
+        return self._db.fetch_all(
+            """
+            SELECT v.memory_id, v.vector FROM agent_memory_vectors v
+            JOIN agent_memories m ON m.id = v.memory_id AND m.content_hash = v.content_hash
+            WHERE m.agent_id = ? AND v.model = ? LIMIT ?;
+            """,
+            (agent_id, model, -1 if limit is None else limit),
+        )
+
+    def has_vectors(self, agent_id: str, model: str) -> bool:
+        return bool(self.list_vectors(agent_id, model, limit=1))
+
+    def save_vectors(self, model: str, vectors: list[tuple[str, str, bytes]]) -> None:
+        """Store (memory ID, content hash, vector) rows, skipping memories deleted meanwhile."""
+        with self._db.write() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO agent_memory_vectors (memory_id, model, content_hash, vector)
+                SELECT id, ?, ?, ? FROM agent_memories WHERE id = ?;
+                """,
+                [(model, digest, blob, memory_id) for memory_id, digest, blob in vectors],
+            )
+
     def enforce_max_entries(self, agent_id: str, max_entries: int) -> int:
         with self._db.write() as conn:
             cur = conn.execute(
@@ -275,9 +313,7 @@ class AgentCoreRepository:
                     (agent_id, memory_type),
                 )
             else:
-                cur = conn.execute(
-                    "DELETE FROM agent_memories WHERE agent_id = ?;", (agent_id,)
-                )
+                cur = conn.execute("DELETE FROM agent_memories WHERE agent_id = ?;", (agent_id,))
             return cur.rowcount
 
     # ── Execution States ────────────────────────────────────────────────

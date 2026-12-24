@@ -11,6 +11,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 | `backend/app/tools/executor.py` | Mandatory security gateway: global enable check, default-deny per-agent RBAC, JSON Schema validation, workspace confinement, timeout, output byte cap, secret redaction, `event_logs`, `audit_logs`, and WS events |
 | `backend/app/tools/builtins/workspace.py` | Builtin workspace/time tools (`time.now`, `workspace.list_files`, `workspace.read_file`, `workspace.write_file`, `workspace.search_text`) |
 | `backend/app/tools/builtins/research.py` | Builtin read-only public web research tools (`web_search`, `web_fetch`, `research_search`, `github_search`) |
+| `backend/app/tools/builtins/skills.py` | Builtin read-only `skill_load` tool for assigned skills |
 
 ## 2. Registered Builtin Tools
 
@@ -25,6 +26,8 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 | `web_fetch` | `web_research:read` | `low` | 30s | 32 KiB | SSRF-guarded HTML/text extraction |
 | `research_search` | `web_research:read` | `low` | 30s | 32 KiB | arXiv Atom API paper search |
 | `github_search` | `web_research:read` | `low` | 30s | 32 KiB | GitHub repository search & repo releases lookup |
+| `skill_load` | `read_only` | `low` | 10s | 64 KiB | Read an assigned skill; granted by assigning a skill ([AGENT_SKILLS.md](AGENT_SKILLS.md)) |
+| `agent_delegate` | `agents:delegate` | `medium` | 300s | 64 KiB | Give one task to a teammate agent and return its answer |
 
 > No unrestricted shell/terminal execution tool exists.
 
@@ -47,7 +50,14 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 - **Schema checks:** `ToolExecutor._validate_args()` validates that arguments are a JSON object, all `required` top-level keys exist, and present properties match declared JSON Schema types (`string`, `integer`, `number`, `boolean`, `array`, `object`).
 - **Audit actor constraint:** Tool invocations performed by `RunService` record `actor_type="system"` with `actor_id=agent_id` to satisfy the SQLite `audit_logs` `CHECK` constraint.
 
-## 5. Management API & UI
+## 5. Agent Delegation
+
+- Grant `agent_delegate` to every agent that should take part. Granted agents can call each other; all others are unreachable.
+- The teammate runs the task with **its own** tools and permissions, in its own conversation. Granting delegation therefore lets an agent indirectly use what its teammates can do.
+- Delegation is one level deep: a delegated run cannot delegate again. It also counts toward the teammate's concurrent run limit.
+- The calling run's timeout (120 s by default) includes the wait. Cancelling the calling run cancels the delegated run.
+
+## 6. Management API & UI
 
 - `GET /api/v1/tools` — list registered tools (includes `permission_scope`, `risk_level`, `enabled`, `timeout_sec`, `input_schema`)
 - `PATCH /api/v1/tools/{tool_id}` — admin toggle `enabled`, `timeout_sec`, `max_output_bytes`

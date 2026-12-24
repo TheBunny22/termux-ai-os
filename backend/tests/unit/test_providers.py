@@ -227,13 +227,19 @@ async def test_stream_timeout_and_empty_http_error_are_descriptive() -> None:
         messages=[ChatMessage(role="user", content="Hi")],
         timeout_sec=12.0,
     )
-    assert CompletionRequest(
-        model="gemini-3.5-flash",
-        messages=[ChatMessage(role="user", content="Hi")],
-    ).timeout_sec == 120.0
+    assert (
+        CompletionRequest(
+            model="gemini-3.5-flash",
+            messages=[ChatMessage(role="user", content="Hi")],
+        ).timeout_sec
+        == 120.0
+    )
 
     for adapter, base in (
-        (GeminiAdapter(transport=httpx.MockTransport(raise_timeout)), "https://generativelanguage.googleapis.com"),
+        (
+            GeminiAdapter(transport=httpx.MockTransport(raise_timeout)),
+            "https://generativelanguage.googleapis.com",
+        ),
         (OpenAIAdapter(transport=httpx.MockTransport(raise_timeout)), "https://api.openai.com/v1"),
     ):
         chunks = [c async for c in adapter.stream(req, base_url=base, api_key="k")]
@@ -243,7 +249,10 @@ async def test_stream_timeout_and_empty_http_error_are_descriptive() -> None:
         assert chunks[0].error_message == "Provider request timed out after 12s."
 
     for adapter, base in (
-        (GeminiAdapter(transport=httpx.MockTransport(raise_connect)), "https://generativelanguage.googleapis.com"),
+        (
+            GeminiAdapter(transport=httpx.MockTransport(raise_connect)),
+            "https://generativelanguage.googleapis.com",
+        ),
         (OpenAIAdapter(transport=httpx.MockTransport(raise_connect)), "https://api.openai.com/v1"),
     ):
         chunks = [c async for c in adapter.stream(req, base_url=base, api_key="k")]

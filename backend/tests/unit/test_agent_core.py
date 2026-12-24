@@ -12,8 +12,9 @@ from app.core.loop_controller import AgenticLoopController
 from app.core.memory_manager import (
     contains_potential_secret,
     normalize_memory_hash,
+    rank_relevance,
     sanitize_memory_content,
-    score_memory_relevance,
+    score_memory,
     wrap_untrusted_memories,
 )
 from app.core.planner import PlanningEngine
@@ -62,19 +63,12 @@ def test_memory_sanitization_secret_flag_and_injection_wrap() -> None:
 
     assert normalize_memory_hash("Hello   World") == normalize_memory_hash("hello world")
 
-    high = score_memory_relevance(
-        "fastapi security",
-        "FastAPI security checklist for endpoints",
-        importance=0.8,
-        updated_at="2026-12-21T00:00:00Z",
+    matching, unrelated = rank_relevance(
+        "fastapi security", ["FastAPI security checklist for endpoints", "Banana bread recipe"]
     )
-    low = score_memory_relevance(
-        "fastapi security",
-        "Banana bread recipe",
-        importance=0.2,
-        updated_at="2025-01-01T00:00:00Z",
-    )
-    assert high > low
+    assert matching > unrelated == 0.0
+    high = score_memory(matching, importance=0.8, updated_at="2026-12-21T00:00:00Z")
+    assert high > score_memory(unrelated, importance=0.2, updated_at="2025-01-01T00:00:00Z")
 
     entry = MemoryEntryResponse(
         id="m1",
@@ -96,7 +90,7 @@ def test_memory_sanitization_secret_flag_and_injection_wrap() -> None:
 
 def test_planner_skips_trivial_and_tracks_multistep_phases() -> None:
     planner = PlanningEngine()
-    cfg = PlanningConfig(enabled=True, max_steps=5, allow_replan=True)
+    cfg = PlanningConfig(enabled=True, max_steps=5)
     assert planner.build_initial_plan(task="Hi", config=cfg, has_tools=False) == []
 
     plan = planner.build_initial_plan(

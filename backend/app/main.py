@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,10 +19,13 @@ from app.api.rest.agent_core import profiles_router as execution_profiles_router
 from app.api.rest.agent_core import router as agent_core_router
 from app.api.rest.agents import router as agents_router
 from app.api.rest.auth import router as auth_router
+from app.api.rest.conversations import router as conversations_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
 from app.api.rest.health import router as health_router
 from app.api.rest.providers import router as providers_router
 from app.api.rest.runs import router as runs_router
+from app.api.rest.skills import agent_skills_router
+from app.api.rest.skills import router as skills_router
 from app.api.rest.system import router as system_router
 from app.api.rpc.dispatcher import router as rpc_router
 from app.api.ws.gateway import router as ws_router
@@ -33,26 +37,34 @@ from app.db.migrator import apply_migrations
 from app.db.repositories.agent_core import AgentCoreRepository
 from app.db.repositories.agents import AgentRepository
 from app.db.repositories.auth import AuthRepository
+from app.db.repositories.conversations import ConversationRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
+from app.db.repositories.skills import SkillRepository
 from app.db.repositories.system import SystemRepository
 from app.events.bus import EventBus
 from app.logging_config import configure_logging
 from app.mcp.manager import McpManager
 from app.runtime.supervisor import ProcessSupervisor
+from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
 from app.security.vault import SecretVault
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
+from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
+from app.services.memory_embedder import MemoryEmbedder
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
+from app.tools.builtins.delegation import get_delegation_tools
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
+from app.tools.builtins.skills import get_skill_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -84,13 +96,24 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
         return FileResponse(index_file)
 
 
+async def _prune_logs_daily(system_repo: SystemRepository) -> None:
+    """Apply the log_retention_days setting at startup and once a day after that."""
+    while True:
+        try:
+            settings = SystemSettingsResponse.model_validate(system_repo.get_all_settings())
+            system_repo.prune_logs(settings.log_retention_days)
+        except Exception as exc:
+            logger.warning("Log pruning failed: %s.", type(exc).__name__)
+        await asyncio.sleep(24 * 60 * 60)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create a configured FastAPI control-plane instance."""
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings.log_level)
 
     db = Database(resolved_settings.db_path)
-    apply_migrations(db)
+    apply_migrations(db, backups_dir=resolved_settings.backups_dir)
 
     vault = SecretVault(
         secrets_dir=resolved_settings.secrets_dir,
@@ -146,9 +169,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_executor,
         mcp_manager,
     )
-    agent_core_service = AgentCoreService(agent_core_repo, agent_repo, system_repo)
+    agent_core_service = AgentCoreService(
+        agent_core_repo,
+        agent_repo,
+        system_repo,
+        MemoryEmbedder(agent_core_repo, agent_repo, provider_service),
+    )
     for definition, handler in get_memory_tools(agent_core_service):
         tool_registry.register(definition, handler)
+    skill_service = SkillService(resolved_settings, SkillRepository(db), agent_repo, system_repo)
+    skill_service.sync()
+    for definition, handler in get_skill_tools(skill_service):
+        tool_registry.register(definition, handler)
+    conversation_service = ConversationService(
+        ConversationRepository(db), agent_repo, provider_service, system_repo
+    )
     run_service = RunService(
         runs_repo,
         agent_repo,
@@ -156,11 +191,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         provider_service,
         system_repo,
         event_bus,
+        conversation_service,
         ext_repo=ext_repo,
         tool_registry=tool_registry,
         tool_executor=tool_executor,
         agent_core=agent_core_service,
+        skills=skill_service,
     )
+    for definition, handler in get_delegation_tools(run_service):
+        tool_registry.register(definition, handler)
     system_service = SystemService(
         resolved_settings,
         db,
@@ -189,9 +228,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         run_service.reconcile_orphaned_runs()
         await supervisor.start()
+        prune_task = asyncio.create_task(_prune_logs_daily(system_repo))
         try:
             yield
         finally:
+            prune_task.cancel()
             await run_service.shutdown()
             await supervisor.shutdown()
 
@@ -220,6 +261,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.agent_core_service = agent_core_service
     application.state.extension_service = ext_service
     application.state.run_service = run_service
+    application.state.conversation_service = conversation_service
+    application.state.skill_service = skill_service
     application.state.system_service = system_service
 
     application.add_middleware(RequestContextMiddleware)
@@ -241,6 +284,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(execution_profiles_router, prefix="/api/v1")
     application.include_router(agent_core_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
+    application.include_router(conversations_router, prefix="/api/v1")
+    application.include_router(skills_router, prefix="/api/v1")
+    application.include_router(agent_skills_router, prefix="/api/v1")
     application.include_router(plugins_router, prefix="/api/v1")
     application.include_router(mcp_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")

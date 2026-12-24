@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -38,6 +40,9 @@ from app.security.redaction import redact_text
 from app.security.url_guard import validate_outbound_url
 from app.security.vault import SecretVault
 from app.services.principal import Principal
+
+_STREAM_BACKOFF_BASE_SEC = 0.5
+_STREAM_BACKOFF_CAP_SEC = 8.0
 
 
 def _sanitize_options(raw: dict[str, Any], provider_type: ProviderType) -> dict[str, Any]:
@@ -425,9 +430,8 @@ class ProviderService:
         status = result.status
         latency_ms = result.latency_ms
 
-        target_model = (
-            (model or "").strip()
-            or (str(row["default_model"]).strip() if row["default_model"] else "")
+        target_model = (model or "").strip() or (
+            str(row["default_model"]).strip() if row["default_model"] else ""
         )
         if verify_inference and status == "ok" and target_model:
             try:
@@ -531,6 +535,30 @@ class ProviderService:
         )
         return merged
 
+    def _open_enabled(
+        self, provider_id: str
+    ) -> tuple[sqlite3.Row, ProviderType, ProviderAdapter, str]:
+        row = self._repo.get_provider(provider_id)
+        if not row:
+            raise not_found("Referenced provider not found.")
+        if not bool(row["enabled"]):
+            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
+
+        provider_type = ProviderType(str(row["provider_type"]))
+        options = dict(json.loads(str(row["options_json"])))
+        adapter = self._adapter_for(provider_type, options)
+        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        return row, provider_type, adapter, api_key
+
+    async def embed_with_provider(
+        self, *, provider_id: str, model: str, texts: list[str]
+    ) -> list[list[float]]:
+        """Embed texts with the agent's own provider."""
+        row, _, adapter, api_key = self._open_enabled(provider_id)
+        return await adapter.embed(
+            texts, model=model, base_url=str(row["base_url"]), api_key=api_key
+        )
+
     async def complete_with_provider(
         self,
         *,
@@ -542,16 +570,7 @@ class ProviderService:
         max_tokens: int,
     ) -> CompletionResponse:
         """Execute a completion using the caller/agent's own provider & model config."""
-        row = self._repo.get_provider(provider_id)
-        if not row:
-            raise not_found("Referenced provider not found.")
-        if not bool(row["enabled"]):
-            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
-
-        provider_type = ProviderType(str(row["provider_type"]))
-        options = dict(json.loads(str(row["options_json"])))
-        adapter = self._adapter_for(provider_type, options)
-        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        row, provider_type, adapter, api_key = self._open_enabled(provider_id)
         req = CompletionRequest(
             model=model,
             messages=messages,
@@ -588,16 +607,10 @@ class ProviderService:
         max_tokens: int,
         timeout_sec: float = 120.0,
         tools: list[ToolSpec] | None = None,
+        max_retries: int = 1,
     ) -> AsyncIterator[StreamChunk]:
-        row = self._repo.get_provider(provider_id)
-        if not row:
-            raise not_found("Referenced provider not found.")
-        if not bool(row["enabled"]):
-            raise AppError("PROVIDER_DISABLED", "Referenced provider is disabled.", status_code=400)
-        provider_type = ProviderType(str(row["provider_type"]))
-        options = dict(json.loads(str(row["options_json"])))
-        adapter = self._adapter_for(provider_type, options)
-        api_key = self._resolve_api_key(provider_id, provider_type, options)
+        """Stream a completion, retrying transient failures until the first chunk arrives."""
+        row, _, adapter, api_key = self._open_enabled(provider_id)
         req = CompletionRequest(
             model=model,
             messages=messages,
@@ -606,5 +619,24 @@ class ProviderService:
             timeout_sec=max(1.0, min(300.0, timeout_sec)),
             tools=tools or None,
         )
-        async for chunk in adapter.stream(req, base_url=str(row["base_url"]), api_key=api_key):
-            yield chunk
+        attempt = 0
+        while True:
+            produced = False
+            retry = False
+            async for chunk in adapter.stream(req, base_url=str(row["base_url"]), api_key=api_key):
+                # Once output was forwarded, a retry would duplicate text or tool calls.
+                if (
+                    chunk.type == "error"
+                    and chunk.retryable
+                    and not produced
+                    and attempt < max_retries
+                ):
+                    retry = True
+                    continue
+                produced = True
+                yield chunk
+            if not retry:
+                return
+            delay = min(_STREAM_BACKOFF_CAP_SEC, _STREAM_BACKOFF_BASE_SEC * 2**attempt)
+            await asyncio.sleep(delay * random.uniform(1.0, 1.25))
+            attempt += 1

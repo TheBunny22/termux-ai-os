@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — Run Reliability & Agent Skills (2026-12-24)
+
+### Added
+- **Agent skills (`0004_skills.sql`):** admins can review, approve, and assign `SKILL.md` instruction folders to agents. Agents see names and descriptions, and load full text on demand through the read-only `skill_load` tool. Added REST and JSON-RPC methods, a Skills page, and per-agent assignment. See `docs/AGENT_SKILLS.md`.
+- **Agent delegation:** agents granted the `agent_delegate` tool can give each other single tasks. See `docs/AGENT_TOOLS.md`.
+- **CI:** `.github/workflows/ci.yml` runs `scripts/dev/check.py` and `npm audit` on pull requests and pushes to `main`.
+- **QA standard:** testing rules for every task (`AGENTS.md` section 8), QA Skills v3.7.0 as a pinned submodule, project QA context, and an optional evidence runner. See `docs/QA_ENGINEERING.md`.
+
+### Changed
+- `log_retention_days` now takes effect: activity logs older than the setting (default 14 days) are deleted at startup and daily. Audit logs are kept.
+- Updated `vitest`, `jsdom`, and `vite` to clear all `npm audit` findings. Building or testing the frontend now needs Node.js 22.22+ or 24.15+.
+
+### Removed
+- Agent settings `auto_summarize` and `allow_replan`, which never had any effect. Saved values are ignored.
+
+### Fixed
+- The mobile navigation drawer no longer appears at the bottom of desktop pages.
+- **F-01:** long conversations sent the oldest messages to the model instead of the most recent ones.
+- **F-02:** an unexpected error, or a cancel before the run started, left the run `running` or `queued` and blocked the agent.
+- **F-03:** tool results from earlier turns were replayed without the tool call they answer.
+- **F-05:** streaming requests now retry temporary provider failures, using the agent's `max_retries`, as long as no output has arrived.
+
+### Performance
+- **F-04:** the cancel flag is checked every 0.25 s while streaming instead of once per token.
+
 ## Unreleased — Interactive Console & Inbound MCP Upgrade (2026-12-21)
 
 ### Added

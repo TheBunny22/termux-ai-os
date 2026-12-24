@@ -5,6 +5,9 @@
         "design.md",
         ".agents/rules/design.md"
     ],
+    "skills": [
+        "./.skills/qa-skills/skills"
+    ],
     "permissions": [
         {
             "action": "shell",

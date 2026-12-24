@@ -108,6 +108,10 @@ class Settings(BaseSettings):
         return self.resolved_data_dir / "plugins"
 
     @property
+    def skills_dir(self) -> Path:
+        return self.resolved_data_dir / "skills"
+
+    @property
     def workspaces_dir(self) -> Path:
         return self.resolved_data_dir / "workspaces" / "agents"
 

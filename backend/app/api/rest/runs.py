@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.dependencies import get_run_service, require_principal, require_scope
 from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
@@ -26,10 +26,11 @@ async def create_run(
 async def list_runs(
     request: Request,
     agent_id: str,
+    conversation_id: str | None = Query(default=None, min_length=1, max_length=64),
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("agents:read")),
 ) -> list[RunResponse]:
-    return get_run_service(request).list_runs(principal, agent_id)
+    return get_run_service(request).list_runs(principal, agent_id, conversation_id)
 
 
 @router.get("/{agent_id}/runs/{run_id}", response_model=RunResponse)
@@ -69,7 +70,8 @@ async def retry_run(
 async def list_messages(
     request: Request,
     agent_id: str,
+    conversation_id: str | None = Query(default=None, min_length=1, max_length=64),
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("agents:read")),
 ) -> list[AgentMessageResponse]:
-    return get_run_service(request).list_messages(principal, agent_id)
+    return get_run_service(request).list_messages(principal, agent_id, conversation_id)

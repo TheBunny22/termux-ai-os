@@ -314,6 +314,71 @@ export function AgentIntelligenceSection({ agentId }: AgentIntelligenceSectionPr
                   }
                 />
               </FormField>
+              <FormField
+                id="intel-embed-model"
+                label="Memory Embedding Model"
+                hint="Finds memories by meaning, e.g. text-embedding-3-small. Sends this agent's memories and your messages to its provider. Blank matches words only."
+              >
+                <input
+                  id="intel-embed-model"
+                  className="input mono"
+                  maxLength={160}
+                  value={config.memory.embedding_model}
+                  onChange={(e) =>
+                    setDraft({
+                      ...config,
+                      memory: { ...config.memory, embedding_model: e.target.value.trim() },
+                    })
+                  }
+                />
+              </FormField>
+              <FormField
+                id="intel-embed-min"
+                label="Minimum Similarity"
+                hint="0 to 1. Raise it if unrelated memories appear, lower it if related ones are missed."
+              >
+                <input
+                  id="intel-embed-min"
+                  type="number"
+                  inputMode="decimal"
+                  className="input mono"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  disabled={!config.memory.embedding_model}
+                  value={config.memory.embedding_min_similarity}
+                  onChange={(e) =>
+                    setDraft({
+                      ...config,
+                      memory: {
+                        ...config.memory,
+                        embedding_min_similarity: Math.min(
+                          1,
+                          Math.max(0, Number(e.target.value) || 0),
+                        ),
+                      },
+                    })
+                  }
+                />
+              </FormField>
+              <FormField
+                id="intel-summary-model"
+                label="Chat Summary Model"
+                hint="A cheaper model from the same provider for summarizing long chats. Blank uses the agent's model."
+              >
+                <input
+                  id="intel-summary-model"
+                  className="input mono"
+                  maxLength={160}
+                  value={config.context.summary_model}
+                  onChange={(e) =>
+                    setDraft({
+                      ...config,
+                      context: { ...config.context, summary_model: e.target.value.trim() },
+                    })
+                  }
+                />
+              </FormField>
               <FormField id="intel-hist-budget" label="History Budget (tokens)">
                 <input
                   id="intel-hist-budget"

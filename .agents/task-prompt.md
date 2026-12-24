@@ -14,6 +14,8 @@ Check Git status and identify existing modifications.
 STEP 2 — PLAN
 Identify affected modules, APIs, database changes,
 security considerations and acceptance criteria.
+Select QA skills and map each acceptance criterion to a test
+(AGENTS.md section 8).
 Present the implementation plan.
 
 STEP 3 — IMPLEMENT
@@ -54,7 +56,7 @@ Provide:
 - APIs modified
 - Database modifications
 - Tests executed
-- Test results
+- Test results, with the QA summary from docs/QA_ENGINEERING.md section 6
 - Review findings and resolutions
 - Known limitations
 - Remaining risks

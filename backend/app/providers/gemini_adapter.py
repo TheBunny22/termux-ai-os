@@ -21,8 +21,14 @@ from app.providers.base import (
     StreamChunk,
     TokenUsage,
     ToolCallRequest,
+    parse_vectors,
 )
-from app.providers.http_utils import make_client, request_json_with_retry, sanitize_provider_error
+from app.providers.http_utils import (
+    is_retryable_status,
+    make_client,
+    request_json_with_retry,
+    sanitize_provider_error,
+)
 
 
 def _parse_gemini_usage(raw: Any) -> TokenUsage:
@@ -69,9 +75,7 @@ def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
             if msg.content:
                 parts.append({"text": msg.content})
             for tc in msg.tool_calls:
-                part: dict[str, Any] = {
-                    "functionCall": {"name": tc.name, "args": tc.arguments}
-                }
+                part: dict[str, Any] = {"functionCall": {"name": tc.name, "args": tc.arguments}}
                 sig = tc.metadata.get("thought_signature")
                 if isinstance(sig, str) and sig:
                     part["thoughtSignature"] = sig
@@ -269,6 +273,21 @@ class GeminiAdapter(ProviderAdapter):
             tool_calls=tool_calls,
         )
 
+    async def embed(
+        self, texts: list[str], *, model: str, base_url: str, api_key: str
+    ) -> list[list[float]]:
+        name = f"models/{model.removeprefix('models/')}"
+        body = {"requests": [{"model": name, "content": {"parts": [{"text": t}]}} for t in texts]}
+        async with self._client(base_url, 20.0) as client:
+            data = await request_json_with_retry(
+                lambda: client.post(
+                    f"/v1beta/{name}:batchEmbedContents", headers=self._headers(api_key), json=body
+                ),
+                api_key=api_key,
+                max_retries=self._max_retries,
+            )
+        return parse_vectors(data.get("embeddings"), "values", len(texts))
+
     async def stream(
         self,
         request: CompletionRequest,
@@ -304,6 +323,7 @@ class GeminiAdapter(ProviderAdapter):
                         type="error",
                         error_code=err.code,
                         error_message=err.message,
+                        retryable=is_retryable_status(response.status_code),
                     )
                     return
 
@@ -339,4 +359,9 @@ class GeminiAdapter(ProviderAdapter):
             )
         except httpx.HTTPError as exc:
             err = sanitize_provider_error(str(exc) or type(exc).__name__, api_key=api_key)
-            yield StreamChunk(type="error", error_code=err.code, error_message=err.message)
+            yield StreamChunk(
+                type="error",
+                error_code=err.code,
+                error_message=err.message,
+                retryable=True,
+            )

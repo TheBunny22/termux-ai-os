@@ -54,6 +54,16 @@ export function ProvidersIcon(props: IconProps) {
   );
 }
 
+export function SkillsIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M5 4h10a4 4 0 0 1 4 4v12H8a3 3 0 0 1-3-3z" />
+      <path d="M5 17a3 3 0 0 1 3-3h11" />
+      <path d="M9 8h6" />
+    </BaseIcon>
+  );
+}
+
 export function PluginsIcon(props: IconProps) {
   return (
     <BaseIcon {...props}>
@@ -285,6 +295,15 @@ export function KeyIcon(props: IconProps) {
       <circle cx="8.5" cy="14.5" r="4" />
       <path d="M11.5 11.5L20 3" />
       <path d="M17 6l3 3" />
+    </BaseIcon>
+  );
+}
+
+export function EditIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.8" {...props}>
+      <path d="M4 20l1-4L16 5l3 3L8 19z" />
+      <path d="M14 7l3 3" />
     </BaseIcon>
   );
 }

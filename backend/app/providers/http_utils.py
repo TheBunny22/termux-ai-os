@@ -12,7 +12,13 @@ from app.domain.errors import AppError
 from app.security.redaction import redact_text
 from app.security.url_guard import validate_outbound_url
 
-_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+# 529 is Anthropic's "overloaded" status.
+_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504, 529})
+
+
+def is_retryable_status(status_code: int) -> bool:
+    """True for upstream statuses that normally clear up on their own."""
+    return status_code in _RETRYABLE_STATUSES
 
 
 def sanitize_provider_error(
@@ -99,7 +105,7 @@ async def request_json_with_retry(
                 continue
             raise last_error from None
 
-        if response.status_code in _RETRYABLE_STATUSES and attempt < max_retries:
+        if is_retryable_status(response.status_code) and attempt < max_retries:
             await asyncio.sleep(backoff_base_sec * (2**attempt))
             continue
 

@@ -20,8 +20,14 @@ from app.providers.base import (
     StreamChunk,
     TokenUsage,
     ToolCallRequest,
+    parse_vectors,
 )
-from app.providers.http_utils import make_client, request_json_with_retry, sanitize_provider_error
+from app.providers.http_utils import (
+    is_retryable_status,
+    make_client,
+    request_json_with_retry,
+    sanitize_provider_error,
+)
 
 
 def _serialize_openai_messages(request: CompletionRequest) -> list[dict[str, Any]]:
@@ -265,6 +271,24 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             tool_calls=tool_calls,
         )
 
+    async def embed(
+        self, texts: list[str], *, model: str, base_url: str, api_key: str
+    ) -> list[list[float]]:
+        async with self._client(base_url, 20.0) as client:
+            data = await request_json_with_retry(
+                lambda: client.post(
+                    "/embeddings",
+                    headers=self._headers(api_key),
+                    json={"model": model, "input": texts, "encoding_format": "float"},
+                ),
+                api_key=api_key,
+                max_retries=self._max_retries,
+            )
+        items = data.get("data")
+        if isinstance(items, list):
+            items = sorted(items, key=lambda i: i.get("index", 0) if isinstance(i, dict) else 0)
+        return parse_vectors(items, "embedding", len(texts))
+
     async def stream(
         self,
         request: CompletionRequest,
@@ -326,6 +350,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                         type="error",
                         error_code=err.code,
                         error_message=err.message,
+                        retryable=is_retryable_status(response.status_code),
                     )
                     return
 
@@ -386,4 +411,9 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             )
         except httpx.HTTPError as exc:
             err = sanitize_provider_error(str(exc) or type(exc).__name__, api_key=api_key)
-            yield StreamChunk(type="error", error_code=err.code, error_message=err.message)
+            yield StreamChunk(
+                type="error",
+                error_code=err.code,
+                error_message=err.message,
+                retryable=True,
+            )

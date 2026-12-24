@@ -78,9 +78,7 @@ class _AgentRateLimiter:
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
         if len(bucket) >= self._max:
-            raise ValueError(
-                f"Research tool rate limit exceeded ({self._max} requests/minute)."
-            )
+            raise ValueError(f"Research tool rate limit exceeded ({self._max} requests/minute).")
         bucket.append(now)
 
 
@@ -303,9 +301,7 @@ def _parse_arxiv_feed(xml_bytes: bytes, limit: int) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for entry in root.findall("atom:entry", _ATOM_NS)[:limit]:
         title = re.sub(r"\s+", " ", (entry.findtext("atom:title", "", _ATOM_NS) or "")).strip()
-        summary = re.sub(
-            r"\s+", " ", (entry.findtext("atom:summary", "", _ATOM_NS) or "")
-        ).strip()
+        summary = re.sub(r"\s+", " ", (entry.findtext("atom:summary", "", _ATOM_NS) or "")).strip()
         entry_id = (entry.findtext("atom:id", "", _ATOM_NS) or "").strip()
         published = (entry.findtext("atom:published", "", _ATOM_NS) or "").strip()
         updated = (entry.findtext("atom:updated", "", _ATOM_NS) or "").strip()
@@ -336,9 +332,7 @@ def get_research_tools(
     limiter = _AgentRateLimiter(settings.web_search_rate_limit_per_min)
     default_timeout = settings.web_search_timeout_sec
     skip_dns = transport is not None
-    extra_secrets = tuple(
-        s for s in (settings.web_search_api_key, settings.github_token) if s
-    )
+    extra_secrets = tuple(s for s in (settings.web_search_api_key, settings.github_token) if s)
 
     def _safe_err(msg: str) -> str:
         return redact_text(msg, extra_secrets=extra_secrets)[:300]
@@ -401,9 +395,7 @@ def get_research_tools(
                 for item in raw_items[:max_results]
                 if isinstance(item, dict) and item.get("url")
             ]
-            return _wrap_untrusted(
-                {"provider": "tavily", "query": query, "results": results}
-            )
+            return _wrap_untrusted({"provider": "tavily", "query": query, "results": results})
 
         if provider == "brave":
             if not settings.web_search_api_key:
@@ -444,9 +436,7 @@ def get_research_tools(
                 for item in raw_items[:max_results]
                 if isinstance(item, dict) and item.get("url")
             ]
-            return _wrap_untrusted(
-                {"provider": "brave", "query": query, "results": results}
-            )
+            return _wrap_untrusted({"provider": "brave", "query": query, "results": results})
 
         if provider == "searxng":
             if not settings.web_search_base_url:
@@ -484,9 +474,7 @@ def get_research_tools(
                 for item in raw_items[:max_results]
                 if isinstance(item, dict) and item.get("url")
             ]
-            return _wrap_untrusted(
-                {"provider": "searxng", "query": query, "results": results}
-            )
+            return _wrap_untrusted({"provider": "searxng", "query": query, "results": results})
 
         # Default zero-key provider: DuckDuckGo HTML endpoint
         ddg_params: dict[str, Any] = {"q": query}
@@ -619,9 +607,7 @@ def get_research_tools(
             papers = _parse_arxiv_feed(raw, max_results)
         except ET.ParseError:
             raise RuntimeError("arXiv returned malformed Atom XML.") from None
-        return _wrap_untrusted(
-            {"source": "arxiv", "query": query, "results": papers}
-        )
+        return _wrap_untrusted({"source": "arxiv", "query": query, "results": papers})
 
     async def _github_search(args: dict[str, Any], ctx: ToolExecutionContext) -> dict[str, Any]:
         limiter.check(ctx.agent_id)

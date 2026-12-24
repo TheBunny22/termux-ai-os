@@ -24,8 +24,9 @@ const sampleProfile = {
       retrieval_limit: 8,
       importance_threshold: 0.3,
       auto_extract: true,
-      auto_summarize: true,
       retention_days: 90,
+      embedding_model: "",
+      embedding_min_similarity: 0.3,
     },
     context: {
       context_window: 32000,
@@ -36,6 +37,7 @@ const sampleProfile = {
       history_budget: 10000,
       safety_margin: 2000,
       auto_compact: true,
+      summary_model: "",
     },
     loop: {
       max_iterations: 8,
@@ -47,7 +49,7 @@ const sampleProfile = {
       timeout_sec: 180,
       parallel_tools: false,
     },
-    planning: { enabled: true, max_steps: 7, allow_replan: true },
+    planning: { enabled: true, max_steps: 7 },
   },
   created_at: "2026-12-21T00:00:00Z",
   updated_at: "2026-12-21T00:00:00Z",
@@ -139,6 +141,7 @@ describe("Agent Core UI", () => {
         run={{
           id: "run-1234567890",
           agent_id: "a1",
+          conversation_id: null,
           status: "completed",
           input_text: "Research",
           output_text: "Done",

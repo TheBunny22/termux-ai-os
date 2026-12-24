@@ -11,6 +11,7 @@ Android-hosted multi-agent AI management platform powered by **FastAPI**, **Reac
 ```text
 Termux AI OS/
 ├── AGENTS.md                  # Mandatory engineering rules
+├── .skills/qa-skills/         # Testing guides for AI agents (Git submodule, optional; see docs/QA_ENGINEERING.md)
 ├── docs/                      # Architecture, DB, API, lifecycle, security, roadmap, testing
 ├── backend/                   # Python + FastAPI control plane
 ├── frontend/                  # React + TypeScript + Vite dashboard

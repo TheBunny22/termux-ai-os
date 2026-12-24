@@ -419,7 +419,7 @@ Bounded rolling system metrics for sparklines in System Monitoring.
 
 ## 4. Retention, Rotation & Backup Policy
 
-- **`event_logs`:** Default retention 14 days or max 50,000 rows (pruned periodically by background maintenance job).
+- **`event_logs`:** Kept for `log_retention_days` (default 14); older rows are deleted at startup and daily.
 - **`metrics_snapshots`:** Default retention 24 hours at 15 s–30 s sampling (~2,880–5,760 rows max).
 - **`agent_processes`:** Retain latest 100 entries per agent (configurable).
 - **`audit_logs`:** Retained by default (90+ days configurable); never auto-purged silently for recent security history.
@@ -445,3 +445,32 @@ Adds 4 SQLite-native Agent Core tables without altering existing tables or rows:
 - `agent_intelligence_configs` — per-agent JSON overrides (`memory`, `context`, `loop`, `planning`) + optional `profile_id`.
 - `agent_memories` — isolated per-agent persistent memories (`working`, `short_term`, `long_term`, `episodic`, `semantic`) with importance, version, SHA-256 `content_hash` deduplication, `access_count`, and optional `expires_at` pruning.
 - `agent_execution_states` — per-run persisted state (`current_phase`, `plan_json`, `completed_steps_json`, `pending_steps_json`, `memory_refs_json`, `saved_memory_refs_json`, `context_summary`, `context_metrics_json`, iteration/tool/retry/no-progress counters, `resumable`, `completion_reason`).
+
+---
+
+## Migration `0004_skills.sql`
+
+Adds 2 tables without altering existing tables or rows:
+
+- `skills` — one row per discovered skill: `id` (folder name), `description`, `source` (`bundled` | `user`), `content_hash` (SHA-256 of all files), `enabled` (default `0`), `last_error`. Skill text stays on disk.
+- `agent_skills` — `(agent_id, skill_id)` assignments, removed with either parent (`ON DELETE CASCADE`).
+
+---
+
+## Migration `0005_conversations.sql`
+
+Adds separate chats per agent and moves existing messages and runs into one "Earlier chat" per agent. No row is deleted.
+
+- `agent_conversations` — `title`, `source` (`user` | `delegated`), `summary` (running notes on older messages), `updated_at` (last use).
+- `agent_runs.conversation_id`, `agent_messages.conversation_id` — the chat a run or message belongs to (`ON DELETE CASCADE`).
+- `agent_messages.summarized` — `1` once the chat summary covers the message. The message itself is kept.
+
+---
+
+## Migration `0006_memory_vectors.sql`
+
+`agent_memory_vectors` holds one embedding per memory (`memory_id`, `model` as `<provider id>:<model>`, `content_hash`, `vector` as 32-bit floats). It stays empty unless an agent has an embedding model, and rows are deleted with their memory.
+
+## Backup Before Updates
+
+When an existing database has pending migrations, startup first copies it to `backups/pre-update-<time>.db`. If the copy fails, startup stops and the database is unchanged. The copy appears with the other backups in Settings; restoring it applies the migrations again. These copies are never deleted automatically.

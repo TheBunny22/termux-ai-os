@@ -18,6 +18,7 @@ AppShell.tsx (compact header + full-height edge-to-edge canvas when activeNavId 
       │    │    ├── codeHighlight.tsx (safe tokenizer syntax highlighter)
       │    │    └── MermaidDiagram.tsx (lazy-loaded interactive Mermaid viewer: zoom, pan, pinch, fit, reset, fullscreen, SVG/PNG export)
       │    └── ToolActivityCard.tsx (collapsible tool call/result JSON cards)
+      ├── ChatSwitcher.tsx     (chat picker; New chat, rename, and delete buttons)
       ├── ActivityTimeline.tsx (grouped inline disclosure row by tool/phase; auto-expands error groups; bounded drawer scroll; replay-gap notice)
       ├── FailurePanel.tsx     (compact category-aware failure card with tailored recovery actions & collapsible diagnostics)
       ├── RunsPanel.tsx        (collapsible run history side panel / mobile overlay with Retry)
@@ -26,7 +27,7 @@ AppShell.tsx (compact header + full-height edge-to-edge canvas when activeNavId 
 
 - **No duplicate connection badges:** Socket status lives in the compact `AppShell` header (`Live` / `Connecting` / `Offline`). `ConsolePage` shows an unobtrusive banner only when `reconnecting` or `disconnected`.
 - **Single added frontend dependency:** `mermaid` (lazy-loaded via dynamic `import("mermaid")` so plain-text chats stay lightweight; runs with `securityLevel: "strict"` plus DOM sanitization removing `<script>`, `on*` attributes, and unsafe URL schemes).
-- **Uses existing backend APIs:** `agentsApi.list`, `runsApi.{create,list,get,cancel,retry,messages,activityLogs}`, and WebSocket channel `agent:<agent_id>`.
+- **Uses existing backend APIs:** `agentsApi.list`, `runsApi.{create,list,listChats,createChat,renameChat,deleteChat,get,cancel,retry,messages,activityLogs}`, and WebSocket channel `agent:<agent_id>`.
 
 ---
 

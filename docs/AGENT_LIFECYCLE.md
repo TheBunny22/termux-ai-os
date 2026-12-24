@@ -81,6 +81,8 @@ When launching an agent, `ProcessHandle` enforces:
 
 ## 4. IPC Protocol (Supervisor <-> Worker)
 
+> **Implemented today:** `init`, `heartbeat.ack`, `shutdown`, `ready`, `heartbeat`, `log`, and `goodbye`. The `run.*`, `llm.*`, and `tool.*` messages and the broker below are a design only: runs execute in the control plane (section 8).
+
 Transport: **Newline-Delimited JSON (NDJSON)** over private `stdin` / `stdout` pipes.
 - Why NDJSON over pipes? Zero extra open TCP ports, works identically on Windows dev and Termux Android, automatic EOF detection when either side dies, easy to fuzz/unit test.
 - Max single IPC frame size: **1 MB** (oversized frames trigger structured error and worker termination).
@@ -112,7 +114,7 @@ Transport: **Newline-Delimited JSON (NDJSON)** over private `stdin` / `stdout` p
 | `log` | `{ level, message, fields }` |
 | `goodbye` | Clean shutdown confirmation |
 
-### Broker Enforcement (`runtime/broker.py`)
+### Broker Enforcement (design only, not implemented)
 Whenever the worker sends `llm.request` or `tool.invoke`:
 1. Supervisor verifies `run_id` belongs to this `agent_id` and is still active (not cancelled/timed out).
 2. For `llm.request`: looks up the agent's bound `provider_id`, decrypts key inside memory strictly for the duration of the outbound HTTPS call, applies token/timeout limits, streams chunks back via `llm.stream_chunk`, and records token usage.

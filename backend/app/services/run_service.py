@@ -3,37 +3,51 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
+import logging
 import sqlite3
 import time
 import uuid
 from typing import Any
 
+from app.core.history import history_from_rows
 from app.core.intelligence import AgentIntelligenceConfig, PlanStepSchema
 from app.core.loop_controller import AgenticLoopController
 from app.core.memory_manager import wrap_untrusted_memories
 from app.core.planner import PlanningEngine
-from app.core.token_budget import TokenBudgetManager
+from app.core.token_budget import (
+    TokenBudgetManager,
+    estimate_message_tokens,
+    fit_tool_results,
+    input_token_limit,
+)
 from app.db.repositories.agents import AgentRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
 from app.db.repositories.system import SystemRepository
 from app.domain.enums import PermissionScopeType, UserRole
-from app.domain.errors import AppError, conflict, not_found
+from app.domain.errors import AppError, conflict, not_found, policy_denied
 from app.events.bus import EventBus
 from app.providers.base import ChatMessage, ToolCallRequest, ToolSpec
 from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping, redact_text
 from app.services.agent_core_service import AgentCoreService
+from app.services.conversation_service import ConversationService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
+from app.services.skill_service import SKILL_TOOL_NAME, SkillService
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
+logger = logging.getLogger("app.services.run_service")
+
 _DEFAULT_RUN_TIMEOUT_SEC = 120.0
+# In-process cancels interrupt the task directly; the stored flag is only a fallback.
+_CANCEL_POLL_INTERVAL_SEC = 0.25
+_INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
+DELEGATE_TOOL_NAME = "agent_delegate"
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
@@ -41,6 +55,7 @@ def _run_from_row(row: sqlite3.Row) -> RunResponse:
     return RunResponse(
         id=str(row["id"]),
         agent_id=str(row["agent_id"]),
+        conversation_id=str(row["conversation_id"]) if row["conversation_id"] else None,
         status=str(row["status"]),
         input_text=str(row["input_text"]),
         output_text=str(row["output_text"]) if row["output_text"] is not None else None,
@@ -66,6 +81,7 @@ def _msg_from_row(row: sqlite3.Row) -> AgentMessageResponse:
         id=str(row["id"]),
         agent_id=str(row["agent_id"]),
         run_id=str(row["run_id"]) if row["run_id"] else None,
+        conversation_id=str(row["conversation_id"]) if row["conversation_id"] else None,
         role=str(row["role"]),
         content=str(row["content"]),
         tool_name=str(row["tool_name"]) if row["tool_name"] else None,
@@ -86,11 +102,13 @@ class RunService:
         provider_service: ProviderService,
         system_repo: SystemRepository,
         event_bus: EventBus,
+        conversations: ConversationService,
         *,
         ext_repo: ExtensionRepository | None = None,
         tool_registry: ToolRegistry | None = None,
         tool_executor: ToolExecutor | None = None,
         agent_core: AgentCoreService | None = None,
+        skills: SkillService | None = None,
     ) -> None:
         self._runs = runs_repo
         self._agents = agent_repo
@@ -98,14 +116,18 @@ class RunService:
         self._provider_service = provider_service
         self._system = system_repo
         self._bus = event_bus
+        self._conversations = conversations
         self._ext = ext_repo
         self._tool_registry = tool_registry
         self._tool_executor = tool_executor
         self._agent_core = agent_core
+        self._skills = skills
         self._token_budget = TokenBudgetManager()
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
+        self._delegated_runs: set[str] = set()
+        self._run_conversations: dict[str, str] = {}
 
     def _read_only_tool_names(self) -> set[str]:
         if self._ext is None:
@@ -172,7 +194,13 @@ class RunService:
         persist_agent_id: bool = True,
     ) -> None:
         seq = self._next_sequence(run_id)
-        full_payload = {"run_id": run_id, "agent_id": agent_id, "sequence": seq, **payload}
+        full_payload = {
+            "run_id": run_id,
+            "agent_id": agent_id,
+            "conversation_id": self._run_conversations.get(run_id),
+            "sequence": seq,
+            **payload,
+        }
         self._bus.publish(
             event_type=event_type,
             channel=f"run:{run_id}",
@@ -295,11 +323,16 @@ class RunService:
         )
         self._run_sequences.pop(run_id, None)
 
-    def list_runs(self, principal: Principal, agent_id: str) -> list[RunResponse]:
+    def list_runs(
+        self, principal: Principal, agent_id: str, conversation_id: str | None = None
+    ) -> list[RunResponse]:
         require_role(principal.role, UserRole.VIEWER)
         if not self._agents.get_agent(agent_id):
             raise not_found("Agent not found.")
-        return [_run_from_row(r) for r in self._runs.list_runs(agent_id)]
+        if conversation_id is not None:
+            self._conversations.require_conversation(agent_id, conversation_id)
+        rows = self._runs.list_runs(agent_id, conversation_id=conversation_id)
+        return [_run_from_row(r) for r in rows]
 
     def get_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         require_role(principal.role, UserRole.VIEWER)
@@ -308,11 +341,16 @@ class RunService:
             raise not_found("Run not found.")
         return _run_from_row(row)
 
-    def list_messages(self, principal: Principal, agent_id: str) -> list[AgentMessageResponse]:
+    def list_messages(
+        self, principal: Principal, agent_id: str, conversation_id: str | None = None
+    ) -> list[AgentMessageResponse]:
         require_role(principal.role, UserRole.VIEWER)
         if not self._agents.get_agent(agent_id):
             raise not_found("Agent not found.")
-        return [_msg_from_row(r) for r in self._runs.list_messages(agent_id)]
+        if conversation_id is not None:
+            self._conversations.require_conversation(agent_id, conversation_id)
+        rows = self._runs.list_messages(agent_id, conversation_id=conversation_id)
+        return [_msg_from_row(r) for r in rows]
 
     def create_run(
         self,
@@ -324,7 +362,35 @@ class RunService:
         agent_row = self._agents.get_agent(agent_id)
         if not agent_row:
             raise not_found("Agent not found.")
+        return self._start_run(
+            agent_row,
+            payload.input_text,
+            initiated_by=principal.user_id,
+            actor_type=principal.audit_actor_type,
+            actor_id=principal.user_id,
+            request_id=principal.request_id,
+            ip_address=principal.ip_address,
+            conversation_id=payload.conversation_id,
+        )
 
+    def _start_run(
+        self,
+        agent_row: sqlite3.Row,
+        input_text: str,
+        *,
+        initiated_by: str | None,
+        actor_type: str,
+        actor_id: str,
+        request_id: str | None = None,
+        ip_address: str | None = None,
+        parent_run_id: str | None = None,
+        conversation_id: str | None = None,
+        delegated_by: str | None = None,
+    ) -> RunResponse:
+        agent_id = str(agent_row["id"])
+        conversation_id = self._conversations.open_for_run(
+            agent_id, conversation_id, delegated_by=delegated_by
+        )
         max_concurrent = int(agent_row["max_concurrent_runs"])
         provider_id = str(agent_row["provider_id"]) if agent_row["provider_id"] else None
         provider_row = self._providers.get_provider(provider_id) if provider_id else None
@@ -335,33 +401,39 @@ class RunService:
         row = self._runs.create_run(
             run_id=run_id,
             agent_id=agent_id,
-            initiated_by=principal.user_id,
-            input_text=payload.input_text,
+            initiated_by=initiated_by,
+            input_text=input_text,
             provider_type=provider_type,
             model=model,
             max_concurrent=max_concurrent,
+            conversation_id=conversation_id,
         )
         if row is None:
+            if delegated_by is not None:
+                self._conversations.discard_if_empty(conversation_id)
             raise AppError(
                 "CAPACITY_EXCEEDED",
                 f"Agent has reached the maximum concurrent runs cap of {max_concurrent}.",
                 status_code=429,
             )
+        self._run_conversations[run_id] = conversation_id
+        self._conversations.record_use(conversation_id, input_text)
         self._runs.append_message(
             agent_id=agent_id,
             run_id=run_id,
             role="user",
-            content=payload.input_text,
+            content=input_text,
         )
         self._system.append_audit(
-            actor_type=principal.audit_actor_type,
-            actor_id=principal.user_id,
+            actor_type=actor_type,
+            actor_id=actor_id,
             action="run.created",
             target_type="run",
             target_id=run_id,
             outcome="success",
-            request_id=principal.request_id,
-            ip_address=principal.ip_address,
+            request_id=request_id,
+            ip_address=ip_address,
+            metadata={"parent_run_id": parent_run_id} if parent_run_id else None,
         )
         self._emit_run_event(
             "run.queued",
@@ -376,10 +448,88 @@ class RunService:
             persist_message=f"Run queued for model '{model}'.",
         )
 
-        task = asyncio.create_task(self._execute_run(run_id, agent_id, payload.input_text))
+        if parent_run_id:
+            self._delegated_runs.add(run_id)
+        task = asyncio.create_task(self._execute_run(run_id, agent_id, input_text))
         self._active_tasks[run_id] = task
-        task.add_done_callback(lambda _t: self._active_tasks.pop(run_id, None))
+        task.add_done_callback(lambda t: self._on_run_task_done(t, run_id, agent_id))
         return _run_from_row(row)
+
+    def _teammates(self, agent_id: str) -> list[sqlite3.Row]:
+        """Other enabled agents that were also granted the delegation tool."""
+        return [
+            row
+            for row in self._agents.list_agents_with_tool(DELEGATE_TOOL_NAME)
+            if str(row["id"]) != agent_id and str(row["desired_state"]) != "disabled"
+        ]
+
+    async def delegate(
+        self, *, agent_id: str, parent_run_id: str | None, target_slug: str, task: str
+    ) -> dict[str, Any]:
+        """Run ``task`` on a teammate and return its answer. Delegation is one level deep."""
+        parent = self._runs.get_run(parent_run_id) if parent_run_id else None
+        if parent is None or parent_run_id in self._delegated_runs:
+            raise policy_denied("Delegation is only available to a run started by a user.")
+        payload = RunCreateRequest(input_text=task)
+        caller = self._agents.get_agent(agent_id)
+        teammates = {str(row["slug"]): row for row in self._teammates(agent_id)}
+        if target_slug not in teammates:
+            raise policy_denied(f"Unknown teammate. Available: {', '.join(teammates) or 'none'}.")
+        run = self._start_run(
+            teammates[target_slug],
+            payload.input_text,
+            initiated_by=str(parent["initiated_by"]) if parent["initiated_by"] else None,
+            actor_type="system",
+            actor_id=agent_id,
+            parent_run_id=parent_run_id,
+            delegated_by=str(caller["name"]) if caller else "another agent",
+        )
+        child = self._active_tasks[run.id]
+        try:
+            # Awaiting the task directly would lose our own cancellation: runs absorb theirs.
+            await asyncio.wait({child})
+        except asyncio.CancelledError:
+            child.cancel()
+            raise
+        row = self._runs.get_run(run.id)
+        status = str(row["status"]) if row else "failed"
+        if row is None or status != "completed":
+            reason = (row["error_message"] if row else None) or "no details"
+            raise AppError("DELEGATION_FAILED", f"{target_slug} run {status}: {reason}")
+        return {"agent": target_slug, "run_id": run.id, "answer": str(row["output_text"] or "")}
+
+    def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
+        """Safety net: a finished task must never leave its run queued or running."""
+        self._active_tasks.pop(run_id, None)
+        self._delegated_runs.discard(run_id)
+        cancelled = task.cancelled()
+        exc = None if cancelled else task.exception()
+        if exc is not None:
+            logger.error("Run %s ended with unhandled %s.", run_id, type(exc).__name__)
+        try:
+            row = self._runs.get_run(run_id)
+            if row is None or str(row["status"]) in _TERMINAL_STATUSES:
+                return
+            message = "Run cancelled." if cancelled else _INTERNAL_ERROR_MESSAGE
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
+                status="cancelled" if cancelled else "failed",
+                event_type="run.cancelled" if cancelled else "run.failed",
+                output_text=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                total_tokens=None,
+                latency_ms=0,
+                message=message,
+                level="warning" if cancelled else "error",
+                error_code=None if cancelled else "INTERNAL_ERROR",
+                error_message=None if cancelled else message,
+            )
+        except Exception as final_exc:
+            logger.error("Could not finalize run %s: %s.", run_id, type(final_exc).__name__)
+        finally:
+            self._run_conversations.pop(run_id, None)
 
     def retry_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         """Start a fresh run using the prompt from a terminal run."""
@@ -393,7 +543,10 @@ class RunService:
         retried = self.create_run(
             principal,
             agent_id,
-            RunCreateRequest(input_text=str(existing["input_text"])),
+            RunCreateRequest(
+                input_text=str(existing["input_text"]),
+                conversation_id=existing["conversation_id"],
+            ),
         )
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
@@ -435,11 +588,10 @@ class RunService:
         tasks = list(self._active_tasks.values())
         for task in tasks:
             task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _execute_run(self, run_id: str, agent_id: str, input_text: str) -> None:
+        conversation_id = self._run_conversations.get(run_id)
         started = time.monotonic()
         if self._runs.is_cancel_requested(run_id):
             self._finalize_run(
@@ -549,6 +701,11 @@ class RunService:
             timeout_sec = _DEFAULT_RUN_TIMEOUT_SEC
 
         tool_specs = self._allowed_tool_specs(agent_id)
+        teammates: list[sqlite3.Row] = []
+        if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
+            teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)
+            if not teammates:
+                tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
         try:
             legacy_steps = int(params.get("max_tool_steps", intel.loop.max_tool_calls))
         except (TypeError, ValueError):
@@ -568,6 +725,19 @@ class RunService:
             )
         loop_ctrl = AgenticLoopController(effective_loop)
 
+        # ── Agent Core: Chat History ────────────────────────────────────
+        try:
+            max_output = int(params.get("max_tokens", 1024))
+        except (TypeError, ValueError):
+            max_output = 1024
+        context_cfg = intel.context.model_copy(
+            update={"max_output_tokens": max(intel.context.max_output_tokens, max_output)}
+        )
+        saved_summary = ""
+        history_rows: list[sqlite3.Row] = []
+        if conversation_id is not None and context_cfg.history_budget > 0:
+            saved_summary, history_rows = self._conversations.load_history(conversation_id)
+
         # ── Agent Core: Memory Retrieval ────────────────────────────────
         memory_refs: list[str] = []
         saved_memory_refs: list[str] = []
@@ -583,12 +753,14 @@ class RunService:
                 stage="retrieving_memory",
                 message="Retrieving relevant agent memory…",
             )
-            retrieved = self._agent_core.retrieve_relevant_memories(
+            retrieved = await self._agent_core.recall_memories(
                 agent_id=agent_id,
                 query=input_text,
                 memory_types=intel.memory.types,
                 limit=intel.memory.retrieval_limit,
                 importance_threshold=intel.memory.importance_threshold,
+                include_pinned=True,
+                exclude_run_ids={str(r["run_id"]) for r in history_rows},
             )
             memory_refs = [m.id for m in retrieved]
             memory_block = wrap_untrusted_memories(retrieved)
@@ -616,31 +788,26 @@ class RunService:
             stage="building_context",
             message="Building token-budgeted prompt context…",
         )
-        prior_history: list[ChatMessage] = []
-        if self._agent_core is not None and intel.context.history_budget > 0:
-            for row in self._runs.list_messages(agent_id, limit=40):
-                if str(row["run_id"] or "") == run_id:
-                    continue
-                role = str(row["role"])
-                if role in ("user", "assistant", "tool"):
-                    prior_history.append(
-                        ChatMessage(
-                            role=role,
-                            content=str(row["content"]),
-                            tool_name=str(row["tool_name"]) if row["tool_name"] else None,
-                            tool_call_id=str(row["tool_call_id"]) if row["tool_call_id"] else None,
-                        )
-                    )
+        prior_history = history_from_rows(
+            history_rows, exclude_run_id=run_id, include_tools=bool(tool_specs)
+        )
         system_prompt = str(agent_row["system_prompt"]).strip()
+        if self._skills is not None and any(t.name == SKILL_TOOL_NAME for t in tool_specs):
+            system_prompt = f"{system_prompt}\n\n{self._skills.prompt_block(agent_id)}".strip()
+        if teammates:
+            system_prompt = (
+                f"{system_prompt}\n\n[Teammates]\nUse {DELEGATE_TOOL_NAME} to give one of these "
+                "agents a task. They cannot see this conversation, so include all they need.\n"
+            ) + "\n".join(f"- {t['slug']}: {str(t['description'])[:200]}" for t in teammates)
+            system_prompt = system_prompt.strip()
         built_ctx = self._token_budget.build(
-            config=intel.context,
+            config=context_cfg,
             system_prompt=system_prompt,
             memory_block=memory_block,
             history=prior_history,
             current_user=input_text,
             tools=tool_specs,
-            completed_steps=[s.title for s in plan if s.status == "completed"],
-            pending_steps=[s.title for s in plan if s.status in ("pending", "in_progress")],
+            saved_summary=saved_summary,
         )
         messages: list[ChatMessage] = built_ctx.messages
         context_metrics_dict = built_ctx.metrics.to_dict()
@@ -680,6 +847,7 @@ class RunService:
         completion_tokens: int | None = None
         total_tokens: int | None = None
         first_token_seen = False
+        last_cancel_check = time.monotonic()
         tool_calls_made = 0
         tool_step_limit_hit = False
         completion_reason = "completed"
@@ -702,9 +870,32 @@ class RunService:
             extra={"model": model},
         )
 
+        input_limit = input_token_limit(context_cfg, tool_specs)
+
+        def _fit_context() -> None:
+            """Keep the growing prompt inside the window and report its real size."""
+            cut = fit_tool_results(messages, input_limit)
+            used = sum(estimate_message_tokens(m) for m in messages)
+            total = used + context_metrics_dict["tool_tokens"]
+            context_metrics_dict["estimated_input_tokens"] = max(
+                total, context_metrics_dict["estimated_input_tokens"]
+            )
+            context_metrics_dict["available_budget"] = max(0, input_limit - used)
+            context_metrics_dict["overflow_warning"] |= used > input_limit
+            if not cut:
+                return
+            context_metrics_dict["compactions"] += cut
+            note = "Shortened tool results to fit the context window."
+            if note not in context_metrics_dict["notes"]:
+                context_metrics_dict["notes"].append(note)
+            self._emit_stage(
+                run_id=run_id, agent_id=agent_id, stage="context_compaction", message=note
+            )
+
         async def _consume_stream() -> bool:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
+            nonlocal last_cancel_check
             for _step in range(max_iters + 1):
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
@@ -732,6 +923,7 @@ class RunService:
                             "summarizing collected results…"
                         ),
                     )
+                _fit_context()
                 step_text_parts: list[str] = []
                 step_tool_calls: list[ToolCallRequest] = []
                 step_prompt_tokens: int | None = None
@@ -745,9 +937,13 @@ class RunService:
                     max_tokens=int(params.get("max_tokens", 1024)),
                     timeout_sec=timeout_sec,
                     tools=None if is_final_budget_pass else (tool_specs if tool_specs else None),
+                    max_retries=effective_loop.max_retries,
                 ):
-                    if self._runs.is_cancel_requested(run_id):
-                        return False
+                    now = time.monotonic()
+                    if now - last_cancel_check >= _CANCEL_POLL_INTERVAL_SEC:
+                        last_cancel_check = now
+                        if self._runs.is_cancel_requested(run_id):
+                            return False
 
                     if chunk.type == "text_delta" and chunk.delta:
                         if not first_token_seen:
@@ -1150,7 +1346,12 @@ class RunService:
                 message_metadata={"partial": True, "status": "cancelled"} if partial else None,
             )
             return
-        except AppError as exc:
+        except Exception as raw_exc:
+            if isinstance(raw_exc, AppError):
+                exc = raw_exc
+            else:
+                logger.error("Run %s failed with %s.", run_id, type(raw_exc).__name__)
+                exc = AppError("INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, status_code=500)
             latency_ms = int((time.monotonic() - started) * 1000)
             partial = "".join(parts)
             plan = self._planner.mark_phase(plan, "failed")
@@ -1238,3 +1439,13 @@ class RunService:
                 "context_metrics": context_metrics_dict,
             },
         )
+        # The reply is already delivered, so summarizing older messages never delays it.
+        if conversation_id is not None and context_cfg.history_budget > 0:
+            await self._conversations.summarize_older_messages(
+                conversation_id,
+                agent_id=agent_id,
+                provider_id=provider_id,
+                model=model,
+                config=context_cfg,
+                input_limit=input_limit,
+            )

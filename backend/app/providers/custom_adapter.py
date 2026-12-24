@@ -131,6 +131,11 @@ class CustomProviderAdapter(ProviderAdapter):
     ) -> CompletionResponse:
         return await self._delegate.complete(request, base_url=base_url, api_key=api_key)
 
+    async def embed(
+        self, texts: list[str], *, model: str, base_url: str, api_key: str
+    ) -> list[list[float]]:
+        return await self._delegate.embed(texts, model=model, base_url=base_url, api_key=api_key)
+
     async def stream(
         self,
         request: CompletionRequest,

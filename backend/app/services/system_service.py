@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from app.config import Settings
 from app.db.connection import Database, utc_now_iso
+from app.db.migrator import apply_migrations
 from app.db.repositories.agents import AgentRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
@@ -229,9 +230,7 @@ class SystemService:
             )
             ctx_window = 32000
             profile_id = (
-                str(intel_row["profile_id"])
-                if intel_row and intel_row["profile_id"]
-                else None
+                str(intel_row["profile_id"]) if intel_row and intel_row["profile_id"] else None
             )
             if intel_row:
                 try:
@@ -525,6 +524,8 @@ class SystemService:
             os.chmod(safety_path, 0o600)
 
         self._db.restore_from(source)
+        # A backup made before an update has the older table layout.
+        apply_migrations(self._db)
         integrity_ok = self._check_sqlite_integrity(str(self._db.path))
 
         self._system.append_audit(

@@ -152,6 +152,16 @@ All permission checks run inside **internal services** (defense in depth), never
 
 ---
 
+### Agent Delegation
+
+`agent_delegate` works only between agents that an admin has granted it to, only inside a user-started run, and one level deep. The teammate uses its own permissions, so grant it only to agents that may share capabilities. Each delegated run is audited with its `parent_run_id`.
+
+### Agent Skills
+
+Skills are instruction text and are never executed. They start disabled, need `admin` approval of an exact SHA-256 fingerprint, are re-checked on every load, and grant no tool permission except the read-only `skill_load`. See [AGENT_SKILLS.md](AGENT_SKILLS.md).
+
+---
+
 ## 10. HTTP Security Headers & Transport Defaults
 
 - **Default bind:** `127.0.0.1:8000` (loopback only). Binding to `0.0.0.0` requires explicit opt-in flag (`TERMUX_AI_OS_ALLOW_NON_LOOPBACK=true`) and emits a prominent startup security warning.
@@ -184,5 +194,5 @@ All permission checks run inside **internal services** (defense in depth), never
 | Custom provider loopback SSRF | `allow_loopback_http` defaults to `false` for `custom`; plaintext loopback HTTP requires explicit per-provider opt-in | Unit test (`test_new_providers.py`) |
 | OpenCode shell/reasoning exposure | Adapter never calls `/session/{id}/shell`, isolates one `/session` per completion, and strips `reasoning` parts | Unit test (`test_new_providers.py`) |
 | Disabled provider execution | Both `complete_with_provider()` and `stream_with_provider()` enforce `PROVIDER_DISABLED` server-side | Integration test (`test_new_providers.py`) |
-| Agent memory prompt injection & secret leakage | Retrieved memory wrapped in `<memory_context trust="untrusted_data">` with injection marker filtering; `sanitize_memory_content()` redacts tokens and auto-extraction skips secrets | Unit + API tests (`test_agent_core*.py`) |
+| Agent memory prompt injection & secret leakage | Retrieved memory and chat summaries wrapped in `trust="untrusted_data"` tags with injection marker filtering and sent with the user's message, never as a system message; memory text goes to the provider's embeddings endpoint only when an operator sets `memory.embedding_model`; `sanitize_memory_content()` redacts tokens and auto-extraction skips secrets | Unit + API tests (`test_agent_core*.py`) |
 | Profile privilege escalation | Execution profiles are config templates only and never modify `agent_permissions` | Integration test (`test_agent_core_api.py`) |

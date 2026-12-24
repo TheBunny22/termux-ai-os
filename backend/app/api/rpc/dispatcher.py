@@ -12,16 +12,20 @@ from pydantic import ValidationError
 
 from app.api.dependencies import (
     get_agent_service,
+    get_conversation_service,
     get_extension_service,
     get_provider_service,
     get_run_service,
+    get_skill_service,
     get_system_service,
     require_principal,
 )
 from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
+from app.schemas.conversations import ConversationUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
 from app.schemas.runs import RunCreateRequest
+from app.schemas.skills import AgentSkillsUpdateRequest, SkillApproveRequest
 from app.schemas.system import SystemSettingsUpdateRequest
 from app.security.rbac import require_scope
 from app.services.principal import Principal
@@ -87,6 +91,10 @@ def _req_str(params: dict[str, Any], key: str) -> str:
     if not isinstance(val, str) or not val.strip():
         raise AppError("VALIDATION_ERROR", f"Parameter '{key}' must be a non-empty string.", 422)
     return val.strip()
+
+
+def _opt_str(params: dict[str, Any], key: str) -> str | None:
+    return _req_str(params, key) if params.get(key) is not None else None
 
 
 async def _system_overview(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
@@ -155,17 +163,48 @@ async def _agent_processes(req: Request, p: Principal, params: dict[str, Any]) -
 
 
 async def _agent_messages(req: Request, p: Principal, params: dict[str, Any]) -> Any:
-    return get_run_service(req).list_messages(p, _req_str(params, "agent_id"))
+    return get_run_service(req).list_messages(
+        p, _req_str(params, "agent_id"), _opt_str(params, "conversation_id")
+    )
+
+
+async def _conversation_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).list_conversations(p, _req_str(params, "agent_id"))
+
+
+async def _conversation_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).create_conversation(p, _req_str(params, "agent_id"))
+
+
+async def _conversation_rename(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).rename_conversation(
+        p,
+        _req_str(params, "agent_id"),
+        _req_str(params, "conversation_id"),
+        ConversationUpdateRequest(title=_req_str(params, "title")),
+    )
+
+
+async def _conversation_delete(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    get_conversation_service(req).delete_conversation(
+        p, _req_str(params, "agent_id"), _req_str(params, "conversation_id")
+    )
+    return {"deleted": True}
 
 
 async def _run_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
     agent_id = _req_str(params, "agent_id")
-    payload = RunCreateRequest(input_text=_req_str(params, "input_text"))
+    payload = RunCreateRequest(
+        input_text=_req_str(params, "input_text"),
+        conversation_id=_opt_str(params, "conversation_id"),
+    )
     return get_run_service(req).create_run(p, agent_id, payload)
 
 
 async def _run_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
-    return get_run_service(req).list_runs(p, _req_str(params, "agent_id"))
+    return get_run_service(req).list_runs(
+        p, _req_str(params, "agent_id"), _opt_str(params, "conversation_id")
+    )
 
 
 async def _run_get(req: Request, p: Principal, params: dict[str, Any]) -> Any:
@@ -204,6 +243,38 @@ async def _plugin_disable(req: Request, p: Principal, params: dict[str, Any]) ->
 
 async def _plugin_reload(req: Request, p: Principal, params: dict[str, Any]) -> Any:
     return get_extension_service(req).reload_plugin(p, _req_str(params, "plugin_id"))
+
+
+async def _skill_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_skill_service(req).list_skills(p)
+
+
+async def _skill_get(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).get_skill(p, _req_str(params, "skill_id"))
+
+
+async def _skill_discover(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_skill_service(req).discover(p)
+
+
+async def _skill_enable(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = SkillApproveRequest.model_validate(params)
+    return get_skill_service(req).approve(p, _req_str(params, "skill_id"), payload.content_hash)
+
+
+async def _skill_disable(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).disable(p, _req_str(params, "skill_id"))
+
+
+async def _agent_skills_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).list_agent_skills(p, _req_str(params, "agent_id"))
+
+
+async def _agent_skills_set(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = AgentSkillsUpdateRequest.model_validate(params)
+    return get_skill_service(req).set_agent_skills(
+        p, _req_str(params, "agent_id"), payload.skill_ids
+    )
 
 
 async def _mcp_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
@@ -288,6 +359,10 @@ _METHODS: dict[str, RpcHandler] = {
     "agent.enable": _agent_enable,
     "agent.processes.list": _agent_processes,
     "agent.messages.list": _agent_messages,
+    "agent.conversation.list": _conversation_list,
+    "agent.conversation.create": _conversation_create,
+    "agent.conversation.rename": _conversation_rename,
+    "agent.conversation.delete": _conversation_delete,
     "agent.run.create": _run_create,
     "agent.run.list": _run_list,
     "agent.run.get": _run_get,
@@ -299,6 +374,13 @@ _METHODS: dict[str, RpcHandler] = {
     "plugin.enable": _plugin_enable,
     "plugin.disable": _plugin_disable,
     "plugin.reload": _plugin_reload,
+    "skill.list": _skill_list,
+    "skill.get": _skill_get,
+    "skill.discover": _skill_discover,
+    "skill.enable": _skill_enable,
+    "skill.disable": _skill_disable,
+    "agent.skills.list": _agent_skills_list,
+    "agent.skills.set": _agent_skills_set,
     "mcp.list": _mcp_list,
     "mcp.syncTools": _mcp_sync_tools,
     "tool.list": _tool_list,
@@ -327,6 +409,10 @@ _METHOD_SCOPES: dict[str, str] = {
     "agent.enable": "agents:control",
     "agent.processes.list": "agents:read",
     "agent.messages.list": "agents:read",
+    "agent.conversation.list": "agents:read",
+    "agent.conversation.create": "runs:execute",
+    "agent.conversation.rename": "runs:execute",
+    "agent.conversation.delete": "runs:execute",
     "agent.run.create": "runs:execute",
     "agent.run.list": "agents:read",
     "agent.run.get": "agents:read",
@@ -338,6 +424,13 @@ _METHOD_SCOPES: dict[str, str] = {
     "plugin.enable": "tools:control",
     "plugin.disable": "tools:control",
     "plugin.reload": "tools:control",
+    "skill.list": "tools:read",
+    "skill.get": "tools:read",
+    "skill.discover": "tools:control",
+    "skill.enable": "tools:control",
+    "skill.disable": "tools:control",
+    "agent.skills.list": "agents:read",
+    "agent.skills.set": "agents:control",
     "mcp.list": "tools:read",
     "mcp.syncTools": "tools:control",
     "tool.list": "tools:read",

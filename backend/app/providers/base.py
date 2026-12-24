@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.domain.enums import ProviderType
+from app.domain.errors import AppError
 
 
 class ModelInfo(BaseModel):
@@ -77,6 +78,20 @@ class StreamChunk(BaseModel):
     finish_reason: str | None = None
     error_code: str | None = None
     error_message: str | None = None
+    retryable: bool = False
+
+
+def parse_vectors(items: Any, field: str, expected: int) -> list[list[float]]:
+    """Validate an embeddings response: ``expected`` items, each with numbers in ``field``."""
+    try:
+        vectors = [[float(x) for x in item[field]] for item in items]
+    except (KeyError, TypeError, ValueError):
+        vectors = []
+    if len(vectors) != expected or not all(vectors):
+        raise AppError(
+            "PROVIDER_ERROR", "Provider returned an invalid embeddings response.", status_code=502
+        )
+    return vectors
 
 
 class ProviderTestResult(BaseModel):
@@ -123,6 +138,14 @@ class ProviderAdapter(ABC):
         api_key: str,
     ) -> CompletionResponse:
         """Execute a single-shot completion request."""
+
+    async def embed(
+        self, texts: list[str], *, model: str, base_url: str, api_key: str
+    ) -> list[list[float]]:
+        """Return one embedding vector per text, in order."""
+        raise AppError(
+            "EMBEDDINGS_UNSUPPORTED", "This provider does not offer embeddings.", status_code=400
+        )
 
     @abstractmethod
     def stream(

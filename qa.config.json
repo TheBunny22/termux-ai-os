@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "goal": "Check the core behavior of Termux AI OS",
+  "budgetMs": 1200000,
+  "checks": [
+    {
+      "id": "backend-unit",
+      "command": ["python", "scripts/dev/qa_pytest.py", "tests/unit", "--deselect=tests/unit/test_providers.py::test_live_openai_models_if_configured", "--junitxml=../qa-results/backend-unit.xml"],
+      "reporter": "junit-xml",
+      "resultFile": "qa-results/backend-unit.xml",
+      "timeoutMs": 300000
+    },
+    {
+      "id": "backend-integration",
+      "command": ["python", "scripts/dev/qa_pytest.py", "tests/integration", "--junitxml=../qa-results/backend-integration.xml"],
+      "reporter": "junit-xml",
+      "resultFile": "qa-results/backend-integration.xml",
+      "timeoutMs": 600000
+    },
+    {
+      "id": "frontend",
+      "command": ["node", "frontend/node_modules/vitest/vitest.mjs", "run", "--root", "frontend", "--reporter=junit", "--outputFile=../qa-results/frontend.xml"],
+      "reporter": "junit-xml",
+      "resultFile": "qa-results/frontend.xml",
+      "timeoutMs": 300000
+    }
+  ]
+}

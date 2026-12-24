@@ -31,14 +31,14 @@ flowchart TD
 
 ## 3. Core Design Principles
 
-- **SQLite-native & Termux-friendly:** Zero external vector DBs or heavyweight ML packages. Retrieval uses normalized keyword overlap + importance + recency with bounded SQLite queries.
+- **SQLite-native & Termux-friendly:** Zero external vector DBs or heavyweight ML packages. Retrieval scores every stored memory by keyword relevance (rare words count more), importance, and recency. It matches words. Set `memory.embedding_model` to match meaning too (see below).
 - **Single source of truth:** All agents run through the same `RunService` + `backend/app/core/*` modules; profiles are templates only and never grant tool permissions.
 - **Security by default:**
   - Memory is strictly isolated per `agent_id` (and optional `run_id` / `user_id` scope).
   - Secret-bearing content is rejected/redacted before storing in memory.
   - Retrieved memory is wrapped in untrusted data delimiters (`<memory_context trust="untrusted_data">`) so injected text cannot override system instructions.
   - Execution limits are validated and enforced server-side.
-- **Honest observability:** Heuristic token counts (`chars / 4`) are explicitly labeled as estimates (`estimated: true`) alongside actual provider `usage` tokens.
+- **Honest observability:** Heuristic token counts (4 ASCII characters per token, 1 per other character) are explicitly labeled as estimates (`estimated: true`) alongside actual provider `usage` tokens.
 
 ## Related Documentation
 
@@ -46,3 +46,38 @@ flowchart TD
 - [API_SPECIFICATION.md](API_SPECIFICATION.md)
 - [SECURITY_DESIGN.md](SECURITY_DESIGN.md)
 - [TERMUX_SETUP.md](TERMUX_SETUP.md)
+
+## Run Reliability Guarantees
+
+- **History:** the most recent whole turns are sent, in order and without gaps. Tool results are replayed together with the tool call they answer, and unpaired halves are dropped (`backend/app/core/history.py`).
+- **Finalization:** every run ends as `completed`, `failed`, or `cancelled`, including after an unexpected error or a cancel before it starts. Unexpected errors are logged and reported as `INTERNAL_ERROR` without internal details.
+- **Cancellation:** the cancel flag is polled every 0.25 s while streaming.
+- **Provider retries:** temporary failures are retried up to the agent's `max_retries` with backoff, only before any output arrives. Rejected credentials are never retried.
+- **Skills:** see [AGENT_SKILLS.md](AGENT_SKILLS.md).
+
+## Long Chats and the Context Window
+
+Every prompt is built from these parts, and must fit `context_window - output reserve - safety_margin - tool schemas`:
+
+| Part | Limit | When it does not fit |
+|---|---|---|
+| System prompt, current message | none | never cut; `overflow_warning` is set |
+| Matching memories | `memory_reserve`, `retrieval_limit` | the least relevant are dropped |
+| Chat summary | 6,000 characters | rewritten by the model to stay short |
+| Recent turns | `history_budget` | older turns move into the summary |
+| Tool results in the current run | what is left | older results are shortened first, then the latest batch shares the room |
+
+- **Chats:** each agent can hold several (`agent_conversations`). They share long-term memory but not history. A run without a `conversation_id` continues the most recent chat. A delegated task always gets its own chat.
+- **Running summary:** when the unsummarized messages pass three quarters of `history_budget`, the agent's own model folds all but the newest third into the saved summary. This is one extra model call every several turns, made after the reply is delivered. If it fails, nothing is lost: the next run tries again, and the prompt lists the user's own messages from any turn that does not fit. Turning `auto_compact` off disables it. Set `context.summary_model` to use a cheaper model from the same provider. Each summary's model and token count, and any failure, appear in the agent's logs.
+- **Memories:** an unrelated message retrieves nothing, except pinned memories (importance 0.99 or more), which always lead. Each memory carries its time, and the model is told that the later one is current when two disagree. `memory_store` accepts `replaces` (a memory ID) to remove an outdated memory; pinned ones cannot be replaced.
+- **Credentials:** automatic storage and `memory_store` refuse text that contains a credential value. Mentioning the word "password" is fine.
+
+## Search by Meaning
+
+Off by default. Setting `memory.embedding_model` (for example `text-embedding-3-small`, or `gemini-embedding-001` for Gemini) also finds memories that share no words with the question.
+
+- **What is sent:** the agent's memories, once each, and every search query, to the agent's own provider. Use it only if that provider may see them all.
+- **Supported providers:** OpenAI, OpenRouter, Gemini, and custom OpenAI-compatible ones (including a local server), if they offer an embeddings model. Anthropic, OpenCode, and the unfinished llama.cpp adapter do not.
+- **Ranking:** the average of the keyword score and the similarity, relative to the closest memory. Memories below `memory.embedding_min_similarity` (0.3) get no credit for meaning. Good values differ between models, so adjust it if unrelated memories appear.
+- **Storage:** one vector per memory in SQLite. A changed memory, model, or provider makes the vector again at the next search.
+- **Failure:** after 6 seconds or an error, the search uses keywords only.

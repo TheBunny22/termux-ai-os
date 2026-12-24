@@ -13,10 +13,12 @@ from app.security.tokens import hash_token
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
+from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
 
 SESSION_COOKIE_NAME = "tao_session"
@@ -49,8 +51,18 @@ def get_extension_service(request: Request) -> ExtensionService:
     return svc
 
 
+def get_skill_service(request: Request) -> SkillService:
+    svc: SkillService = request.app.state.skill_service
+    return svc
+
+
 def get_system_service(request: Request) -> SystemService:
     svc: SystemService = request.app.state.system_service
+    return svc
+
+
+def get_conversation_service(request: Request) -> ConversationService:
+    svc: ConversationService = request.app.state.conversation_service
     return svc
 
 
