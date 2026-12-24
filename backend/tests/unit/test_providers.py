@@ -14,6 +14,7 @@ from app.providers.base import ChatMessage, CompletionRequest, ToolSpec
 from app.providers.deepseek_adapter import DeepSeekAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.llamacpp_adapter import LlamaCppAdapter
+from app.providers.nvidia_adapter import NvidiaAdapter
 from app.providers.openai_adapter import OpenAIAdapter
 from app.providers.openrouter_adapter import OpenRouterAdapter
 
@@ -29,10 +30,19 @@ from app.providers.openrouter_adapter import OpenRouterAdapter
             "anthropic/claude-3.5-sonnet",
         ),
         (DeepSeekAdapter, "https://api.deepseek.com/v1", ProviderType.DEEPSEEK, "deepseek-chat"),
+        (
+            NvidiaAdapter,
+            "https://integrate.api.nvidia.com/v1",
+            ProviderType.NVIDIA,
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+        ),
     ],
 )
 async def test_openai_compatible_models_complete_and_stream(
-    adapter_cls: type[OpenAIAdapter] | type[OpenRouterAdapter] | type[DeepSeekAdapter],
+    adapter_cls: type[OpenAIAdapter]
+    | type[OpenRouterAdapter]
+    | type[DeepSeekAdapter]
+    | type[NvidiaAdapter],
     base_url: str,
     expected_type: ProviderType,
     expected_model: str,
@@ -98,6 +108,47 @@ async def test_openai_compatible_models_complete_and_stream(
             usage_total = chunk.usage.total_tokens
     assert "".join(deltas) == "Hello"
     assert usage_total == 7
+
+
+@pytest.mark.parametrize(
+    ("chat_status", "status", "message"),
+    [
+        (401, "error", "refused this key (401)"),
+        (403, "error", "refused this key (403)"),
+        (400, "ok", "Key accepted"),
+        (422, "ok", "Key accepted"),
+        (404, "ok", "could not be checked"),
+        (500, "ok", "could not be checked"),
+        (None, "ok", "could not be checked"),  # Timeout
+    ],
+)
+async def test_nvidia_connection_test_checks_the_key(
+    chat_status: int | None, status: str, message: str
+) -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):  # Public: answers whatever the key is.
+            ids = ["nvidia/nvclip", "nvidia/nemotron-embed", "nvidia/nemotron-chat"]
+            return httpx.Response(200, json={"data": [{"id": i} for i in ids]})
+        body = json.loads(request.content)
+        assert body["messages"] == []
+        asked.append(body["model"])
+        if chat_status is None:
+            raise httpx.ReadTimeout("slow")
+        if body["model"] != "nvidia/nemotron-chat":
+            return httpx.Response(404, text="404 page not found")
+        return httpx.Response(chat_status, json={"detail": "nvapi-planted-key-0123456789"})
+
+    result = await NvidiaAdapter(
+        transport=httpx.MockTransport(handler), max_retries=0
+    ).test_connection(
+        base_url="https://integrate.api.nvidia.com/v1", api_key="nvapi-planted-key-0123456789"
+    )
+    assert result.status == status
+    assert message in result.message
+    assert "planted" not in result.message
+    assert asked[0] == "nvidia/nemotron-embed"
 
 
 async def test_gemini_adapter_uses_header_key_and_normalizes_usage() -> None:

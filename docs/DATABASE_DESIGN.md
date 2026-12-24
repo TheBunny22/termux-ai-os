@@ -436,6 +436,12 @@ All existing provider rows, encrypted secrets (`provider_secrets`), and agent fo
 
 ---
 
+## Migration `0011_nvidia_provider.sql`
+
+Rebuilds `provider_configs` the same way, in one transaction, to also allow `nvidia`. Providers, saved keys, and agents are kept.
+
+---
+
 ## Migration `0003_agent_core.sql`
 
 Adds 4 SQLite-native Agent Core tables without altering existing tables or rows:

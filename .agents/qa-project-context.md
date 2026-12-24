@@ -47,7 +47,7 @@ Versions marked *resolved* were read from the lockfile or the local virtualenv. 
 ### Agent and provider architecture
 - `RunService` runs the agent loop in the control plane: builds context, streams from a provider, executes tool calls, saves results.
 - Runs are accepted only for started agents (`mark_started` in `backend/tests/conftest.py`). A run can pause for a person's approval, and schedules start runs by themselves.
-- Provider adapters sit behind one interface in `backend/app/providers/` (OpenAI, Gemini, OpenRouter, DeepSeek, Anthropic, OpenCode, Custom).
+- Provider adapters sit behind one interface in `backend/app/providers/` (OpenAI, Gemini, OpenRouter, DeepSeek, Anthropic, NVIDIA, OpenCode, Custom).
 - `ToolExecutor` checks permission, arguments, timeout, and output size for every tool call. Tools come from built-ins, plugins, and MCP servers.
 - Each started agent also has a supervised worker process for lifecycle and heartbeats. Workers never receive provider keys.
 - Agent memory and chat history are stored in SQLite; long chats use a running summary.

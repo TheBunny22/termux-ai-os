@@ -24,6 +24,7 @@ class ProviderType(StrEnum):
     OPENROUTER = "openrouter"
     DEEPSEEK = "deepseek"
     ANTHROPIC = "anthropic"
+    NVIDIA = "nvidia"
     OPENCODE = "opencode"
     CUSTOM = "custom"
     LLAMACPP = "llamacpp"

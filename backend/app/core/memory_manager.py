@@ -36,7 +36,7 @@ _SECRET_PROSE_RE = re.compile(
     rf"(?i)\b{_CREDENTIAL_WORD}\s+(?:is|was|to)\s+(?!\[REDACTED|(?:a|an|the|not|now|too|only|"
     r"required|needed|missing|wrong|invalid|incorrect|expired|expiring|reset|stored|set|be)\b)\S"
     rf"|\b{_CREDENTIAL_WORD}\s+(?=\S*\d)(?=\S*[a-z])\S{{6,}}"
-    r"|\bsk-[a-z0-9_-]{8,}|\bAIza[0-9a-z_-]{15,}"
+    r"|\bsk-[a-z0-9_-]{8,}|\bnvapi-[a-z0-9_-]{8,}|\bAIza[0-9a-z_-]{15,}"
 )
 
 
