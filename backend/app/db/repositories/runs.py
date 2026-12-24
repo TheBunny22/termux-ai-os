@@ -15,6 +15,23 @@ class RunRepository:
     def __init__(self, db: Database) -> None:
         self._db = db
 
+    def tokens_used_since(self, since: str, agent_id: str | None = None) -> int:
+        """Tokens of finished runs. Without a provider count, about 4 characters are 1 token."""
+        row = self._db.fetch_one(
+            """
+            SELECT COALESCE(SUM(COALESCE(
+                total_tokens,
+                prompt_tokens + completion_tokens,
+                (LENGTH(input_text) + LENGTH(COALESCE(output_text, ''))) / 4
+            )), 0) AS used
+            FROM agent_runs
+            WHERE created_at >= ? AND completed_at IS NOT NULL
+              AND (? IS NULL OR agent_id = ?);
+            """,
+            (since, agent_id, agent_id),
+        )
+        return int(row["used"]) if row else 0
+
     def create_run(
         self,
         *,

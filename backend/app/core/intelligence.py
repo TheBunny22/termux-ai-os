@@ -50,6 +50,11 @@ class LoopConfig(BaseModel):
     no_progress_threshold: int = Field(default=2, ge=1, le=10)
     timeout_sec: float = Field(default=120.0, ge=5.0, le=1800.0)
     parallel_tools: bool = False
+    # Ask a person before running tools of this risk level or higher.
+    ask_before: Literal["never", "high", "medium", "all"] = "never"
+    # 0 means no limit.
+    max_tokens_per_run: int = Field(default=0, ge=0, le=100_000_000)
+    max_tokens_per_day: int = Field(default=0, ge=0, le=100_000_000)
 
 
 class PlanningConfig(BaseModel):

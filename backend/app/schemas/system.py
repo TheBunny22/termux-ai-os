@@ -130,6 +130,8 @@ class SystemSettingsResponse(BaseModel):
     log_retention_days: int = Field(default=14, ge=1, le=365)
     default_restart_policy: RestartPolicy = RestartPolicy.ON_FAILURE
     session_idle_minutes: int = Field(default=120, ge=5, le=1440)
+    # Tokens all agents together may use per day. 0 means no limit.
+    daily_token_limit: int = Field(default=0, ge=0, le=1_000_000_000)
 
 
 class SystemSettingsUpdateRequest(BaseModel):
@@ -137,6 +139,7 @@ class SystemSettingsUpdateRequest(BaseModel):
     log_retention_days: int | None = Field(default=None, ge=1, le=365)
     default_restart_policy: RestartPolicy | None = None
     session_idle_minutes: int | None = Field(default=None, ge=5, le=1440)
+    daily_token_limit: int | None = Field(default=None, ge=0, le=1_000_000_000)
 
 
 class BackupResponse(BaseModel):

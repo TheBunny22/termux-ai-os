@@ -18,6 +18,7 @@ from app.api.middleware import RequestContextMiddleware
 from app.api.rest.agent_core import profiles_router as execution_profiles_router
 from app.api.rest.agent_core import router as agent_core_router
 from app.api.rest.agents import router as agents_router
+from app.api.rest.approvals import router as approvals_router
 from app.api.rest.auth import router as auth_router
 from app.api.rest.conversations import router as conversations_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
@@ -53,6 +54,7 @@ from app.security.secret_store import SecretStore
 from app.security.vault import SecretVault
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
+from app.services.approvals import ApprovalService
 from app.services.auth_service import AuthService
 from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
@@ -185,6 +187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     conversation_service = ConversationService(
         ConversationRepository(db), agent_repo, provider_service, system_repo
     )
+    approval_service = ApprovalService(system_repo, event_bus)
     run_service = RunService(
         runs_repo,
         agent_repo,
@@ -198,6 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_executor=tool_executor,
         agent_core=agent_core_service,
         skills=skill_service,
+        approvals=approval_service,
     )
     for definition, handler in get_delegation_tools(run_service):
         tool_registry.register(definition, handler)
@@ -278,6 +282,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.agent_core_service = agent_core_service
     application.state.extension_service = ext_service
     application.state.run_service = run_service
+    application.state.approval_service = approval_service
     application.state.conversation_service = conversation_service
     application.state.skill_service = skill_service
     application.state.system_service = system_service
@@ -301,6 +306,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(execution_profiles_router, prefix="/api/v1")
     application.include_router(agent_core_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
+    application.include_router(approvals_router, prefix="/api/v1")
     application.include_router(conversations_router, prefix="/api/v1")
     application.include_router(skills_router, prefix="/api/v1")
     application.include_router(agent_skills_router, prefix="/api/v1")

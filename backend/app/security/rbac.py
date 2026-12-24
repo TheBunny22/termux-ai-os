@@ -10,8 +10,10 @@ from app.domain.errors import forbidden
 # stored via ``CreateApiTokenRequest.scopes`` will be rejected at creation time.
 DOCUMENTED_TOKEN_SCOPES = {
     "agents:read",
+    "agents:write",
     "agents:control",
     "runs:execute",
+    "approvals:decide",
     "logs:read",
     "logs:control",
     "providers:read",

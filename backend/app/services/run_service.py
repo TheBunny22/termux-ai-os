@@ -8,16 +8,18 @@ import logging
 import sqlite3
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from app.core.history import history_from_rows
-from app.core.intelligence import AgentIntelligenceConfig, PlanStepSchema
+from app.core.intelligence import AgentIntelligenceConfig, LoopConfig, PlanStepSchema
 from app.core.loop_controller import AgenticLoopController
 from app.core.memory_manager import wrap_untrusted_memories
 from app.core.planner import PlanningEngine
 from app.core.token_budget import (
     TokenBudgetManager,
     estimate_message_tokens,
+    estimate_tokens,
     fit_tool_results,
     input_token_limit,
 )
@@ -31,9 +33,11 @@ from app.domain.errors import AppError, conflict, not_found, policy_denied
 from app.events.bus import EventBus
 from app.providers.base import ChatMessage, ToolCallRequest, ToolSpec
 from app.schemas.runs import AgentMessageResponse, RunCreateRequest, RunResponse
+from app.schemas.system import SystemSettingsResponse
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping, redact_text
 from app.services.agent_core_service import AgentCoreService
+from app.services.approvals import ApprovalService, needs_approval
 from app.services.conversation_service import ConversationService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
@@ -110,6 +114,7 @@ class RunService:
         tool_executor: ToolExecutor | None = None,
         agent_core: AgentCoreService | None = None,
         skills: SkillService | None = None,
+        approvals: ApprovalService | None = None,
     ) -> None:
         self._runs = runs_repo
         self._agents = agent_repo
@@ -123,12 +128,55 @@ class RunService:
         self._tool_executor = tool_executor
         self._agent_core = agent_core
         self._skills = skills
+        self._approvals = approvals
         self._token_budget = TokenBudgetManager()
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
         self._delegated_runs: set[str] = set()
         self._run_conversations: dict[str, str] = {}
+        # Tokens of unfinished runs: run id -> (agent id, tokens so far).
+        self._live_tokens: dict[str, tuple[str, int]] = {}
+
+    def _check_token_limits(self, agent_id: str, limits: LoopConfig, run_tokens: int = 0) -> None:
+        """Refuse to use more tokens once a limit of the run, agent, or whole app is reached."""
+
+        def refuse(who: str, limit: int, until: str) -> AppError:
+            return AppError(
+                "TOKEN_LIMIT",
+                f"{who} reached the limit of {limit:,} tokens. {until}",
+                status_code=429,
+            )
+
+        if limits.max_tokens_per_run and run_tokens >= limits.max_tokens_per_run:
+            raise refuse("This run", limits.max_tokens_per_run, "Raise it in the agent's settings.")
+        everyone = SystemSettingsResponse.model_validate(
+            self._system.get_all_settings()
+        ).daily_token_limit
+        if not limits.max_tokens_per_day and not everyone:
+            return
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        since = midnight.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        live = list(self._live_tokens.values())
+        if limits.max_tokens_per_day:
+            used = self._runs.tokens_used_since(since, agent_id)
+            if used + sum(n for a, n in live if a == agent_id) >= limits.max_tokens_per_day:
+                raise refuse(
+                    "This agent",
+                    limits.max_tokens_per_day,
+                    "It works again tomorrow, or when you raise its daily limit.",
+                )
+        if everyone and self._runs.tokens_used_since(since) + sum(n for _, n in live) >= everyone:
+            raise refuse(
+                "All agents together",
+                everyone,
+                "They work again tomorrow, or when you raise the daily limit in Settings.",
+            )
+
+    def _tool_risks(self) -> dict[str, str]:
+        if self._ext is None:
+            return {}
+        return {str(row["name"]): str(row["risk_level"]) for row in self._ext.list_tools()}
 
     def _read_only_tool_names(self) -> set[str]:
         if self._ext is None:
@@ -275,6 +323,7 @@ class RunService:
         save_assistant_message: bool = False,
         message_metadata: dict[str, Any] | None = None,
     ) -> None:
+        self._live_tokens.pop(run_id, None)
         transitioned = self._runs.complete_run(
             run_id,
             status=status,
@@ -508,6 +557,7 @@ class RunService:
     def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
         """Safety net: a finished task must never leave its run queued or running."""
         self._active_tasks.pop(run_id, None)
+        self._live_tokens.pop(run_id, None)
         self._delegated_runs.discard(run_id)
         cancelled = task.cancelled()
         exc = None if cancelled else task.exception()
@@ -865,6 +915,38 @@ class RunService:
         last_tool_error: dict[str, str] = {}
         disabled_tools_for_run: set[str] = set()
         read_only_tools = self._read_only_tool_names()
+        tool_risks = self._tool_risks()
+        run_tokens = 0
+
+        def _must_ask(tool_name: str) -> bool:
+            return self._approvals is not None and needs_approval(
+                limits.ask_before, tool_risks.get(tool_name, "high")
+            )
+
+        async def _ask_person(tc: ToolCallRequest) -> str:
+            """Ask, with the run's clock stopped: a slow answer must not end the run."""
+            assert self._approvals is not None
+            self._emit_stage(
+                run_id=run_id,
+                agent_id=agent_id,
+                stage="waiting_approval",
+                message=f"Waiting for your OK to use '{tc.name}'.",
+                extra={"tool_name": tc.name},
+            )
+            clock = asyncio.get_running_loop()
+            left = (deadline.when() or 0.0) - clock.time()
+            deadline.reschedule(None)
+            try:
+                return await self._approvals.ask(
+                    agent_id=agent_id,
+                    agent_name=str(agent_row["name"]),
+                    run_id=run_id,
+                    tool_name=tc.name,
+                    risk_level=tool_risks.get(tc.name, "high"),
+                    arguments=tc.arguments,
+                )
+            finally:
+                deadline.reschedule(clock.time() + left)
 
         self._emit_stage(
             run_id=run_id,
@@ -903,8 +985,9 @@ class RunService:
         async def _consume_stream() -> bool:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
-            nonlocal last_cancel_check
+            nonlocal last_cancel_check, run_tokens
             for _step in range(max_rounds + 1):
+                self._check_token_limits(agent_id, limits, run_tokens)
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
                 is_final_pass = _step >= max_rounds or force_final
@@ -1015,6 +1098,14 @@ class RunService:
                     completion_tokens = (completion_tokens or 0) + step_completion_tokens
                 if step_total_tokens is not None:
                     total_tokens = (total_tokens or 0) + step_total_tokens
+                # Providers that report no usage are counted by the length of the text.
+                run_tokens += (
+                    step_total_tokens
+                    or (step_prompt_tokens or 0) + (step_completion_tokens or 0)
+                    or sum(estimate_message_tokens(m) for m in messages)
+                    + estimate_tokens("".join(step_text_parts))
+                )
+                self._live_tokens[run_id] = (agent_id, run_tokens)
 
                 if not step_tool_calls or self._tool_executor is None or is_final_pass:
                     if is_final_pass and not "".join(step_text_parts).strip():
@@ -1040,6 +1131,7 @@ class RunService:
                     and tool_calls_made + len(step_tool_calls) <= limits.max_tool_calls
                     and all(
                         tc.name in read_only_tools
+                        and not _must_ask(tc.name)
                         and tc.name not in disabled_tools_for_run
                         and seen_call_counts.get(
                             f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True, default=str)}",
@@ -1110,6 +1202,16 @@ class RunService:
                             "Try different arguments, another tool, or conclude now.",
                             f"Blocked duplicate call to '{tc.name}'.",
                         )
+                    elif _must_ask(tc.name):
+                        answer = await _ask_person(tc)
+                        if answer != "approved":
+                            who = "The user said no" if answer == "denied" else "Nobody answered"
+                            skipped = (
+                                "TOOL_NOT_APPROVED",
+                                f"Not run: {who.lower()}. Do not try this action again. Continue "
+                                "without it, or tell the user what you would need.",
+                                f"{who}: '{tc.name}' was not used.",
+                            )
                     if skipped is not None:
                         code, reason, notice = skipped
                         tool_payload_text = json.dumps({"error": code, "message": reason})
@@ -1275,7 +1377,8 @@ class RunService:
             )
 
         try:
-            finished = await asyncio.wait_for(_consume_stream(), timeout=timeout_sec)
+            async with asyncio.timeout(timeout_sec) as deadline:
+                finished = await _consume_stream()
             if not finished:
                 latency_ms = int((time.monotonic() - started) * 1000)
                 partial = "".join(parts)

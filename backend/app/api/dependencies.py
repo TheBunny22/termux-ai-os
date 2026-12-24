@@ -12,6 +12,7 @@ from app.security.rbac import require_scope as _enforce_scope
 from app.security.tokens import hash_token
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
+from app.services.approvals import ApprovalService
 from app.services.auth_service import AuthService
 from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
@@ -48,6 +49,11 @@ def get_provider_service(request: Request) -> ProviderService:
 
 def get_extension_service(request: Request) -> ExtensionService:
     svc: ExtensionService = request.app.state.extension_service
+    return svc
+
+
+def get_approval_service(request: Request) -> ApprovalService:
+    svc: ApprovalService = request.app.state.approval_service
     return svc
 
 

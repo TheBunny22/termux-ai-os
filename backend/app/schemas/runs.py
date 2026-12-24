@@ -18,6 +18,24 @@ class RunCreateRequest(BaseModel):
     conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class ApprovalResponse(BaseModel):
+    """A tool call that waits for a person's answer."""
+
+    id: str
+    agent_id: str
+    agent_name: str
+    run_id: str
+    tool_name: str
+    risk_level: str
+    arguments: dict[str, Any]
+    created_at: str
+    expires_at: str
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approve: bool
+
+
 class RunResponse(BaseModel):
     id: str
     agent_id: str

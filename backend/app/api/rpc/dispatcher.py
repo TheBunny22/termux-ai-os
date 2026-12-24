@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from app.api.dependencies import (
     get_agent_service,
+    get_approval_service,
     get_conversation_service,
     get_extension_service,
     get_provider_service,
@@ -24,7 +25,7 @@ from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
 from app.schemas.conversations import ConversationUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
-from app.schemas.runs import RunCreateRequest
+from app.schemas.runs import ApprovalDecisionRequest, RunCreateRequest
 from app.schemas.skills import AgentSkillsUpdateRequest, SkillApproveRequest
 from app.schemas.system import SystemSettingsUpdateRequest
 from app.security.rbac import require_scope
@@ -60,6 +61,7 @@ _ERROR_CODE_MAP: dict[str, int] = {
     "PLUGIN_LOAD_ERROR": -32018,
     "TOOL_STEP_LIMIT": -32019,
     "MEMORY_EMPTY": -32020,
+    "TOKEN_LIMIT": -32021,
 }
 
 RpcHandler = Callable[[Request, Principal, dict[str, Any]], Awaitable[Any]]
@@ -217,6 +219,15 @@ async def _run_cancel(req: Request, p: Principal, params: dict[str, Any]) -> Any
     )
 
 
+async def _approval_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_approval_service(req).list_pending(p)
+
+
+async def _approval_decide(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    decision = ApprovalDecisionRequest.model_validate({"approve": params.get("approve")})
+    return get_approval_service(req).decide(p, _req_str(params, "approval_id"), decision.approve)
+
+
 async def _provider_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
     return get_provider_service(req).list_providers(p)
 
@@ -367,6 +378,8 @@ _METHODS: dict[str, RpcHandler] = {
     "agent.run.list": _run_list,
     "agent.run.get": _run_get,
     "agent.run.cancel": _run_cancel,
+    "approval.list": _approval_list,
+    "approval.decide": _approval_decide,
     "provider.list": _provider_list,
     "provider.test": _provider_test,
     "provider.models.list": _provider_models,
@@ -417,6 +430,8 @@ _METHOD_SCOPES: dict[str, str] = {
     "agent.run.list": "agents:read",
     "agent.run.get": "agents:read",
     "agent.run.cancel": "runs:execute",
+    "approval.list": "agents:read",
+    "approval.decide": "approvals:decide",
     "provider.list": "providers:read",
     "provider.test": "providers:read",
     "provider.models.list": "providers:read",
