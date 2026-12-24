@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — Agent Setup (2026-12-24)
+
+### Before you update
+- **Start your agents once.** Only a started agent takes tasks. Agents that were never started answered before; they now ask to be started.
+- **Enter MCP tokens once more.** They used to be lost at every restart and are now stored encrypted.
+- Agents with the "No Memory" choice or memory turned off no longer use memories.
+
+### Added
+- Approval before risky tools, token limits per run, per day, and for all agents, and a Schedules, Files, and Reuse section on each agent (`0008_templates_schedules.sql`).
+- Own templates, Copy, Export, and Import. Templates also bring tools, skills, plugins, MCP servers, and teammates.
+- Every agent setting is on screen, both in Create Agent and on the agent page.
+- Web search provider and keys in Settings; variables for stdio MCP servers; global tool settings; a choice of rights for API tokens.
+
+### Fixed
+- `.gitignore` hid the Logs page and a sample file, so a fresh copy of `main` did not build. `scripts/dev/check.py` now reports hidden source files.
+- Max Iterations, Max Tool Calls, No Memory, task planning, Disable, Start/Stop, and the default restart policy now do what they say.
+- Tools and tokens of plugins and MCP servers survive a restart (`0007_stored_secrets.sql`), and servers built with the official MCP toolkits connect.
+- Tool names with dots are sent in a form every provider accepts.
+- Adding a tool in Workflows removed plugin and MCP permissions; Create Agent did not grant a tool's plugin; Pin in Memory failed; API tokens made in Settings could not start a run.
+- The chat could show "Queued" while a tool was waiting or running.
+
+### Removed
+- Settings that did nothing: `context.system_reserve` and `metrics_interval_sec`. `max_tool_steps` became Max Iterations.
+
 ## Unreleased — Run Reliability & Agent Skills (2026-12-24)
 
 ### Added

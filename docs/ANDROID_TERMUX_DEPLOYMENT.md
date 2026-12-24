@@ -58,6 +58,7 @@ TERMUX_AI_OS_COOKIE_SECURE=false
 ```
 
 - Never store provider API keys in `.env` or frontend code — enter them through the dashboard (`Providers`) so they are encrypted in SQLite via `SecretVault`.
+- Scheduled tasks run only while the backend runs. Keep the wake lock on, or Android may delay them.
 - Keep permissions restricted: `chmod 600 backend/.env ~/.local/share/termux-ai-os/secrets/master.key`.
 - `/api/docs` and `/api/openapi.json` are automatically disabled when `TERMUX_AI_OS_ENV=production`.
 

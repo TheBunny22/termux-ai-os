@@ -39,7 +39,7 @@
 |---|---|---|
 | `run.queued` | Yes (`info`) | `status="queued"`, `stage="queued"`, `model` |
 | `run.started` | Yes (`info`) | `status="running"`, `stage="initializing"`, `model` |
-| `run.status` | Yes (`info`) | `stage` (`connecting_provider`, `generating_response`, `saving`), `message` |
+| `run.status` | Yes (`info`) | `stage` (`connecting_provider`, `waiting_approval`, `generating_response`, `saving`), `message` |
 | `run.token` | No | `delta` (raw text chunk) |
 | `run.usage` | No | `prompt_tokens`, `completion_tokens`, `total_tokens` |
 | `run.tool_call` | Via `ToolExecutor` | `tool_name`, redacted `arguments` |
@@ -48,6 +48,8 @@
 | `run.completed` | Yes (`info`) | `status="completed"`, `output_text`, `empty_response`, `latency_ms`, `total_tokens` |
 | `run.failed` | Yes (`error`) | `status="failed"\|"timed_out"`, `error_code`, `error_message`, `latency_ms` |
 | `run.cancelled` | Yes (`warning`) | `status="cancelled"`, `latency_ms` |
+
+`approvals.changed` on channel `agents` says that the list of waiting approvals changed. It carries no details; clients then read `GET /approvals`.
 
 ---
 

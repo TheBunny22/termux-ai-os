@@ -45,6 +45,7 @@ Versions marked *resolved* were read from the lockfile or the local virtualenv. 
 
 ### Agent and provider architecture
 - `RunService` runs the agent loop in the control plane: builds context, streams from a provider, executes tool calls, saves results.
+- Runs are accepted only for started agents (`mark_started` in `backend/tests/conftest.py`). A run can pause for a person's approval, and schedules start runs by themselves.
 - Provider adapters sit behind one interface in `backend/app/providers/` (OpenAI, Gemini, OpenRouter, DeepSeek, Anthropic, OpenCode, Custom).
 - `ToolExecutor` checks permission, arguments, timeout, and output size for every tool call. Tools come from built-ins, plugins, and MCP servers.
 - Each started agent also has a supervised worker process for lifecycle and heartbeats. Workers never receive provider keys.
@@ -163,4 +164,4 @@ Versions marked *resolved* were read from the lockfile or the local virtualenv. 
 - Real Android and Termux behaviour, memory use, and process killing are only checked by hand (`docs/TESTING_STRATEGY.md` section 4).
 - Real provider behaviour is not covered by default. A passing adapter test proves our handling of a recorded shape, not that the live API works.
 - Real browser rendering, keyboard focus order, and WebSocket reconnection in a browser are not automated.
-- Expected skips: `test_live_openai_models_if_configured` without a key, and `test_s08_workspace_search_skips_symlinks` on Windows without permission to create symlinks (it should run on Linux). Any other skip needs an explanation.
+- Expected skips: `test_live_openai_models_if_configured` without a key, and `test_s08_workspace_search_skips_symlinks` on Windows without permission to create symlinks (it should run on Linux). The clock-change test for schedules is skipped on Windows, which has no `time.tzset`. Any other skip needs an explanation.

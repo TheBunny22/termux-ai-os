@@ -49,7 +49,9 @@ Defined in `frontend/src/index.css` (`--chat-canvas`, `--chat-surface`, `--chat-
 3. `RunService._execute_run()` emits truthful milestone events (`initializing`, `connecting_provider`, `tool_running`, `processing_results`, `generating_response`, `saving`, and terminal `completed` / `failed` / `cancelled` / `timed_out`).
 4. Permitted tool calls execute through `ToolExecutor` (`run.tool_call` / `run.tool_result`), persist as `role="tool"` rows in `agent_messages`, and render inside collapsible `ToolActivityCard` rows.
 5. **Tool loop & circuit breakers (`RunService`):** Identical `(tool_name, args)` calls beyond 2 per run are short-circuited (`TOOL_LOOP_DETECTED`); tools that fail 2 consecutive times in a run are skipped for the rest of the run (`TOOL_CIRCUIT_OPEN`), preventing wasted budget on rate-limited endpoints (e.g., DuckDuckGo HTTP 202).
-6. **Graceful budget synthesis:** Reaching `max_tool_steps` runs one final tool-less pass (`tools=None`) asking the model to summarize already-collected outputs and disclose unavailable tools (`message.metadata.tool_step_limit_reached = true`). If no final response is produced, `TOOL_STEP_LIMIT` is raised.
+6. **Graceful budget synthesis:** Reaching Max Iterations or Max Tool Calls runs one final tool-less pass (`tools=None`) asking the model to summarize already-collected outputs and disclose unavailable tools (`message.metadata.tool_step_limit_reached = true`). If no final response is produced, `TOOL_STEP_LIMIT` is raised.
+   - **Approval:** a banner on every page shows the tool and its input with Approve and Deny. The chat shows "Waiting for your approval".
+   - **Stopped agent:** the message box is locked and offers Start Agent.
 7. Token usage snapshots replace per-step (preventing Gemini cumulative SSE inflation) and sum only across distinct tool-loop steps.
 8. Client enforces a synchronous retry lock (`retryInFlightRef`), verifies terminal status before retrying, ignores stale events from non-active `run_id`s, suppresses duplicate event IDs, ignores out-of-order `sequence <= lastSeq`, and never reverts a terminal run back to an active state.
 
