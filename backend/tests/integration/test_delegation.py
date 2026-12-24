@@ -105,6 +105,59 @@ async def test_cancelling_lead_run_cancels_delegated_run(tmp_path: Path) -> None
         assert (await _wait(c, helper, child_id))["status"] == "cancelled"
 
 
+async def test_teammate_failure_reaches_lead_as_tool_error(tmp_path: Path) -> None:
+    requests: list[dict[str, Any]] = []
+    healthy = _delegating_stream(requests)
+
+    async def stream(**kw: Any) -> AsyncIterator[StreamChunk]:
+        if kw["messages"][-1].content == "sub task":
+            raise RuntimeError("teammate broke")
+        async for chunk in healthy(**kw):
+            yield chunk
+
+    async with _console(tmp_path) as (app, c, lead):
+        helper = await _teammate(c, lead)
+        app.state.provider_service.stream_with_provider = stream
+
+        assert (await _run(c, lead, "lead task"))["status"] == "completed"
+        assert "helper run failed" in requests[-1]["messages"][-1].content
+        assert (await c.get(f"/api/v1/agents/{helper}/runs")).json()[0]["status"] == "failed"
+        assert not app.state.run_service._delegated_runs
+
+
+async def test_busy_teammate_is_refused_without_leaving_records(tmp_path: Path) -> None:
+    requests: list[dict[str, Any]] = []
+    async with _console(tmp_path) as (app, c, lead):
+        helper = await _teammate(c, lead)
+        app.state.db.execute("UPDATE agents SET max_concurrent_runs = 1 WHERE id = ?;", (helper,))
+        app.state.provider_service.stream_with_provider = _delegating_stream(requests, hang=True)
+        url = f"/api/v1/agents/{helper}/runs"
+        busy_id = (await c.post(url, json={"input_text": "sub task"})).json()["id"]
+
+        assert (await _run(c, lead, "lead task"))["status"] == "completed"
+        assert "maximum concurrent runs" in requests[-1]["messages"][-1].content
+        assert [r["id"] for r in (await c.get(url)).json()] == [busy_id]
+        query = "SELECT id FROM agent_conversations WHERE agent_id = ? AND source = 'delegated';"
+        assert app.state.db.fetch_all(query, (helper,)) == []
+
+        await c.post(f"{url}/{busy_id}/cancel")
+        assert (await _wait(c, helper, busy_id))["status"] == "cancelled"
+
+
+async def test_delegated_run_is_audited_with_its_parent(tmp_path: Path) -> None:
+    async with _console(tmp_path) as (app, c, lead):
+        helper = await _teammate(c, lead)
+        app.state.provider_service.stream_with_provider = _delegating_stream([])
+        parent_id = (await _run(c, lead, "lead task"))["id"]
+        child_id = (await c.get(f"/api/v1/agents/{helper}/runs")).json()[0]["id"]
+
+        row = app.state.db.fetch_one(
+            "SELECT * FROM audit_logs WHERE action = 'run.created' AND target_id = ?;", (child_id,)
+        )
+        assert (row["actor_type"], row["actor_id"]) == ("system", lead)
+        assert json.loads(row["metadata_json"]) == {"parent_run_id": parent_id}
+
+
 async def test_prune_logs_removes_only_expired_entries(tmp_path: Path) -> None:
     async with _console(tmp_path) as (app, _c, _aid):
         db = app.state.db
