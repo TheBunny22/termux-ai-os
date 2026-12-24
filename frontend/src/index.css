@@ -2207,6 +2207,23 @@ body {
   flex-shrink: 0;
 }
 
+.chat-switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat-switcher select {
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.chat-switcher .btn {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .chat-search-bar {
   max-width: 760px;
   margin: 0 auto;

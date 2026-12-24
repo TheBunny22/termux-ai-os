@@ -138,6 +138,7 @@ describe("Agent Core UI", () => {
         run={{
           id: "run-1234567890",
           agent_id: "a1",
+          conversation_id: null,
           status: "completed",
           input_text: "Research",
           output_text: "Done",

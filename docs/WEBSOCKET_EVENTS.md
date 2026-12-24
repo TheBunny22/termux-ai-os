@@ -27,6 +27,7 @@
 
 - **`version`:** Schema version (`1`).
 - **`id`:** Unique event identifier (`evt-<uuid4>`). Used by `RealtimeClient` for duplicate suppression (bounded 512-entry FIFO cache).
+- **`conversation_id`:** The chat a run belongs to, on run lifecycle and token events. Clients ignore events from chats that are not open.
 - **`sequence`:** Monotonic per-run integer (`1, 2, 3, ...`) attached to run lifecycle and token events (omitted for non-run events). Clients ignore events with `sequence <= lastSeq` for the same `run_id`.
 - **Redaction:** Every event payload passes through `security/redaction.py` (`redact_mapping`).
 

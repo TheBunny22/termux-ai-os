@@ -1,10 +1,23 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WsEnvelope } from "../api/ws";
 import { ToastProvider } from "../components/ui/ToastProvider";
 import { ActivityTimeline } from "../features/console/ActivityTimeline";
 import { ChatMarkdown } from "../features/console/ChatMarkdown";
 import { ConsolePage } from "../features/console/ConsolePage";
 import { FailurePanel } from "../features/console/FailurePanel";
+
+const wsHandler = vi.hoisted(() => ({
+  current: null as ((event: WsEnvelope) => void) | null,
+}));
+
+vi.mock("../hooks/useWebSocket", () => ({
+  useWebSocketEvents: (_channels: string[], handler: (event: WsEnvelope) => void) => {
+    wsHandler.current = handler;
+  },
+  useWebSocketReconnect: () => undefined,
+  useWebSocketStatus: () => "connected",
+}));
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -298,6 +311,7 @@ describe("ConsolePage states, composer, and controls", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = String(input);
       if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.endsWith("/conversations")) return Promise.resolve(jsonResponse([]));
       if (url.endsWith("/api/v1/agents/ag-1/messages")) return Promise.resolve(jsonResponse(messages));
       if (url.endsWith("/api/v1/agents/ag-1/runs") && init?.method === "POST") {
         return Promise.resolve(
@@ -373,6 +387,7 @@ describe("ConsolePage states, composer, and controls", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.endsWith("/conversations")) return Promise.resolve(jsonResponse([]));
       if (url.endsWith("/api/v1/agents/ag-1/messages")) return Promise.resolve(jsonResponse(messages));
       if (url.endsWith("/api/v1/agents/ag-1/runs")) return Promise.resolve(jsonResponse([]));
       return Promise.reject(new Error(`Unexpected fetch: ${url}`));
@@ -391,5 +406,85 @@ describe("ConsolePage states, composer, and controls", () => {
     expect(screen.queryByText(/arXiv Paper/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /research_search/ }));
     expect(screen.getByText(/arXiv Paper/)).toBeInTheDocument();
+  });
+
+  it("switches chats, starts a new one, and ignores live output from other chats", async () => {
+    const chat = (id: string, title: string) => ({
+      id,
+      agent_id: "ag-1",
+      title,
+      source: "user",
+      summary: "",
+      created_at: "2026-12-21T00:00:00.000Z",
+      updated_at: "2026-12-21T00:00:00.000Z",
+    });
+    const chats = [chat("c2", "Fix the engine"), chat("c1", "Plan the garden")];
+    const replies: Record<string, string> = { c1: "Plant roses", c2: "Check the oil" };
+    const posted: unknown[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      const chatId = url.searchParams.get("conversation_id") ?? "";
+      if (url.pathname.endsWith("/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.pathname.endsWith("/conversations")) {
+        if (init?.method !== "POST") return Promise.resolve(jsonResponse(chats));
+        chats.unshift(chat("c3", ""));
+        return Promise.resolve(jsonResponse(chats[0], 201));
+      }
+      if (url.pathname.endsWith("/messages")) {
+        const content = replies[chatId];
+        const rows = content
+          ? [{ id: chatId, agent_id: "ag-1", run_id: `r-${chatId}`, role: "assistant", content }]
+          : [];
+        return Promise.resolve(jsonResponse(rows));
+      }
+      if (url.pathname.endsWith("/runs") && init?.method === "POST") {
+        posted.push(JSON.parse(String(init.body)));
+        return Promise.resolve(jsonResponse({ error: { code: "X", message: "Stopped" } }, 429));
+      }
+      if (url.pathname.endsWith("/runs")) return Promise.resolve(jsonResponse([]));
+      return Promise.reject(new Error(`Unexpected fetch: ${url.pathname}`));
+    });
+
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+
+    // The most recent chat opens first.
+    expect(await screen.findByText("Check the oil")).toBeInTheDocument();
+    const picker = screen.getByLabelText("Chat") as HTMLSelectElement;
+    expect(picker.value).toBe("c2");
+
+    const token = (chatId: string, delta: string) =>
+      act(() => {
+        wsHandler.current?.({
+          id: delta,
+          type: "run.token",
+          version: 1,
+          channel: "agent:ag-1",
+          timestamp: "2026-12-21T00:00:00.000Z",
+          sequence: 1,
+          payload: { agent_id: "ag-1", run_id: `live-${chatId}`, conversation_id: chatId, delta },
+        });
+      });
+    token("c1", "from the garden chat");
+    expect(screen.queryByText("from the garden chat")).not.toBeInTheDocument();
+    token("c2", "from this chat");
+    expect(screen.getByText("from this chat")).toBeInTheDocument();
+
+    fireEvent.change(picker, { target: { value: "c1" } });
+    expect(await screen.findByText("Plant roses")).toBeInTheDocument();
+    expect(screen.queryByText("Check the oil")).not.toBeInTheDocument();
+    expect(screen.queryByText("from this chat")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(picker.value).toBe("c3"));
+    await waitFor(() => expect(screen.queryByText("Plant roses")).not.toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText("Prompt message"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(posted).toEqual([{ input_text: "Hello", conversation_id: "c3" }]));
   });
 });

@@ -11,6 +11,7 @@ import {
   agentsApi,
   runsApi,
   type BackendAgent,
+  type BackendConversation,
   type BackendMessage,
   type BackendRun,
   type BackendRunLog,
@@ -36,6 +37,7 @@ import { ActivityTimeline, type ActivityEntry } from "./ActivityTimeline";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ChatMessage } from "./ChatMessage";
+import { ChatSwitcher } from "./ChatSwitcher";
 import { ConsoleToolbar } from "./ConsoleToolbar";
 import { FailurePanel } from "./FailurePanel";
 import { RunDetails } from "./RunDetails";
@@ -92,6 +94,9 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   const { notify } = useToast();
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>(initialAgentId ?? "");
+  const [chats, setChats] = useState<BackendConversation[]>([]);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [creatingChat, setCreatingChat] = useState(false);
   const [messages, setMessages] = useState<BackendMessage[]>([]);
   const [runs, setRuns] = useState<BackendRun[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -175,6 +180,12 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   const activeAgentIdRef = useRef(selectedAgentId);
   activeAgentIdRef.current = selectedAgentId;
   activeRunIdRef.current = activeRun?.id ?? null;
+  // Written only by selectChat, so async loads can tell whether the user has moved on.
+  const activeChatIdRef = useRef<string | null>(null);
+  const selectChat = useCallback((chatId: string | null) => {
+    activeChatIdRef.current = chatId;
+    setSelectedChatId(chatId);
+  }, []);
 
   // Keep composer cleanly above the Android virtual keyboard via visualViewport.
   useEffect(() => {
@@ -224,14 +235,24 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   }, []);
 
   const loadHistory = useCallback(async (agentId: string, clearPrevious = false) => {
+    const requestedChatId = activeChatIdRef.current;
+    let chatId = requestedChatId;
+    const isStale = () =>
+      activeAgentIdRef.current !== agentId ||
+      (activeChatIdRef.current !== requestedChatId && activeChatIdRef.current !== chatId);
     setLoadingHistory(true);
     setHistoryError(null);
     try {
+      const chatList = await runsApi.listChats(agentId);
+      if (isStale()) return;
+      setChats(chatList);
+      chatId = requestedChatId ?? chatList.find((chat) => chat.source === "user")?.id ?? null;
+      selectChat(chatId);
       const [msgs, runList] = await Promise.all([
-        runsApi.messages(agentId),
-        runsApi.list(agentId),
+        runsApi.messages(agentId, chatId),
+        runsApi.list(agentId, chatId),
       ]);
-      if (activeAgentIdRef.current !== agentId) return;
+      if (isStale()) return;
 
       setMessages(msgs);
       setRuns(runList);
@@ -270,7 +291,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
         try {
           const logs = await runsApi.activityLogs(agentId, latest.id, 50);
-          if (activeAgentIdRef.current === agentId) {
+          if (!isStale()) {
             setActivityEntries([...logs].reverse().map(mapRunLogToActivity));
           }
         } catch {
@@ -287,19 +308,18 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
         setActivityEntries([]);
       }
     } catch (error) {
-      if (activeAgentIdRef.current !== agentId) return;
+      if (isStale()) return;
       setHistoryError(
         error instanceof Error ? error.message : "Could not load conversation history.",
       );
     } finally {
-      if (activeAgentIdRef.current === agentId) {
+      if (!isStale()) {
         setLoadingHistory(false);
       }
     }
-  }, []);
+  }, [selectChat]);
 
-  useEffect(() => {
-    if (!selectedAgentId) return;
+  const resetView = useCallback(() => {
     lastSeqByRunRef.current.clear();
     terminalRunsRef.current.clear();
     pendingAutoReadRunIdRef.current = null;
@@ -321,8 +341,38 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     setReplayGap(false);
     setSearchQuery("");
     setShowDetails(false);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedAgentId) return;
+    resetView();
+    setChats([]);
+    selectChat(null);
     void loadHistory(selectedAgentId, true);
-  }, [selectedAgentId, loadHistory]);
+  }, [selectedAgentId, loadHistory, resetView, selectChat]);
+
+  const openChat = (chatId: string) => {
+    if (chatId === activeChatIdRef.current) return;
+    resetView();
+    selectChat(chatId);
+    void loadHistory(selectedAgentId, true);
+  };
+
+  const handleNewChat = async () => {
+    if (!selectedAgentId || creatingChat) return;
+    const agentId = selectedAgentId;
+    setCreatingChat(true);
+    try {
+      const chat = await runsApi.createChat(agentId);
+      if (activeAgentIdRef.current !== agentId) return;
+      openChat(chat.id);
+      composerRef.current?.focus();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not start a new chat.", "error");
+    } finally {
+      setCreatingChat(false);
+    }
+  };
 
   useEffect(() => {
     if (!showDetails || !selectedAgentId || !activeRun) {
@@ -370,6 +420,12 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       if (String(p.agent_id ?? "") !== selectedAgentId) return;
 
       const runId = typeof p.run_id === "string" ? p.run_id : null;
+      const openChatId = activeChatIdRef.current;
+      if (openChatId && typeof p.conversation_id === "string" && p.conversation_id !== openChatId) {
+        // Another chat of this agent; tool events carry no chat ID, so remember the run.
+        if (runId) terminalRunsRef.current.add(runId);
+        return;
+      }
       const seq =
         typeof evt.sequence === "number"
           ? evt.sequence
@@ -595,7 +651,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     setRunError(null);
     setRunErrorCode(null);
     try {
-      const created = await runsApi.create(selectedAgentId, trimmed);
+      const created = await runsApi.create(selectedAgentId, trimmed, activeChatIdRef.current);
+      selectChat(created.conversation_id);
       setPrompt("");
       setStreamText("");
       setToolEvents([]);
@@ -781,6 +838,14 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
         onToggleAutoRead={handleToggleAutoRead}
         onRefresh={() => selectedAgentId && void loadHistory(selectedAgentId, false)}
         loadingHistory={loadingHistory}
+      />
+
+      <ChatSwitcher
+        chats={chats}
+        selectedChatId={selectedChatId}
+        onSelect={openChat}
+        onNewChat={() => void handleNewChat()}
+        creating={creatingChat}
       />
 
       {showSearch ? (

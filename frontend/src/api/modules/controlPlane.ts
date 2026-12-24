@@ -441,9 +441,20 @@ export const providersApi = {
   remove: (id: string) => apiDelete<void>(`/api/v1/providers/${id}`),
 };
 
+export interface BackendConversation {
+  id: string;
+  agent_id: string;
+  title: string;
+  source: "user" | "delegated";
+  summary: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface BackendRun {
   id: string;
   agent_id: string;
+  conversation_id: string | null;
   status: "queued" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
   input_text: string;
   output_text: string | null;
@@ -485,17 +496,30 @@ export interface BackendRunLog {
   created_at: string;
 }
 
+function chatQuery(chatId: string | null): string {
+  return chatId ? `?conversation_id=${encodeURIComponent(chatId)}` : "";
+}
+
 export const runsApi = {
-  create: (agentId: string, inputText: string) =>
-    apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs`, { input_text: inputText }),
-  list: (agentId: string) => apiGet<BackendRun[]>(`/api/v1/agents/${agentId}/runs`),
+  create: (agentId: string, inputText: string, chatId: string | null) =>
+    apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs`, {
+      input_text: inputText,
+      conversation_id: chatId,
+    }),
+  list: (agentId: string, chatId: string | null) =>
+    apiGet<BackendRun[]>(`/api/v1/agents/${agentId}/runs${chatQuery(chatId)}`),
+  listChats: (agentId: string) =>
+    apiGet<BackendConversation[]>(`/api/v1/agents/${agentId}/conversations`),
+  createChat: (agentId: string) =>
+    apiPost<BackendConversation>(`/api/v1/agents/${agentId}/conversations`),
   get: (agentId: string, runId: string) =>
     apiGet<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}`),
   cancel: (agentId: string, runId: string) =>
     apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}/cancel`),
   retry: (agentId: string, runId: string) =>
     apiPost<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}/retry`),
-  messages: (agentId: string) => apiGet<BackendMessage[]>(`/api/v1/agents/${agentId}/messages`),
+  messages: (agentId: string, chatId: string | null) =>
+    apiGet<BackendMessage[]>(`/api/v1/agents/${agentId}/messages${chatQuery(chatId)}`),
   activityLogs: (agentId: string, runId?: string, limit = 100) => {
     const params = new URLSearchParams({ category: "run", limit: String(limit) });
     if (runId) params.set("run_id", runId);

@@ -454,3 +454,13 @@ Adds 2 tables without altering existing tables or rows:
 
 - `skills` — one row per discovered skill: `id` (folder name), `description`, `source` (`bundled` | `user`), `content_hash` (SHA-256 of all files), `enabled` (default `0`), `last_error`. Skill text stays on disk.
 - `agent_skills` — `(agent_id, skill_id)` assignments, removed with either parent (`ON DELETE CASCADE`).
+
+---
+
+## Migration `0005_conversations.sql`
+
+Adds separate chats per agent and moves existing messages and runs into one "Earlier chat" per agent. No row is deleted.
+
+- `agent_conversations` — `title`, `source` (`user` | `delegated`), `summary` (running notes on older messages), `updated_at` (last use).
+- `agent_runs.conversation_id`, `agent_messages.conversation_id` — the chat a run or message belongs to (`ON DELETE CASCADE`).
+- `agent_messages.summarized` — `1` once the chat summary covers the message. The message itself is kept.

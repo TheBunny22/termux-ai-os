@@ -119,12 +119,14 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 ### 3.4 Runs & Interactive Console
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
-| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; returns run record (`202 Accepted`) |
-| `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent |
+| `GET` | `/agents/{agent_id}/conversations` | `viewer+` | List the agent's chats, most recent first |
+| `POST` | `/agents/{agent_id}/conversations` | `operator+` | Start a new chat (`201`); returns the latest chat if it is still empty |
+| `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; optional `conversation_id`, else the most recent chat continues (`202 Accepted`) |
+| `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent (optional `conversation_id`) |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | `viewer+` | Run details, usage, status, error |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | `operator+` | Request cooperative cancellation |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/retry` | `operator+` | Retry a terminal run (`202 Accepted`, creates a fresh run with same prompt) |
-| `GET` | `/agents/{agent_id}/messages` | `viewer+` | Conversation history (paginated) |
+| `GET` | `/agents/{agent_id}/messages` | `viewer+` | Newest 100 messages in order (optional `conversation_id`) |
 
 ### 3.5 Providers (Credentials Stay Backend-Side)
 | Method | Path | Auth | Purpose |
@@ -281,6 +283,8 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `agent` | `agent.list`, `agent.get`, `agent.processes.list`, `agent.messages.list` | `viewer` | `AgentService` / `RunService` |
 | `agent` | `agent.create`, `agent.update`, `agent.start`, `agent.stop`, `agent.restart` | `operator` | `AgentService` |
 | `agent` | `agent.delete`, `agent.disable`, `agent.enable`, `agent.permissions.update` | `admin` | `AgentService` |
+| `agent.conversation` | `agent.conversation.list` | `viewer` | `ConversationService` |
+| `agent.conversation` | `agent.conversation.create` | `operator` | `ConversationService` |
 | `agent.run` | `agent.run.list`, `agent.run.get` | `viewer` | `RunService` |
 | `agent.run` | `agent.run.create`, `agent.run.cancel` | `operator` | `RunService` |
 | `provider` | `provider.list`, `provider.models.list` | `viewer` | `ProviderService` |
