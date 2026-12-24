@@ -9,6 +9,10 @@
 
 ### Changed
 - On phones, Control takes the place of Workflows in the bottom bar. Workflows is under More.
+- Buttons in Console and Control are at least 44 px on phones.
+
+### Fixed
+- Console showed each tool step twice after an answer.
 
 ## Unreleased — Agent Setup (2026-12-24)
 

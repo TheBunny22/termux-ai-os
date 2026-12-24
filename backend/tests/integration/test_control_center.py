@@ -451,6 +451,26 @@ async def test_every_tool_reads_without_secrets_or_changes(tmp_path: Path) -> No
         assert rows[0]["action"] == "tool.executed" and rows[0]["actor_type"] == "user"
 
 
+async def test_keys_people_typed_are_removed(tmp_path: Path) -> None:
+    async with _console(tmp_path) as (app, c, aid):
+        typed = "sk-typed-by-hand-0123456789"
+        app.state.provider_service.stream_with_provider = _calls(seen=[])
+        run = await _run(c, aid, f"Use {typed} please")
+        await c.patch(f"/api/v1/agents/{aid}", json={"system_prompt": f"Key: {typed}"})
+        # Saving refuses keys, so put one where an older version could have left it.
+        await c.post(f"/api/v1/agents/{aid}/memory", json={"content": "The user likes tea."})
+        app.state.db.execute("UPDATE agent_memories SET content = ?;", (f"Remember {typed}",))
+        call = await _tool_caller(app, c, (await _turn_on(c))["agent"]["id"])
+        for name, more in (
+            ("system.runs", {}),
+            ("system.runs", {"run_id": run["id"]}),
+            ("system.agents", {}),
+            ("system.memory", {}),
+        ):
+            output = (await call(name, {"agent": aid, **more})).output
+            assert typed not in output and "[REDACTED]" in output, (name, more)
+
+
 async def test_wrong_input_gives_a_useful_error(tmp_path: Path) -> None:
     async with _console(tmp_path) as (app, c, _aid):
         call = await _tool_caller(app, c, (await _turn_on(c))["agent"]["id"])

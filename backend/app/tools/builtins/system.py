@@ -10,6 +10,7 @@ from app.core.intelligence import MemorySearchRequest
 from app.domain.enums import ToolSourceType
 from app.domain.errors import not_found, policy_denied, validation_error
 from app.schemas.agents import AgentResponse
+from app.security.redaction import redact_value
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.doc_search import DocSearch
@@ -30,7 +31,8 @@ _NOTE = (
 
 
 def _result(data: object) -> dict[str, Any]:
-    return {"trust": "untrusted_data", "note": _NOTE, "data": data}
+    # People paste keys into chats, memories, and instructions. They must not reach the provider.
+    return {"trust": "untrusted_data", "note": _NOTE, "data": redact_value(data)}
 
 
 def _person(ctx: ToolExecutionContext) -> Principal:

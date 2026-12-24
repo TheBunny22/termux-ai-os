@@ -277,6 +277,8 @@ export function ConsolePage({
       if (isStale()) return;
 
       setMessages(msgs);
+      // The saved messages include the tool steps that were shown live.
+      setToolEvents([]);
       setRuns(runList);
 
       const pendingRunId = pendingAutoReadRunIdRef.current;

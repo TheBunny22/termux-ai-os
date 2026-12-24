@@ -64,7 +64,8 @@ Versions marked *resolved* were read from the lockfile or the local virtualenv. 
 - pytest 8.4.2 and pytest-asyncio 0.26.0 (*resolved*). Config: `backend/pyproject.toml`.
 - `backend/tests/unit/` and `backend/tests/integration/`. Integration tests start the real app in-process through `httpx.ASGITransport`, on a temporary SQLite database.
 - Providers are replaced by `httpx.MockTransport` or a scripted stream. No test calls a real model.
-- **One exception reaches a real provider:** `test_live_openai_models_if_configured` in `test_providers.py` lists OpenAI models when `OPENAI_API_KEY` is set in the environment, and is skipped otherwise. Unset that variable before a default test run.
+- **Two exceptions reach a real provider, only when you set a key:** `test_live_openai_models_if_configured` in `test_providers.py` lists OpenAI models when `OPENAI_API_KEY` is set in the environment, and is skipped otherwise. Unset that variable before a default test run.
+- `test_control_center_live.py` asks a real model ten questions, only when all three `CONTROL_LIVE_*` variables are set.
 - Security tests live inside these two folders, mainly `test_security.py`, `test_path_guard.py`, and `test_security_audit_fixes.py`.
 
 ### Unit and component, frontend

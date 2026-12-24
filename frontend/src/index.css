@@ -2115,10 +2115,17 @@ p.muted-copy {
   min-width: 0;
 }
 
-/* The toolbar icons need the room; the welcome text says the same. */
+/* The toolbar icons need the room; the page and the live steps say the same. */
 @media (max-width: 599px) {
-  .control-title .badge {
+  .control-title .badge,
+  .chat-toolbar-actions .badge,
+  .chat-toolbar .chat-agent-avatar {
     display: none;
+  }
+
+  .chat-toolbar .chat-tool-chevron,
+  .control-title svg {
+    flex-shrink: 0;
   }
 }
 
@@ -3804,9 +3811,10 @@ p.muted-copy {
     display: none;
   }
 
-  .chat-tool-btn {
-    width: 38px;
-    height: 38px;
+  .chat-tool-btn,
+  .chat-action-icon {
+    width: 44px;
+    height: 44px;
   }
 
   .chat-scroll {
@@ -3831,19 +3839,22 @@ p.muted-copy {
   }
 
   .chat-composer-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .content-console .btn,
+  .content-console .input {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .chat-starter-chip,
   .chat-jump-btn,
-  .chat-error-retry {
-    min-height: 40px;
-  }
-
+  .chat-error-retry,
   .chat-activity-btn,
   .chat-tool-trigger {
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .mobile-tabbar {

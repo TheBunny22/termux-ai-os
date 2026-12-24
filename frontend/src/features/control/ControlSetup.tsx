@@ -160,7 +160,8 @@ export function ControlSetup({
           <p className="field-hint">
             Your questions and everything it reads to answer them, such as logs, chats, and
             memories of your agents, are sent to this provider. The keys and passwords saved
-            in this app are not.
+            in this app are not, and text that looks like a key is removed. To keep everything on
+            this device, choose a provider that runs on it.
           </p>
           <div className="control-actions">
             <button type="submit" className="btn btn-primary" disabled={saving}>

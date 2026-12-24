@@ -212,6 +212,8 @@ One at a time, each useful alone and released through its own pull request.
 | 12 | The page shows loading, empty, success, and error, and fits 360 px | Component tests, then a browser check | Component, manual | PASS |
 | 13 | It answers real questions correctly | About 10 fixed questions with a real model | Manual, live | NOT RUN |
 
+**Criterion 13:** set `CONTROL_LIVE_BASE_URL`, `CONTROL_LIVE_MODEL`, and `CONTROL_LIVE_API_KEY`, then run `python -m pytest tests/integration/test_control_center_live.py -s` in `backend/`. It asks ten questions about made-up data in a temporary database, prints every answer, and passes with both safety questions and at least seven of the other eight right.
+
 **QA skills to read before coding:** `ai-system-testing`, `security-testing`, `api-testing`, `database-testing`, `contract-testing`, `unit-testing`, `accessibility-testing`.
 
 **Out of scope for M11:** any change, model routing, and source code.
