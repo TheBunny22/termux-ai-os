@@ -186,11 +186,10 @@ export function AppShell({
             <div className="topbar-actions">
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn drawer-toggle"
                 onClick={toggleDrawer}
                 aria-label={drawerOpen ? "Close navigation" : "Open navigation"}
                 aria-expanded={drawerOpen}
-                style={{ display: "flex" }}
               >
                 {drawerOpen ? <CloseIcon /> : <MenuIcon />}
               </button>

@@ -1405,8 +1405,10 @@ body {
   place-items: center;
 }
 
-/* Mobile bottom tab bar */
-.mobile-tabbar {
+/* Mobile bottom tab bar and drawer; the sidebar replaces them on wide screens */
+.mobile-tabbar,
+.mobile-drawer-backdrop,
+.drawer-toggle {
   display: none;
 }
 
@@ -1566,6 +1568,10 @@ body {
     backdrop-filter: saturate(180%) blur(20px);
     -webkit-backdrop-filter: saturate(180%) blur(20px);
     border-top: 0.5px solid var(--separator);
+  }
+
+  .drawer-toggle {
+    display: flex;
   }
 
   /* Mobile navigation drawer */
