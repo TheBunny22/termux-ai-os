@@ -45,7 +45,15 @@ class RunRepository:
                     provider_type, model, cancel_requested, created_at
                 ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?);
                 """,
-                (run_id, agent_id, initiated_by, redact_text(input_text), provider_type, model, now),
+                (
+                    run_id,
+                    agent_id,
+                    initiated_by,
+                    redact_text(input_text),
+                    provider_type,
+                    model,
+                    now,
+                ),
             )
         row = self.get_run(run_id)
         assert row is not None

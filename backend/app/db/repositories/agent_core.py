@@ -203,9 +203,7 @@ class AgentCoreRepository:
         new_content = content if content is not None else str(existing["content"])
         new_summary = summary if summary is not None else existing["summary"]
         new_imp = importance if importance is not None else float(existing["importance"])
-        new_meta = (
-            json.dumps(metadata) if metadata is not None else str(existing["metadata_json"])
-        )
+        new_meta = json.dumps(metadata) if metadata is not None else str(existing["metadata_json"])
         new_hash = content_hash if content_hash is not None else str(existing["content_hash"])
         new_ver = int(existing["version"]) + (1 if bump_version else 0)
         self._db.execute(
@@ -275,9 +273,7 @@ class AgentCoreRepository:
                     (agent_id, memory_type),
                 )
             else:
-                cur = conn.execute(
-                    "DELETE FROM agent_memories WHERE agent_id = ?;", (agent_id,)
-                )
+                cur = conn.execute("DELETE FROM agent_memories WHERE agent_id = ?;", (agent_id,))
             return cur.rowcount
 
     # ── Execution States ────────────────────────────────────────────────

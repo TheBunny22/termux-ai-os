@@ -425,9 +425,8 @@ class ProviderService:
         status = result.status
         latency_ms = result.latency_ms
 
-        target_model = (
-            (model or "").strip()
-            or (str(row["default_model"]).strip() if row["default_model"] else "")
+        target_model = (model or "").strip() or (
+            str(row["default_model"]).strip() if row["default_model"] else ""
         )
         if verify_inference and status == "ok" and target_model:
             try:

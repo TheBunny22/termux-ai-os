@@ -73,9 +73,7 @@ def _is_origin_allowed(request: Request) -> bool:
 
 
 def _check_rate_limit(request: Request, principal: Principal) -> bool:
-    buckets: dict[str, deque[float]] | None = getattr(
-        request.app.state, "mcp_rate_buckets", None
-    )
+    buckets: dict[str, deque[float]] | None = getattr(request.app.state, "mcp_rate_buckets", None)
     if buckets is None:
         buckets = defaultdict(deque)
         request.app.state.mcp_rate_buckets = buckets

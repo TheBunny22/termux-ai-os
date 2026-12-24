@@ -69,9 +69,7 @@ def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
             if msg.content:
                 parts.append({"text": msg.content})
             for tc in msg.tool_calls:
-                part: dict[str, Any] = {
-                    "functionCall": {"name": tc.name, "args": tc.arguments}
-                }
+                part: dict[str, Any] = {"functionCall": {"name": tc.name, "args": tc.arguments}}
                 sig = tc.metadata.get("thought_signature")
                 if isinstance(sig, str) and sig:
                     part["thoughtSignature"] = sig

@@ -229,9 +229,7 @@ class SystemService:
             )
             ctx_window = 32000
             profile_id = (
-                str(intel_row["profile_id"])
-                if intel_row and intel_row["profile_id"]
-                else None
+                str(intel_row["profile_id"]) if intel_row and intel_row["profile_id"] else None
             )
             if intel_row:
                 try:

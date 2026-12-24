@@ -181,9 +181,7 @@ class OpenCodeAdapter(ProviderAdapter):
             if isinstance(raw_models, dict):
                 for key, meta in raw_models.items():
                     mid = f"{prov_id}/{key}" if prov_id else str(key)
-                    mname = (
-                        str(meta.get("name") or mid) if isinstance(meta, dict) else mid
-                    )
+                    mname = str(meta.get("name") or mid) if isinstance(meta, dict) else mid
                     ctx = None
                     if isinstance(meta, dict) and isinstance(meta.get("limit"), dict):
                         raw_ctx = meta["limit"].get("context")

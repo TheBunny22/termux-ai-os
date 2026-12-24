@@ -56,9 +56,7 @@ def _validate_args(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
             if isinstance(expected_type, str) and not _matches_json_type(
                 arguments[key], expected_type
             ):
-                raise validation_error(
-                    f"Tool argument '{key}' must be of type '{expected_type}'."
-                )
+                raise validation_error(f"Tool argument '{key}' must be of type '{expected_type}'.")
 
 
 class ToolExecutor:
