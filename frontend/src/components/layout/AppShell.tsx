@@ -23,6 +23,7 @@ import {
 } from "../ui/Icons";
 import { Modal } from "../ui/Modal";
 import { StatusBadge } from "../ui/StatusBadge";
+import { ApprovalsBanner } from "./ApprovalsBanner";
 
 const SIDEBAR_KEY = "termux-ai-os-sidebar-collapsed";
 
@@ -226,7 +227,10 @@ export function AppShell({
           </div>
         </header>
 
-        <main className={`content ${isConsole ? "content-console" : ""}`}>{children}</main>
+        <main className={`content ${isConsole ? "content-console" : ""}`}>
+          <ApprovalsBanner />
+          {children}
+        </main>
       </div>
 
       <nav className="mobile-tabbar" aria-label="Mobile navigation">

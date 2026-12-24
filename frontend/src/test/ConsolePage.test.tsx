@@ -41,7 +41,7 @@ const sampleAgent = {
   heartbeat_interval_sec: 10,
   max_concurrent_runs: 1,
   workspace_dir: "workspaces/agents/ag-1",
-  parameters: { temperature: 0.2, max_tokens: 1024, max_tool_steps: 6 },
+  parameters: { temperature: 0.2, max_tokens: 1024 },
   last_error: null,
   active_process: null,
   created_at: "2026-12-21T00:00:00.000Z",
@@ -206,13 +206,12 @@ describe("FailurePanel", () => {
         errorCode="TOOL_STEP_LIMIT"
         errorMessage="Agent exceeded maximum tool steps (6)."
         runId="run-abc123"
-        maxToolSteps={6}
         canRetry
         onRetry={onRetry}
       />,
     );
     expect(screen.getByText("Tool step limit reached")).toBeInTheDocument();
-    expect(screen.getByText(/6 steps/)).toBeInTheDocument();
+    expect(screen.getByText(/reached Max Iterations or Max Tool Calls/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText(/run_id: run-abc123/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry run" }));

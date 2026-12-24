@@ -1,189 +1,241 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { agentCoreApi, type MemoryTypeName } from "../../api/modules/agentCore";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { agentCoreApi, type AgentIntelligenceConfig } from "../../api/modules/agentCore";
+import {
+  agentSetupApi,
+  type AgentBlueprint,
+  type AgentTemplate,
+} from "../../api/modules/agentSetup";
 import {
   agentsApi,
   extensionsApi,
   providersApi,
   type BackendModelInfo,
-  type BackendTool,
 } from "../../api/modules/controlPlane";
+import { skillsApi } from "../../api/modules/skills";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { FormField } from "../../components/ui/FormField";
 import { ChevronLeftIcon } from "../../components/ui/Icons";
 import { ModelPicker } from "../../components/ui/ModelPicker";
 import { Stepper } from "../../components/ui/Stepper";
 import { StatusBadge } from "../../components/ui/StatusBadge";
-import { Switch } from "../../components/ui/Switch";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
+import type { RestartPolicy } from "../../types/domain";
+import { parseAgentFile, toSlug } from "./agentFile";
+import {
+  applyMemoryPreset,
+  applyProfile,
+  memoryPresetOf,
+  settingsProblem,
+  type MemoryPreset,
+} from "./agentSettings";
+import { AgentSettingsFields } from "./AgentSettingsFields";
 
 interface AgentWizardPageProps {
+  /** Start from a copy of this agent. */
+  copyFrom?: string;
   onNavigate: (path: string) => void;
 }
 
-type TemplateId = "assistant" | "research" | "coding" | "analyst" | "automation" | "custom";
-type MemoryPreset = "none" | "conversation" | "persistent" | "advanced";
-type BehaviorPreset = "fast" | "balanced" | "deep" | "custom";
+const STEPS = ["Identity", "Provider", "Tools", "Memory", "Context", "Behavior", "Review"].map(
+  (label) => ({ label }),
+);
 
-const TEMPLATES: Record<
-  TemplateId,
-  {
-    label: string;
-    description: string;
-    prompt: string;
-    recommendedTools: string[];
-    defaultMemory: MemoryPreset;
-    defaultBehavior: BehaviorPreset;
-  }
-> = {
-  assistant: {
-    label: "General Assistant",
-    description: "Everyday Q&A, concise summaries, and safe reminders.",
-    prompt: "You are a concise, helpful AI assistant running on Termux AI OS.",
-    recommendedTools: ["time.now", "memory_search"],
-    defaultMemory: "conversation",
-    defaultBehavior: "fast",
-  },
-  research: {
-    label: "Research Agent",
-    description: "Finds papers, GitHub repos, docs, and verifies dates & sources.",
-    prompt:
-      "You are a research-only agent. Verify dates and cite source URLs from real tool results. Never fabricate sources.",
-    recommendedTools: [
-      "web_search",
-      "web_fetch",
-      "research_search",
-      "github_search",
-      "memory_search",
-      "memory_store",
-    ],
-    defaultMemory: "persistent",
-    defaultBehavior: "deep",
-  },
-  coding: {
-    label: "Coding Agent",
-    description: "Inspects workspace files, searches code, and proposes clean fixes.",
-    prompt: "You are a senior software engineer. Read files before editing and explain changes concisely.",
-    recommendedTools: ["workspace.list_files", "workspace.read_file", "workspace.search_text", "memory_search"],
-    defaultMemory: "persistent",
-    defaultBehavior: "balanced",
-  },
-  analyst: {
-    label: "Data Analyst",
-    description: "Summarizes structured findings and compares metrics.",
-    prompt: "You are an analytical assistant. Present findings clearly in tables and cite exact values.",
-    recommendedTools: ["memory_search", "memory_store", "time.now"],
-    defaultMemory: "persistent",
-    defaultBehavior: "balanced",
-  },
-  automation: {
-    label: "Automation Agent",
-    description: "Plans multi-step operational checks within strict tool budgets.",
-    prompt: "You execute multi-step checks safely within approved read-only boundaries.",
-    recommendedTools: ["time.now", "workspace.list_files", "memory_search"],
-    defaultMemory: "conversation",
-    defaultBehavior: "balanced",
-  },
-  custom: {
-    label: "Custom Agent",
-    description: "Start from a blank template with manual control.",
-    prompt: "",
-    recommendedTools: [],
-    defaultMemory: "conversation",
-    defaultBehavior: "balanced",
-  },
+const FIRST_TEMPLATE = "builtin-assistant";
+
+const MEMORY_PRESETS: readonly [MemoryPreset, string, string][] = [
+  ["none", "No Memory", "Every message is answered on its own. Earlier chat messages are not sent."],
+  ["conversation", "Conversation Memory", "Remembers the active chat and short-term notes."],
+  ["persistent", "Persistent Memory", "Also keeps long-term facts and results of earlier runs."],
+  ["advanced", "Advanced Memory", "All five kinds of memory, including general knowledge notes."],
+];
+
+const RESTART_LABELS: Record<RestartPolicy, string> = {
+  on_failure: "On failure",
+  always: "Always",
+  never: "Never",
 };
 
-function toSlug(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
+const sameLoop = (a: AgentIntelligenceConfig, b: AgentIntelligenceConfig) =>
+  JSON.stringify([a.loop, a.planning]) === JSON.stringify([b.loop, b.planning]);
 
-export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
+export function AgentWizardPage({ copyFrom, onNavigate }: AgentWizardPageProps) {
   const { notify } = useToast();
   const depsLoader = useCallback(async () => {
-    const [providers, tools, profiles] = await Promise.all([
+    const [providers, tools, profiles, templates, skills, copied] = await Promise.all([
       providersApi.list(),
       extensionsApi.listTools(),
       agentCoreApi.listProfiles(),
+      agentSetupApi.listTemplates(),
+      skillsApi.list(),
+      copyFrom ? agentSetupApi.exportAgent(copyFrom) : null,
     ]);
-    return { providers, tools, profiles };
-  }, []);
+    return { providers, tools, profiles, templates, skills, copied };
+  }, [copyFrom]);
   const deps = useAsyncResource(depsLoader);
 
   const [step, setStep] = useState(1);
-  const [template, setTemplate] = useState<TemplateId>("research");
-  const [name, setName] = useState("Research Assistant");
-  const [slug, setSlug] = useState("research-assistant");
-  const [description, setDescription] = useState(TEMPLATES.research.description);
-  const [systemPrompt, setSystemPrompt] = useState(TEMPLATES.research.prompt);
-
+  const [draft, setDraft] = useState<AgentBlueprint | null>(null);
+  /** The template's id, or "copy" / "file". */
+  const [source, setSource] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
   const [providerId, setProviderId] = useState("");
-  const [model, setModel] = useState("");
+  const [sourceNote, setSourceNote] = useState<string | null>(null);
   const [models, setModels] = useState<BackendModelInfo[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelsVersion, setModelsVersion] = useState(0);
   const [testingConn, setTestingConn] = useState(false);
   const [connStatus, setConnStatus] = useState<string | null>(null);
-
-  const [selectedTools, setSelectedTools] = useState<string[]>(TEMPLATES.research.recommendedTools);
-  const [memoryPreset, setMemoryPreset] = useState<MemoryPreset>("persistent");
-  const [contextWindow, setContextWindow] = useState(32000);
-  const [autoCompact, setAutoCompact] = useState(true);
-  const [behaviorPreset, setBehaviorPreset] = useState<BehaviorPreset>("deep");
-  const [nameError, setNameError] = useState<string | undefined>(undefined);
+  const [advanced, setAdvanced] = useState(false);
+  const [nameError, setNameError] = useState<string>();
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTemplate, setDeleteTemplate] = useState<AgentTemplate | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
-  // Prioritize Gemini or first enabled provider automatically.
+  const data = deps.state.status === "success" ? deps.state.data : null;
+
+  const load = useCallback(
+    (blueprint: AgentBlueprint, from: string) => {
+      if (!data) return;
+      const next = structuredClone(blueprint);
+      const enabled = data.providers.filter((p) => p.enabled && !p.planned);
+      const wanted = enabled.find((p) => p.name === next.provider);
+      const provider =
+        wanted ?? enabled.find((p) => p.providerType === "gemini") ?? enabled[0] ?? null;
+      setSourceNote(
+        next.provider && !wanted
+          ? `Provider "${next.provider}" is not available here. Check the provider and model in step 2.`
+          : null,
+      );
+      if (!wanted || !next.model) next.model = provider?.defaultModel ?? "";
+      if (from === "copy") next.name = `${next.name} (copy)`.slice(0, 100);
+      setProviderId(provider?.id ?? "");
+      setConnStatus(null);
+      setDraft(next);
+      setSource(from);
+      setSlug(toSlug(next.name) || "agent");
+      setSlugTouched(false);
+      setNameError(undefined);
+      setFormError("");
+    },
+    [data],
+  );
+
+  // Fill the form once when the data arrives.
   useEffect(() => {
-    if (deps.state.status !== "success" || providerId) return;
-    const enabled = deps.state.data.providers.filter((p) => p.enabled);
-    const preferred = enabled.find((p) => p.providerType === "gemini") ?? enabled[0];
-    if (preferred) {
-      setProviderId(preferred.id);
-      if (preferred.defaultModel) setModel(preferred.defaultModel);
+    if (!data || draft) return;
+    if (data.copied) {
+      load(data.copied, "copy");
+      return;
     }
-  }, [deps.state, providerId]);
+    const first = data.templates.find((t) => t.id === FIRST_TEMPLATE) ?? data.templates[0];
+    if (first) load(first.blueprint, first.id);
+  }, [data, draft, load]);
 
   useEffect(() => {
-    if (!providerId) return;
+    if (!providerId) {
+      setModels([]);
+      return;
+    }
+    let alive = true;
     setModelsLoading(true);
+    setModelsError(null);
     providersApi
       .listModels(providerId)
       .then((list) => {
+        if (!alive) return;
         setModels(list);
-        if (!model && list[0]) setModel(list[0].id);
-        const match = list.find((m) => m.id === model);
-        if (match?.context_window) setContextWindow(match.context_window);
+        setDraft((prev) => {
+          if (!prev || prev.model) return prev;
+          return { ...prev, model: list[0]?.id ?? "" };
+        });
       })
-      .catch(() => setModels([]))
-      .finally(() => setModelsLoading(false));
-  }, [providerId, model]);
+      .catch((error: unknown) => {
+        if (!alive) return;
+        setModels([]);
+        setModelsError(error instanceof Error ? error.message : "Could not load models.");
+      })
+      .finally(() => {
+        if (alive) setModelsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [providerId, modelsVersion]);
 
-  const availableTools = useMemo(() => {
-    if (deps.state.status !== "success") return [];
-    return deps.state.data.tools.filter((t) => t.enabled);
-  }, [deps.state]);
+  if (deps.state.status === "loading") {
+    return (
+      <div className="grouped-card">
+        <LoadingState label="Preparing Agent Setup Wizard…" />
+      </div>
+    );
+  }
+  if (!data || !draft) {
+    return (
+      <div className="grouped-card">
+        <ErrorState
+          message={deps.state.status === "error" ? deps.state.message : "No agent template found."}
+          onRetry={deps.reload}
+        />
+      </div>
+    );
+  }
 
-  const applyTemplate = (nextId: TemplateId) => {
-    const tpl = TEMPLATES[nextId];
-    setTemplate(nextId);
-    setName(tpl.label);
-    setSlug(toSlug(tpl.label) || "custom-agent");
-    setDescription(tpl.description);
-    setSystemPrompt(tpl.prompt);
-    setMemoryPreset(tpl.defaultMemory);
-    setBehaviorPreset(tpl.defaultBehavior);
-    setNameError(undefined);
-    const existingNames = new Set(availableTools.map((t) => t.name));
-    setSelectedTools(tpl.recommendedTools.filter((t) => existingNames.has(t)));
+  const patch = (change: Partial<AgentBlueprint>) => setDraft({ ...draft, ...change });
+  const setConfig = (intelligence: AgentIntelligenceConfig) => patch({ intelligence });
+  const config = draft.intelligence;
+  const contextLimit = models.find((m) => m.id === draft.model)?.context_window ?? null;
+
+  const chooseModel = (model: string) => {
+    const known = models.find((m) => m.id === model)?.context_window;
+    patch({
+      model,
+      intelligence: known
+        ? { ...config, context: { ...config.context, context_window: known } }
+        : config,
+    });
+  };
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const base = data.templates.find((t) => t.is_builtin)?.blueprint;
+    if (!file || !base) return;
+    try {
+      if (file.size > 1024 * 1024) throw new Error("This file is too large for an agent file.");
+      load(parseAgentFile(await file.text(), base), "file");
+      notify(`Loaded ${file.name}. Review it and create the agent.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not read the file.", "error");
+    }
+  };
+
+  const handleDeleteTemplate = async () => {
+    if (!deleteTemplate) return;
+    setDeleting(true);
+    try {
+      await agentSetupApi.deleteTemplate(deleteTemplate.id);
+      deps.setData((prev) => ({
+        ...prev,
+        templates: prev.templates.filter((t) => t.id !== deleteTemplate.id),
+      }));
+      if (source === deleteTemplate.id) setSource("");
+      notify("Template deleted.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not delete the template.", "error");
+    } finally {
+      setDeleting(false);
+      setDeleteTemplate(null);
+    }
   };
 
   const handleTestProvider = async () => {
-    if (!providerId) return;
     setTestingConn(true);
     setConnStatus(null);
     try {
@@ -196,108 +248,85 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
     }
   };
 
-  const toggleTool = (tool: BackendTool) => {
-    setSelectedTools((prev) =>
-      prev.includes(tool.name) ? prev.filter((n) => n !== tool.name) : [...prev, tool.name],
-    );
-  };
+  const toggle = (key: "tools" | "skills", id: string) =>
+    patch({
+      [key]: draft[key].includes(id) ? draft[key].filter((x) => x !== id) : [...draft[key], id],
+    });
 
-  const memoryTypesForPreset = (preset: MemoryPreset): MemoryTypeName[] => {
-    if (preset === "none") return [];
-    if (preset === "conversation") return ["working", "short_term"];
-    if (preset === "persistent") return ["working", "short_term", "long_term", "episodic"];
-    return ["working", "short_term", "long_term", "episodic", "semantic"];
+  /** Wrong values in the form with the step where they are fixed. */
+  const problem = (): [number, string] | null => {
+    if (draft.name.trim().length < 2) return [1, "Name: Enter at least 2 characters."];
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 2) {
+      return [1, "Slug: Use at least 2 lowercase letters or numbers, with hyphens between them."];
+    }
+    if (!providerId || !draft.model.trim()) return [2, "Select a provider and model first."];
+    const { temperature, max_tokens } = draft.parameters;
+    if (!(temperature >= 0 && temperature <= 2)) return [2, "Temperature: Enter 0 to 2."];
+    if (!Number.isInteger(max_tokens) || max_tokens < 64 || max_tokens > 128_000) {
+      return [2, "Max Answer Tokens: Enter a whole number from 64 to 128,000."];
+    }
+    const setting = settingsProblem(config);
+    if (!setting) return null;
+    return [{ memory: 4, context: 5, behavior: 6 }[setting.group], setting.message];
   };
 
   const handleFinish = async (activate: boolean) => {
-    if (name.trim().length < 2) {
-      setNameError("Enter at least 2 characters.");
-      setStep(1);
+    const found = problem();
+    if (found) {
+      setStep(found[0]);
+      setAdvanced(true);
+      setFormError(found[1]);
+      if (found[1].startsWith("Name:")) setNameError("Enter at least 2 characters.");
       return;
     }
-    if (!providerId || !model.trim()) {
-      notify("Select a provider and model first.", "error");
-      return;
-    }
+    setFormError("");
     setSubmitting(true);
     try {
-      const maxSteps = behaviorPreset === "fast" ? 4 : behaviorPreset === "deep" ? 8 : 6;
-      const created = await agentsApi.create({
-        name: name.trim(),
-        slug: slug.trim() || toSlug(name) || "agent",
-        description: description.trim(),
-        providerId,
-        model: model.trim(),
-        systemPrompt: systemPrompt.trim(),
-        restartPolicy: "on_failure",
-        maxRestarts: 5,
-        heartbeatIntervalSec: 10,
-        maxConcurrentRuns: 1,
-        parameters: { temperature: 0.2, maxTokens: 2048, maxToolSteps: maxSteps },
+      const { agent, warnings } = await agentSetupApi.importAgent(slug, providerId, {
+        ...draft,
+        name: draft.name.trim(),
+        description: draft.description.trim(),
+        model: draft.model.trim(),
+        system_prompt: draft.system_prompt.trim(),
       });
-
-      const validToolNames = new Set(availableTools.map((t) => t.name));
-      const perms = selectedTools
-        .filter((t) => validToolNames.has(t))
-        .map((t) => ({
-          scope_type: "tool" as const,
-          resource_id: t,
-          action: "invoke" as const,
-          allowed: true,
-        }));
-      if (perms.length > 0) {
-        await agentsApi.replacePermissions(created.id, perms);
+      if (warnings.length > 0) notify(warnings.join(" "), "error");
+      if (!activate) {
+        notify(`Saved "${agent.name}". Start it when you want to use it.`);
+        onNavigate(`/agents/${agent.id}`);
+        return;
       }
-
-      const profileId =
-        behaviorPreset === "fast"
-          ? "basic-assistant"
-          : behaviorPreset === "deep"
-            ? "research-agent"
-            : "coding-agent";
-      const baseProfile =
-        deps.state.status === "success"
-          ? deps.state.data.profiles.find((p) => p.id === profileId)
-          : undefined;
-      if (baseProfile) {
-        const cfg = structuredClone(baseProfile.config);
-        cfg.memory.enabled = memoryPreset !== "none";
-        cfg.memory.types = memoryTypesForPreset(memoryPreset);
-        cfg.context.context_window = contextWindow;
-        cfg.context.auto_compact = autoCompact;
-        await agentCoreApi.updateIntelligence(created.id, {
-          profile_id: profileId,
-          config: cfg,
-        });
+      try {
+        await agentsApi.start(agent.id);
+        notify(`Created and started "${agent.name}".`);
+        onNavigate(`/agents/${agent.id}/console`);
+      } catch (error) {
+        // The agent exists now, so leave the form: a second try would create a duplicate.
+        const reason = error instanceof Error ? error.message : "Unknown error.";
+        notify(`Created "${agent.name}", but it could not start: ${reason}`, "error");
+        onNavigate(`/agents/${agent.id}`);
       }
-
-      notify(activate ? `Created & activated "${created.name}".` : `Saved "${created.name}" as draft.`);
-      onNavigate(activate ? `/agents/${created.id}/console` : `/agents/${created.id}`);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not create agent.", "error");
+      setFormError(error instanceof Error ? error.message : "Could not create agent.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (deps.state.status === "loading") {
-    return (
-      <div className="grouped-card">
-        <LoadingState label="Preparing Agent Setup Wizard…" />
-      </div>
-    );
-  }
-  if (deps.state.status === "error") {
-    return (
-      <div className="grouped-card">
-        <ErrorState message={deps.state.message} onRetry={deps.reload} />
-      </div>
-    );
-  }
-  if (deps.state.status === "empty") return null;
+  const goTo = (next: number) => {
+    if (step === 1 && next > 1 && draft.name.trim().length < 2) {
+      setNameError("Enter at least 2 characters.");
+      return;
+    }
+    setFormError("");
+    setStep(Math.min(STEPS.length, Math.max(1, next)));
+  };
 
-  const { providers } = deps.state.data;
-  const recommendedSet = new Set(TEMPLATES[template].recommendedTools);
+  const knownTools = new Set(data.tools.filter((t) => t.enabled).map((t) => t.name));
+  const missingTools = draft.tools.filter((name) => !knownTools.has(name));
+  const approvedSkills = data.skills.filter((s) => s.enabled);
+  const missingSkills = draft.skills.filter((id) => !approvedSkills.some((s) => s.id === id));
+  const preset = memoryPresetOf(config);
+  const profile = data.profiles.find((p) => sameLoop(applyProfile(config, p), config));
 
   return (
     <div className="page-stack">
@@ -306,54 +335,93 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
           <ChevronLeftIcon />
           <span>Back to Agents</span>
         </button>
-        <span className="mono muted-copy">Step {step} of 7</span>
+        <span className="mono muted-copy">
+          Step {step} of {STEPS.length}
+        </span>
       </div>
 
-      <Stepper
-        steps={[
-          { label: "Identity" },
-          { label: "Provider" },
-          { label: "Tools" },
-          { label: "Memory" },
-          { label: "Context" },
-          { label: "Behavior" },
-          { label: "Review" },
-        ]}
-        currentStep={step}
-        onStepClick={(next) => setStep(next)}
-      />
+      <Stepper steps={STEPS} currentStep={step} onStepClick={goTo} />
 
       <div className="grouped-card section-card">
+        {formError ? (
+          <p className="field-error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+        {sourceNote ? (
+          <p className="field-hint" role="status">
+            {sourceNote}
+          </p>
+        ) : null}
+
         {step === 1 ? (
           <div className="form-stack">
             <h2 className="card-heading">1. Agent Identity & Purpose</h2>
-            <div className="provider-tabs" role="tablist" aria-label="Agent templates">
-              {(Object.keys(TEMPLATES) as TemplateId[]).map((id) => (
+            <div className="action-group" role="group" aria-label="Agent templates">
+              {data.templates.map((t) => (
                 <button
-                  key={id}
+                  key={t.id}
                   type="button"
-                  role="tab"
-                  aria-selected={template === id}
-                  className={`provider-tab ${template === id ? "provider-tab-active" : ""}`}
-                  onClick={() => applyTemplate(id)}
+                  aria-pressed={source === t.id}
+                  className={`provider-tab ${source === t.id ? "provider-tab-active" : ""}`}
+                  onClick={() => load(t.blueprint, t.id)}
                 >
-                  {TEMPLATES[id].label}
+                  {t.is_builtin ? t.blueprint.name : `${t.blueprint.name} (yours)`}
                 </button>
               ))}
+            </div>
+            <div className="action-group">
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={() => fileRef.current?.click()}
+              >
+                Import from File
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                aria-label="Agent file"
+                onChange={(e) => void handleFile(e)}
+              />
+              {data.templates
+                .filter((t) => t.id === source && !t.is_builtin)
+                .map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    onClick={() => setDeleteTemplate(t)}
+                  >
+                    Delete This Template
+                  </button>
+                ))}
             </div>
             <FormField id="wiz-name" label="Agent Name" error={nameError}>
               <input
                 id="wiz-name"
                 className="input"
+                maxLength={100}
                 aria-invalid={Boolean(nameError)}
-                value={name}
+                value={draft.name}
                 onChange={(e) => {
-                  const nextName = e.target.value;
-                  setName(nextName);
-                  setSlug(toSlug(nextName) || "agent");
-                  if (nameError && nextName.trim().length >= 2) {
-                    setNameError(undefined);
-                  }
+                  patch({ name: e.target.value });
+                  if (!slugTouched) setSlug(toSlug(e.target.value) || "agent");
+                  if (e.target.value.trim().length >= 2) setNameError(undefined);
+                }}
+              />
+            </FormField>
+            <FormField id="wiz-slug" label="Slug" hint="Short unique name, e.g. research-assistant.">
+              <input
+                id="wiz-slug"
+                className="input mono"
+                maxLength={64}
+                value={slug}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setSlug(e.target.value.trim());
                 }}
               />
             </FormField>
@@ -361,17 +429,19 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
               <input
                 id="wiz-desc"
                 className="input"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                maxLength={500}
+                value={draft.description}
+                onChange={(e) => patch({ description: e.target.value })}
               />
             </FormField>
             <FormField id="wiz-prompt" label="Instructions">
               <textarea
                 id="wiz-prompt"
-                rows={3}
-                className="input"
-                value={systemPrompt}
-                onChange={(e) => setSystemPrompt(e.target.value)}
+                rows={5}
+                maxLength={16000}
+                className="input textarea"
+                value={draft.system_prompt}
+                onChange={(e) => patch({ system_prompt: e.target.value })}
               />
             </FormField>
           </div>
@@ -387,12 +457,13 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
                 value={providerId}
                 onChange={(e) => {
                   setProviderId(e.target.value);
-                  const found = providers.find((p) => p.id === e.target.value);
-                  setModel(found?.defaultModel ?? "");
+                  setConnStatus(null);
+                  const found = data.providers.find((p) => p.id === e.target.value);
+                  patch({ model: found?.defaultModel ?? "" });
                 }}
               >
                 <option value="">Select provider…</option>
-                {providers.map((p) => (
+                {data.providers.map((p) => (
                   <option key={p.id} value={p.id} disabled={!p.enabled}>
                     {p.name} ({p.providerType}) {!p.enabled ? "— disabled" : `— ${p.lastTestStatus}`}
                   </option>
@@ -404,7 +475,7 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
                 type="button"
                 className="btn btn-secondary btn-compact"
                 disabled={!providerId || testingConn}
-                onClick={handleTestProvider}
+                onClick={() => void handleTestProvider()}
               >
                 {testingConn ? "Testing…" : "Test Connection"}
               </button>
@@ -413,138 +484,246 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
             <FormField id="wiz-model" label="Model">
               <ModelPicker
                 id="wiz-model"
-                value={model}
+                value={draft.model}
                 models={models}
                 loading={modelsLoading}
-                error={null}
+                error={modelsError}
                 providerSelected={Boolean(providerId)}
-                onRefresh={() => {}}
-                onChange={setModel}
+                onRefresh={() => setModelsVersion((v) => v + 1)}
+                onChange={chooseModel}
               />
             </FormField>
+            <div className="form-grid-2">
+              <FormField id="wiz-temp" label="Temperature" hint="0 is exact, 2 is most varied.">
+                <input
+                  id="wiz-temp"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  className="input mono"
+                  value={Number.isNaN(draft.parameters.temperature) ? "" : draft.parameters.temperature}
+                  onChange={(e) =>
+                    patch({
+                      parameters: { ...draft.parameters, temperature: e.target.valueAsNumber },
+                    })
+                  }
+                />
+              </FormField>
+              <FormField id="wiz-max-tokens" label="Max Answer Tokens" hint="Longest single answer.">
+                <input
+                  id="wiz-max-tokens"
+                  type="number"
+                  inputMode="numeric"
+                  min={64}
+                  max={128000}
+                  className="input mono"
+                  value={Number.isNaN(draft.parameters.max_tokens) ? "" : draft.parameters.max_tokens}
+                  onChange={(e) =>
+                    patch({
+                      parameters: { ...draft.parameters, max_tokens: e.target.valueAsNumber },
+                    })
+                  }
+                />
+              </FormField>
+            </div>
           </div>
         ) : null}
 
         {step === 3 ? (
           <div className="form-stack">
-            <h2 className="card-heading">3. Assign Tools (Safe Least-Privilege)</h2>
+            <h2 className="card-heading">3. Tools & Skills</h2>
             <p className="muted-copy">
-              Recommended tools for {TEMPLATES[template].label} are highlighted. Dangerous write/shell tools are never auto-enabled.
+              {draft.tools.length} of {knownTools.size} tools added. The agent can use only the tools you
+              add. For teamwork, add agent_delegate to every agent that takes part.
             </p>
-            <ul className="provider-manual-list">
-              {availableTools.map((tool) => {
-                const checked = selectedTools.includes(tool.name);
-                const recommended = recommendedSet.has(tool.name);
-                return (
-                  <li key={tool.name} className="provider-manual-row">
-                    <div>
-                      <div className="action-group">
-                        <strong className="mono">{tool.name}</strong>
-                        {recommended ? <StatusBadge label="Recommended" tone="ok" /> : null}
-                        <StatusBadge label={tool.permission_scope} tone="muted" />
+            {missingTools.length > 0 ? (
+              <div role="status">
+                <p className="field-hint">
+                  Not available here and left out when you create the agent: {missingTools.join(", ")}
+                </p>
+              </div>
+            ) : null}
+            <ul className="provider-manual-list" aria-label="Tools">
+              {data.tools
+                .filter((t) => t.enabled)
+                .map((tool) => {
+                  const added = draft.tools.includes(tool.name);
+                  return (
+                    <li key={tool.name} className="provider-manual-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="action-group">
+                          <strong className="mono" style={{ overflowWrap: "anywhere" }}>
+                            {tool.name}
+                          </strong>
+                          <StatusBadge label={tool.permission_scope} tone="muted" />
+                          {tool.source_type !== "builtin" ? (
+                            <StatusBadge label={tool.source_type} tone="muted" />
+                          ) : null}
+                          {tool.risk_level !== "low" ? (
+                            <StatusBadge label={`${tool.risk_level} risk`} tone="warning" />
+                          ) : null}
+                          {tool.available === false ? (
+                            <StatusBadge label="Not loaded" tone="error" />
+                          ) : null}
+                        </div>
+                        <p className="muted-copy" style={{ margin: "0.2rem 0 0" }}>
+                          {tool.description}
+                        </p>
                       </div>
-                      <p className="muted-copy" style={{ margin: "0.2rem 0 0" }}>
-                        {tool.description}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      aria-pressed={checked}
-                      className={`btn btn-compact ${checked ? "btn-primary" : "btn-secondary"}`}
-                      onClick={() => toggleTool(tool)}
-                    >
-                      {checked ? "Added" : "Add"}
-                    </button>
-                  </li>
-                );
-              })}
+                      <button
+                        type="button"
+                        aria-pressed={added}
+                        aria-label={`${added ? "Remove" : "Add"} ${tool.name}`}
+                        className={`btn btn-compact ${added ? "btn-primary" : "btn-secondary"}`}
+                        onClick={() => toggle("tools", tool.name)}
+                      >
+                        {added ? "Added" : "Add"}
+                      </button>
+                    </li>
+                  );
+                })}
             </ul>
+            <h3 className="card-heading">Skills</h3>
+            {missingSkills.length > 0 ? (
+              <p className="field-hint" role="status">
+                Not approved here and left out: {missingSkills.join(", ")}
+              </p>
+            ) : null}
+            {approvedSkills.length === 0 ? (
+              <p className="muted-copy">No approved skills. Approve them on the Skills page.</p>
+            ) : (
+              <ul className="provider-manual-list" aria-label="Skills">
+                {approvedSkills.map((skill) => {
+                  const added = draft.skills.includes(skill.id);
+                  return (
+                    <li key={skill.id} className="provider-manual-row">
+                      <div style={{ minWidth: 0 }}>
+                        <strong className="mono">{skill.id}</strong>
+                        <p className="muted-copy" style={{ margin: "0.2rem 0 0" }}>
+                          {skill.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={added}
+                        aria-label={`${added ? "Remove" : "Add"} skill ${skill.id}`}
+                        className={`btn btn-compact ${added ? "btn-primary" : "btn-secondary"}`}
+                        onClick={() => toggle("skills", skill.id)}
+                      >
+                        {added ? "Added" : "Add"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         ) : null}
 
         {step === 4 ? (
           <div className="form-stack">
             <h2 className="card-heading">4. Memory Configuration</h2>
-            {(
-              [
-                ["none", "No Memory", "Stateless — responds only from the current prompt."],
-                ["conversation", "Conversation Memory", "Working + short-term context for the active chat."],
-                ["persistent", "Persistent Memory (Recommended)", "Retains long-term facts and episodic run summaries."],
-                ["advanced", "Advanced Memory", "All 5 memory categories including semantic notes."],
-              ] as const
-            ).map(([id, title, desc]) => (
+            {MEMORY_PRESETS.map(([id, title, desc]) => (
               <button
                 key={id}
                 type="button"
-                aria-pressed={memoryPreset === id}
-                className={`office-desk-card ${memoryPreset === id ? "office-desk-card-selected" : ""}`}
-                onClick={() => setMemoryPreset(id)}
+                aria-pressed={preset === id}
+                className={`office-desk-card ${preset === id ? "office-desk-card-selected" : ""}`}
+                onClick={() => setConfig(applyMemoryPreset(config, id))}
               >
                 <span className="row-title">{title}</span>
                 <span className="muted-copy">{desc}</span>
               </button>
             ))}
+            <AgentSettingsFields group="memory" config={config} advanced={advanced} onChange={setConfig} />
           </div>
         ) : null}
 
         {step === 5 ? (
           <div className="form-stack">
             <h2 className="card-heading">5. Context Window Budget</h2>
-            <FormField id="wiz-ctx" label="Context Capacity (tokens)">
-              <input
-                id="wiz-ctx"
-                type="number"
-                inputMode="numeric"
-                className="input mono"
-                min={2048}
-                max={2000000}
-                value={contextWindow}
-                onChange={(e) => setContextWindow(Number(e.target.value) || 32000)}
-              />
-            </FormField>
-            <Switch
-              checked={autoCompact}
-              label="Automatic context management & compaction (Recommended)"
-              description="Safely summarizes older history before reaching model limits."
-              onChange={setAutoCompact}
-            />
+            {contextLimit ? (
+              <p className="muted-copy">
+                {draft.model} supports {contextLimit.toLocaleString()} tokens.
+              </p>
+            ) : null}
+            <AgentSettingsFields group="context" config={config} advanced={advanced} onChange={setConfig} />
           </div>
         ) : null}
 
         {step === 6 ? (
           <div className="form-stack">
-            <h2 className="card-heading">6. Agent Behavior Preset</h2>
-            {(
-              [
-                ["fast", "Fast", "Low iteration budget (4), minimal planning, quick replies."],
-                ["balanced", "Balanced", "Moderate planning (6 steps) and tool execution."],
-                ["deep", "Deep Research", "Multi-step planning (8 steps) and persistent source tracking."],
-              ] as const
-            ).map(([id, title, desc]) => (
+            <h2 className="card-heading">6. Behavior & Limits</h2>
+            {data.profiles.map((p) => (
               <button
-                key={id}
+                key={p.id}
                 type="button"
-                aria-pressed={behaviorPreset === id}
-                className={`office-desk-card ${behaviorPreset === id ? "office-desk-card-selected" : ""}`}
-                onClick={() => setBehaviorPreset(id)}
+                aria-pressed={profile?.id === p.id}
+                className={`office-desk-card ${profile?.id === p.id ? "office-desk-card-selected" : ""}`}
+                onClick={() => {
+                  const { loop, planning } = applyProfile(config, p);
+                  setConfig({ ...config, loop, planning });
+                }}
               >
-                <span className="row-title">{title}</span>
-                <span className="muted-copy">{desc}</span>
+                <span className="row-title">{p.name}</span>
+                <span className="muted-copy">
+                  {p.config.loop.max_iterations} iterations, {p.config.loop.max_tool_calls} tool calls,{" "}
+                  {p.config.loop.timeout_sec} seconds
+                </span>
               </button>
             ))}
+            <AgentSettingsFields group="behavior" config={config} advanced={advanced} onChange={setConfig} />
+            <FormField
+              id="wiz-restart"
+              label="Restart Policy"
+              hint="What happens when the agent's process stops by itself."
+            >
+              <select
+                id="wiz-restart"
+                className="input"
+                value={draft.restart_policy ?? ""}
+                onChange={(e) =>
+                  patch({ restart_policy: (e.target.value || null) as RestartPolicy | null })
+                }
+              >
+                <option value="">Default from Settings</option>
+                {Object.entries(RESTART_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FormField>
           </div>
+        ) : null}
+
+        {step >= 4 && step <= 6 ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact"
+            aria-expanded={advanced}
+            onClick={() => setAdvanced((v) => !v)}
+          >
+            {advanced ? "Show Fewer Settings" : "Show All Settings"}
+          </button>
         ) : null}
 
         {step === 7 ? (
           <div className="form-stack">
-            <h2 className="card-heading">7. Review & Activate</h2>
+            <h2 className="card-heading">7. Review & Create</h2>
             <dl className="chat-details-grid">
-              <div><dt>Name</dt><dd>{name}</dd></div>
-              <div><dt>Model</dt><dd className="mono">{model || "Not selected"}</dd></div>
-              <div><dt>Tools</dt><dd className="mono">{selectedTools.length ? selectedTools.join(", ") : "None"}</dd></div>
-              <div><dt>Memory</dt><dd>{memoryPreset}</dd></div>
-              <div><dt>Context</dt><dd className="mono">{contextWindow.toLocaleString()} tok</dd></div>
-              <div><dt>Behavior</dt><dd>{behaviorPreset}</dd></div>
+              <div><dt>Name</dt><dd>{draft.name}</dd></div>
+              <div><dt>Model</dt><dd className="mono">{draft.model || "Not selected"}</dd></div>
+              <div><dt>Tools</dt><dd className="mono">{draft.tools.filter((t) => knownTools.has(t)).join(", ") || "None"}</dd></div>
+              <div><dt>Skills</dt><dd className="mono">{draft.skills.filter((s) => !missingSkills.includes(s)).join(", ") || "None"}</dd></div>
+              <div><dt>Memory</dt><dd>{MEMORY_PRESETS.find(([id]) => id === preset)?.[1] ?? "Custom"}</dd></div>
+              <div><dt>Context</dt><dd className="mono">{config.context.context_window.toLocaleString()} tokens</dd></div>
+              <div><dt>Limits</dt><dd>{config.loop.max_iterations} iterations, {config.loop.max_tool_calls} tool calls, {config.loop.timeout_sec} seconds</dd></div>
+              <div><dt>Tokens per run / day</dt><dd>{config.loop.max_tokens_per_run || "No limit"} / {config.loop.max_tokens_per_day || "No limit"}</dd></div>
+              <div><dt>Asks before tools</dt><dd>{config.loop.ask_before}</dd></div>
+              <div><dt>Restart</dt><dd>{draft.restart_policy ? RESTART_LABELS[draft.restart_policy] : "Default from Settings"}</dd></div>
             </dl>
             <div className="action-group">
               <button
@@ -553,7 +732,7 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
                 disabled={submitting}
                 onClick={() => void handleFinish(false)}
               >
-                Save Draft
+                Save Without Starting
               </button>
               <button
                 type="button"
@@ -561,7 +740,7 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
                 disabled={submitting}
                 onClick={() => void handleFinish(true)}
               >
-                {submitting ? "Creating…" : "Activate & Open Console"}
+                {submitting ? "Creating…" : "Create & Start"}
               </button>
             </div>
           </div>
@@ -572,27 +751,28 @@ export function AgentWizardPage({ onNavigate }: AgentWizardPageProps) {
             type="button"
             className="btn btn-secondary btn-compact"
             disabled={step <= 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
+            onClick={() => goTo(step - 1)}
           >
             Previous
           </button>
-          {step < 7 ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-compact"
-              onClick={() => {
-                if (step === 1 && name.trim().length < 2) {
-                  setNameError("Enter at least 2 characters.");
-                  return;
-                }
-                setStep((s) => Math.min(7, s + 1));
-              }}
-            >
+          {step < STEPS.length ? (
+            <button type="button" className="btn btn-primary btn-compact" onClick={() => goTo(step + 1)}>
               Next Step
             </button>
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTemplate)}
+        title={`Delete template ${deleteTemplate?.blueprint.name ?? ""}?`}
+        description="Agents made from it stay as they are."
+        confirmLabel="Delete Template"
+        destructive
+        busy={deleting}
+        onCancel={() => setDeleteTemplate(null)}
+        onConfirm={() => void handleDeleteTemplate()}
+      />
     </div>
   );
 }

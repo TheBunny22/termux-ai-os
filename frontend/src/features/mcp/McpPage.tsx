@@ -7,6 +7,7 @@ import {
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
+import { ToolSettingsList } from "../../components/tools/ToolSettingsList";
 import { FormField } from "../../components/ui/FormField";
 import { PlusIcon, ShieldIcon, TrashIcon } from "../../components/ui/Icons";
 import { Modal } from "../../components/ui/Modal";
@@ -27,11 +28,13 @@ export function McpPage() {
   const [transport, setTransport] = useState<"stdio" | "http">("stdio");
   const [endpoint, setEndpoint] = useState("python");
   const [argsText, setArgsText] = useState("");
+  const [envText, setEnvText] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("30");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [secretTarget, setSecretTarget] = useState<BackendMcpServer | null>(null);
+  const [secretKey, setSecretKey] = useState("");
   const [tokenInput, setTokenInput] = useState("");
   const [toolsTarget, setToolsTarget] = useState<BackendMcpServer | null>(null);
   const [syncedTools, setSyncedTools] = useState<BackendTool[] | null>(null);
@@ -93,8 +96,13 @@ export function McpPage() {
     if (!secretTarget || !tokenInput.trim()) return;
     setBusyId(secretTarget.id);
     try {
-      const status = await extensionsApi.setMcpSecret(secretTarget.id, tokenInput.trim());
-      notify(`Saved encrypted Bearer token (${status.hint ?? "configured"}).`);
+      const status = await extensionsApi.setMcpSecret(
+        secretTarget.id,
+        tokenInput.trim(),
+        secretTarget.transport === "stdio" ? secretKey : null,
+      );
+      reload();
+      notify(`Saved encrypted (${status.hint ?? "configured"}). Connect the server to use it.`);
       setTokenInput("");
       setSecretTarget(null);
     } catch (error) {
@@ -107,6 +115,7 @@ export function McpPage() {
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
     const errs: Record<string, string> = {};
+    const envKeys = envText.split(/[\s,]+/).filter(Boolean);
     if (name.trim().length < 2) errs.name = "Enter at least 2 characters.";
     if (transport === "stdio") {
       if (!ALLOWED_STDIO_COMMANDS.has(endpoint.trim())) {
@@ -114,6 +123,9 @@ export function McpPage() {
       }
       if (/[;&|`$]/.test(argsText)) {
         errs.args = "Shell metacharacters are not allowed in argv entries.";
+      }
+      if (envKeys.some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+        errs.env = "Enter names only, e.g. GITHUB_TOKEN. You set the values after adding the server.";
       }
     } else {
       try {
@@ -140,12 +152,16 @@ export function McpPage() {
           .split(/\s+/)
           .map((s) => s.trim())
           .filter(Boolean),
+        envKeys: transport === "stdio" ? envKeys : [],
         timeoutSec: parsedTimeout,
       });
-      setData((prev) => [...prev, created]);
+      // The list may be empty, and then there is no data to add to.
+      if (state.status === "success") setData((prev) => [...prev, created]);
+      else reload();
       setAddOpen(false);
       setName("");
       setArgsText("");
+      setEnvText("");
       notify(`Registered MCP server "${created.name}" in SQLite.`);
     } catch (error) {
       setErrors({ form: error instanceof Error ? error.message : "Failed to register server." });
@@ -157,7 +173,7 @@ export function McpPage() {
       <div className="trust-notice" role="note" style={{ minWidth: 0 }}>
         <ShieldIcon />
         <span style={{ minWidth: 0 }}>
-          MCP auth tokens are encrypted backend-side in memory (write-only, never returned).
+          Tokens and variable values are saved encrypted on the server and never shown again.
           Synced tools remain blocked until explicitly assigned to an agent.
         </span>
       </div>
@@ -212,7 +228,9 @@ export function McpPage() {
                           ? "ok"
                           : server.status === "error"
                             ? "error"
-                            : "muted"
+                            : server.status === "connecting"
+                              ? "warning"
+                              : "muted"
                       }
                     />
                   </div>
@@ -224,6 +242,14 @@ export function McpPage() {
                     </span>
                     <span>·</span>
                     <span>Timeout {server.timeout_sec}s</span>
+                    {server.env_keys.map((key) => (
+                      <span key={key} className="mono">
+                        · {key}: {server.secrets[key] ?? "not set"}
+                      </span>
+                    ))}
+                    {server.secrets.token ? (
+                      <span className="mono">· token: {server.secrets.token}</span>
+                    ) : null}
                   </div>
                   {server.last_error ? (
                     <p className="field-error" role="alert">
@@ -268,13 +294,16 @@ export function McpPage() {
                   >
                     Tools
                   </button>
-                  {server.transport === "http" ? (
+                  {server.transport === "http" || server.env_keys.length > 0 ? (
                     <button
                       type="button"
                       className="btn btn-secondary btn-compact"
-                      onClick={() => setSecretTarget(server)}
+                      onClick={() => {
+                        setSecretKey(server.env_keys[0] ?? "");
+                        setSecretTarget(server);
+                      }}
                     >
-                      Set Token
+                      {server.transport === "http" ? "Set Token" : "Set Values"}
                     </button>
                   ) : null}
                   <button
@@ -360,6 +389,22 @@ export function McpPage() {
               />
             </FormField>
           ) : null}
+          {transport === "stdio" ? (
+            <FormField
+              id="mcp-env"
+              label="Variable Names (optional)"
+              hint="For servers that need a key, e.g. GITHUB_TOKEN. You set the values after adding the server."
+              error={errors.env}
+            >
+              <input
+                id="mcp-env"
+                type="text"
+                className="input mono"
+                value={envText}
+                onChange={(e) => setEnvText(e.target.value)}
+              />
+            </FormField>
+          ) : null}
           <FormField id="mcp-timeout" label="Timeout (sec)" error={errors.timeoutSec}>
             <input
               id="mcp-timeout"
@@ -377,8 +422,8 @@ export function McpPage() {
 
       <Modal
         open={Boolean(secretTarget)}
-        title={`Bearer Token — ${secretTarget?.name ?? ""}`}
-        description="Write-only secret stored encrypted in backend memory; never displayed again."
+        title={`${secretTarget?.transport === "stdio" ? "Variable Value" : "Bearer Token"} — ${secretTarget?.name ?? ""}`}
+        description="Saved encrypted on the server and never shown again."
         onClose={() => {
           setSecretTarget(null);
           setTokenInput("");
@@ -401,13 +446,32 @@ export function McpPage() {
               className="btn btn-primary"
               disabled={!tokenInput.trim() || busyId === secretTarget?.id}
             >
-              Save Token
+              Save
             </button>
           </>
         }
       >
         <form id="mcp-secret-form" className="form-stack" onSubmit={handleSaveSecret}>
-          <FormField id="mcp-token" label="Bearer Token">
+          {secretTarget?.transport === "stdio" ? (
+            <FormField id="mcp-secret-key" label="Variable">
+              <select
+                id="mcp-secret-key"
+                className="input mono"
+                value={secretKey}
+                onChange={(e) => setSecretKey(e.target.value)}
+              >
+                {secretTarget.env_keys.map((key) => (
+                  <option key={key} value={key}>
+                    {key}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          ) : null}
+          <FormField
+            id="mcp-token"
+            label={secretTarget?.transport === "stdio" ? "Value" : "Bearer Token"}
+          >
             <input
               id="mcp-token"
               type="password"
@@ -415,7 +479,6 @@ export function McpPage() {
               autoComplete="off"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Paste MCP Bearer token"
             />
           </FormField>
         </form>
@@ -437,20 +500,12 @@ export function McpPage() {
         ) : syncedTools.length === 0 ? (
           <p className="text-muted-sm">No tools synced yet. Click Connect or Sync Tools.</p>
         ) : (
-          <ul className="grouped-list">
-            {syncedTools.map((tool) => (
-              <li key={tool.id} className="grouped-row">
-                <div className="row-main" style={{ minWidth: 0 }}>
-                  <span className="row-title mono" style={{ overflowWrap: "anywhere" }}>
-                    {tool.name}
-                  </span>
-                  <span className="row-sub" style={{ overflowWrap: "anywhere" }}>
-                    {tool.description}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <ToolSettingsList
+            tools={syncedTools}
+            onChanged={(tool) =>
+              setSyncedTools((prev) => prev?.map((t) => (t.id === tool.id ? tool : t)) ?? null)
+            }
+          />
         )}
       </Modal>
     </div>

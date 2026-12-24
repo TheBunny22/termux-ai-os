@@ -96,9 +96,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
             : await agentsApi.restart(agent.id);
       setData((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       notify(
-        updated.active_process?.pid
-          ? `${agent.name} ${action}ed (PID ${updated.active_process.pid}).`
-          : `${agent.name} ${action}ped.`,
+        `${agent.name} ${{ start: "started", stop: "stopped", restart: "restarted" }[action]}.`,
       );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Action failed.", "error");
@@ -191,7 +189,8 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
               {filtered.map((agent) => {
                 const badge = getAgentStateBadge(agent.lifecycle_state);
                 const isBusy = busyId === agent.id;
-                const isRunning = agent.lifecycle_state === "running";
+                const isStarted =
+                  agent.desired_state === "running" && agent.lifecycle_state !== "disabled";
                 return (
                   <li key={agent.id} className="agent-row">
                     <div className="agent-row-info">
@@ -225,7 +224,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                     </div>
 
                     <div className="action-group">
-                      {isRunning ? (
+                      {isStarted ? (
                         <>
                           <button
                             type="button"
@@ -279,7 +278,7 @@ export function AgentsPage({ onNavigate }: AgentsPageProps) {
                       <button
                         type="button"
                         className="icon-btn"
-                        disabled={isBusy || isRunning}
+                        disabled={isBusy || isStarted || agent.lifecycle_state === "running"}
                         onClick={() => setDeleteTarget(agent)}
                         aria-label={`Delete ${agent.name}`}
                       >

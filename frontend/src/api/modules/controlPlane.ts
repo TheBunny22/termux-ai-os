@@ -61,7 +61,7 @@ export interface BackendAgent {
   heartbeat_interval_sec: number;
   max_concurrent_runs: number;
   workspace_dir: string;
-  parameters: { temperature: number; max_tokens: number; max_tool_steps: number };
+  parameters: { temperature: number; max_tokens: number };
   last_error: string | null;
   active_process: BackendProcess | null;
   created_at: string;
@@ -113,6 +113,9 @@ export interface BackendMcpServer {
   transport: "stdio" | "http";
   endpoint: string;
   args: string[];
+  /** Names of the variables a stdio server gets. The values are in `secrets`, masked. */
+  env_keys: string[];
+  secrets: Record<string, string>;
   timeout_sec: number;
   enabled: boolean;
   status: "disconnected" | "connecting" | "connected" | "error";
@@ -150,7 +153,10 @@ export interface BackendTool {
   permission_scope: string;
   risk_level: "low" | "medium" | "high";
   enabled: boolean;
+  /** False while its plugin or MCP server is not loaded. */
+  available: boolean;
   timeout_sec: number;
+  max_output_bytes: number;
 }
 
 interface BackendLog {
@@ -225,9 +231,28 @@ export interface BackendBackupRestoreResult {
 interface BackendSettings {
   max_running_agents: number;
   log_retention_days: number;
-  metrics_interval_sec: number;
   default_restart_policy: RestartPolicy;
   session_idle_minutes: number;
+  daily_token_limit: number;
+  web_search_provider: RuntimeSettings["webSearchProvider"];
+  web_search_base_url: string;
+}
+
+const mapSettings = (s: BackendSettings): RuntimeSettings => ({
+  maxRunningAgents: s.max_running_agents,
+  logRetentionDays: s.log_retention_days,
+  defaultRestartPolicy: s.default_restart_policy,
+  sessionIdleMinutes: s.session_idle_minutes,
+  dailyTokenLimit: s.daily_token_limit,
+  webSearchProvider: s.web_search_provider,
+  webSearchBaseUrl: s.web_search_base_url,
+});
+
+export type SearchSecretName = "tavily" | "brave" | "github";
+
+export interface SearchSecret {
+  name: SearchSecretName;
+  hint: string | null;
 }
 
 interface BackendToken {
@@ -342,7 +367,6 @@ export const agentsApi = {
       parameters: {
         temperature: input.parameters.temperature,
         max_tokens: input.parameters.maxTokens,
-        max_tool_steps: input.parameters.maxToolSteps,
       },
     }),
   update: (id: string, input: AgentInput) =>
@@ -360,7 +384,6 @@ export const agentsApi = {
       parameters: {
         temperature: input.parameters.temperature,
         max_tokens: input.parameters.maxTokens,
-        max_tool_steps: input.parameters.maxToolSteps,
       },
     }),
   remove: (id: string) => apiDelete<void>(`/api/v1/agents/${id}`),
@@ -551,6 +574,7 @@ export const extensionsApi = {
       transport: input.transport,
       endpoint: input.endpoint,
       args: input.args,
+      env_keys: input.envKeys,
       timeout_sec: input.timeoutSec,
     }),
   deleteMcpServer: (id: string) => apiDelete<void>(`/api/v1/mcp/servers/${id}`),
@@ -560,11 +584,18 @@ export const extensionsApi = {
     apiPost<BackendMcpServer>(`/api/v1/mcp/servers/${id}/disconnect`),
   syncMcpTools: (id: string) =>
     apiPost<BackendMcpSyncResult>(`/api/v1/mcp/servers/${id}/sync-tools`),
-  setMcpSecret: (id: string, token: string) =>
-    apiPut<BackendMcpSecretStatus>(`/api/v1/mcp/servers/${id}/secret`, { token }),
+  setMcpSecret: (id: string, token: string, envKey: string | null) =>
+    apiPut<BackendMcpSecretStatus>(`/api/v1/mcp/servers/${id}/secret`, {
+      token,
+      env_key: envKey,
+    }),
   deleteMcpSecret: (id: string) => apiDelete<void>(`/api/v1/mcp/servers/${id}/secret`),
   listMcpTools: (id: string) => apiGet<BackendTool[]>(`/api/v1/mcp/servers/${id}/tools`),
   listTools: () => apiGet<BackendTool[]>("/api/v1/tools"),
+  updateTool: (
+    id: string,
+    change: Partial<Pick<BackendTool, "enabled" | "timeout_sec">>,
+  ) => apiPatch<BackendTool>(`/api/v1/tools/${id}`, change),
   listToolHistory: (agentId?: string) =>
     apiGet<BackendLog[]>(
       agentId
@@ -620,34 +651,24 @@ export const systemApi = {
       createdAt: r.created_at,
     }));
   },
-  getSettings: async (): Promise<RuntimeSettings> => {
-    const s = await apiGet<BackendSettings>("/api/v1/settings");
-    return {
-      maxRunningAgents: s.max_running_agents,
-      logRetentionDays: s.log_retention_days,
-      metricsIntervalSec: s.metrics_interval_sec,
-      defaultRestartPolicy: s.default_restart_policy,
-      sessionIdleMinutes: s.session_idle_minutes,
-      allowNonLoopbackWarningAck: false,
-    };
-  },
-  updateSettings: async (next: RuntimeSettings): Promise<RuntimeSettings> => {
-    const s = await apiPatch<BackendSettings>("/api/v1/settings", {
-      max_running_agents: next.maxRunningAgents,
-      log_retention_days: next.logRetentionDays,
-      metrics_interval_sec: next.metricsIntervalSec,
-      default_restart_policy: next.defaultRestartPolicy,
-      session_idle_minutes: next.sessionIdleMinutes,
-    });
-    return {
-      maxRunningAgents: s.max_running_agents,
-      logRetentionDays: s.log_retention_days,
-      metricsIntervalSec: s.metrics_interval_sec,
-      defaultRestartPolicy: s.default_restart_policy,
-      sessionIdleMinutes: s.session_idle_minutes,
-      allowNonLoopbackWarningAck: false,
-    };
-  },
+  getSettings: async () => mapSettings(await apiGet<BackendSettings>("/api/v1/settings")),
+  updateSettings: async (next: RuntimeSettings) =>
+    mapSettings(
+      await apiPatch<BackendSettings>("/api/v1/settings", {
+        max_running_agents: next.maxRunningAgents,
+        log_retention_days: next.logRetentionDays,
+        default_restart_policy: next.defaultRestartPolicy,
+        session_idle_minutes: next.sessionIdleMinutes,
+        daily_token_limit: next.dailyTokenLimit,
+        web_search_provider: next.webSearchProvider,
+        web_search_base_url: next.webSearchBaseUrl,
+      }),
+    ),
+  listSearchSecrets: () => apiGet<SearchSecret[]>("/api/v1/settings/secrets"),
+  saveSearchSecret: (name: SearchSecretName, value: string) =>
+    apiPut<SearchSecret>(`/api/v1/settings/secrets/${name}`, { value }),
+  deleteSearchSecret: (name: SearchSecretName) =>
+    apiDelete<void>(`/api/v1/settings/secrets/${name}`),
   listBackups: async (): Promise<BackupRecord[]> => {
     const rows = await apiGet<
       Array<{

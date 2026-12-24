@@ -31,7 +31,6 @@ const sampleProfile = {
     context: {
       context_window: 32000,
       max_output_tokens: 2048,
-      system_reserve: 2000,
       tool_reserve: 2500,
       memory_reserve: 3500,
       history_budget: 10000,
@@ -48,6 +47,9 @@ const sampleProfile = {
       no_progress_threshold: 2,
       timeout_sec: 180,
       parallel_tools: false,
+      ask_before: "never",
+      max_tokens_per_run: 0,
+      max_tokens_per_day: 0,
     },
     planning: { enabled: true, max_steps: 7 },
   },

@@ -8,6 +8,7 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import type { PluginRecord } from "../../types/domain";
+import { ToolsSection } from "./ToolsSection";
 
 export function PluginsPage() {
   const loader = useCallback(() => extensionsApi.listPlugins(), []);
@@ -195,6 +196,8 @@ export function PluginsPage() {
           </ul>
         </div>
       ) : null}
+
+      <ToolsSection />
     </div>
   );
 }

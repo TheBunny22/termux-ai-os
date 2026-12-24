@@ -118,6 +118,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
   const [showRunsPanel, setShowRunsPanel] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [executionState, setExecutionState] = useState<ExecutionState | null>(null);
+  const [starting, setStarting] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -835,6 +836,22 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
 
   const activeAgent = agentsRes.state.data.find((a) => a.id === selectedAgentId);
   const missingProvider = activeAgent ? !activeAgent.provider_id : false;
+  const isDisabled = activeAgent?.lifecycle_state === "disabled";
+  const notStarted = activeAgent ? isDisabled || activeAgent.desired_state !== "running" : false;
+
+  const handleStartAgent = async () => {
+    if (!activeAgent) return;
+    setStarting(true);
+    try {
+      if (isDisabled) await agentsApi.enable(activeAgent.id);
+      const updated = await agentsApi.start(activeAgent.id);
+      agentsRes.setData((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not start the agent.", "error");
+    } finally {
+      setStarting(false);
+    }
+  };
   const canRetryActive =
     activeRun !== null && TERMINAL_STATUSES.has(activeRun.status) && !isRunning && !submitting;
   const lastAssistantId = [...filteredMessages].reverse().find((m) => m.role === "assistant")?.id;
@@ -915,6 +932,23 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
         </div>
       ) : null}
 
+      {notStarted ? (
+        <div className="chat-banner chat-banner-warn" role="status">
+          <AlertCircleIcon />
+          <span>
+            This agent is {isDisabled ? "disabled" : "stopped"}. It answers after you start it.
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-compact"
+            disabled={starting}
+            onClick={() => void handleStartAgent()}
+          >
+            {starting ? "Starting…" : isDisabled ? "Enable & Start" : "Start Agent"}
+          </button>
+        </div>
+      ) : null}
+
       {wsStatus === "reconnecting" || wsStatus === "disconnected" ? (
         <div className="chat-banner chat-banner-muted" role="status">
           <AlertCircleIcon />
@@ -959,7 +993,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
                       ? "Try another keyword or clear your search filter."
                       : "Ask a question, request live research, or draft code. Responses stream in real time."}
                   </p>
-                  {!searchQuery && !missingProvider ? (
+                  {!searchQuery && !missingProvider && !notStarted ? (
                     <div className="chat-starters">
                       {PROMPT_STARTERS.map((starter) => (
                         <button
@@ -1034,7 +1068,6 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
                       errorCode={runErrorCode}
                       errorMessage={runError}
                       runId={activeRun?.id ?? null}
-                      maxToolSteps={activeAgent?.parameters.max_tool_steps ?? null}
                       canRetry={canRetryActive}
                       retrying={submitting}
                       onRetry={() => void handleRetry(activeRun)}
@@ -1067,11 +1100,13 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
             onCancel={() => void handleCancel()}
             isRunning={Boolean(isRunning)}
             submitting={submitting}
-            disabled={missingProvider}
+            disabled={missingProvider || notStarted}
             placeholder={
               missingProvider
                 ? "Assign a provider to this agent first…"
-                : `Message ${activeAgent?.name ?? "agent"}…`
+                : notStarted
+                  ? "Start this agent first…"
+                  : `Message ${activeAgent?.name ?? "agent"}…`
             }
             error={promptError}
             focusRef={composerRef}
