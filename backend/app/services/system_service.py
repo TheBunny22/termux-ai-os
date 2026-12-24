@@ -41,6 +41,7 @@ from app.schemas.system import (
 )
 from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
+from app.services.agent_access import can_use_system_agent
 from app.services.principal import Principal
 
 
@@ -159,7 +160,7 @@ class SystemService:
             SELECT
                 COUNT(*) AS total,
                 SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled_cnt
-            FROM registered_tools;
+            FROM registered_tools WHERE permission_scope NOT LIKE 'system:%';
             """
         )
 
@@ -363,6 +364,7 @@ class SystemService:
             query=query,
             before_id=before_id,
             limit=limit,
+            include_system_agent=can_use_system_agent(principal),
         )
         return [_log_from_row(r) for r in rows]
 

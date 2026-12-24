@@ -19,7 +19,7 @@ from app.domain.enums import (
     RestartPolicy,
     UserRole,
 )
-from app.domain.errors import conflict, not_found
+from app.domain.errors import conflict, not_found, policy_denied
 from app.runtime.supervisor import ProcessSupervisor
 from app.schemas.agents import (
     AgentCreateRequest,
@@ -33,7 +33,15 @@ from app.schemas.agents import (
 from app.schemas.system import SystemSettingsResponse
 from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
+from app.services.agent_access import (
+    SYSTEM_TOOL_NAMES,
+    can_use_system_agent,
+    require_agent,
+    require_editable_agent,
+)
 from app.services.principal import Principal
+
+_MAX_AGENTS = 200
 
 
 def _process_from_row(row: sqlite3.Row) -> AgentProcessResponse:
@@ -136,10 +144,27 @@ class AgentService:
 
     def get_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.VIEWER)
-        row = self._repo.get_agent(agent_id)
-        if not row:
-            raise not_found("Agent not found.")
-        return self._hydrate(row)
+        return self._hydrate(require_agent(self._repo, principal, agent_id))
+
+    def list_all(self, principal: Principal) -> list[AgentResponse]:
+        return self.list_agents(principal, limit=_MAX_AGENTS)
+
+    def find_agent(self, principal: Principal, wanted: str) -> AgentResponse:
+        """By ID or slug, else by a name that only one agent has. Never the system agent."""
+        wanted = wanted.strip().lower()
+        agents = self.list_all(principal)
+        found = [a for a in agents if wanted in (a.id, a.slug)] or [
+            a for a in agents if a.name.lower() == wanted
+        ]
+        if not found:
+            raise not_found("No agent with that name or ID. Call system.agents to see all.")
+        if len(found) > 1:
+            raise conflict(f"{len(found)} agents have this name. Use the ID instead.")
+        return found[0]
+
+    def can_watch(self, principal: Principal, channel: str) -> bool:
+        """Live events of the system agent are only for administrators."""
+        return can_use_system_agent(principal) or not self._repo.is_system_channel(channel)
 
     def create_agent(self, principal: Principal, payload: AgentCreateRequest) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
@@ -197,9 +222,7 @@ class AgentService:
         payload: AgentUpdateRequest,
     ) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        existing = self._repo.get_agent(agent_id)
-        if not existing:
-            raise not_found("Agent not found.")
+        existing = require_editable_agent(self._repo, principal, agent_id)
 
         new_slug = payload.slug if payload.slug is not None else str(existing["slug"])
         if new_slug != str(existing["slug"]) and self._repo.get_by_slug(new_slug):
@@ -271,9 +294,7 @@ class AgentService:
 
     def delete_agent(self, principal: Principal, agent_id: str) -> None:
         require_role(principal.role, UserRole.ADMIN)
-        existing = self._repo.get_agent(agent_id)
-        if not existing:
-            raise not_found("Agent not found.")
+        existing = require_editable_agent(self._repo, principal, agent_id)
         if str(existing["lifecycle_state"]) in (
             AgentLifecycleState.STARTING.value,
             AgentLifecycleState.RUNNING.value,
@@ -294,6 +315,7 @@ class AgentService:
 
     async def start_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        require_editable_agent(self._repo, principal, agent_id)
         await self._supervisor.start_agent(agent_id)
         self._system.append_audit(
             actor_type=principal.audit_actor_type,
@@ -309,6 +331,7 @@ class AgentService:
 
     async def stop_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        require_editable_agent(self._repo, principal, agent_id)
         await self._supervisor.stop_agent(agent_id, stop_reason="user_stop")
         await self._cancel_runs(agent_id)
         self._system.append_audit(
@@ -325,6 +348,7 @@ class AgentService:
 
     async def restart_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        require_editable_agent(self._repo, principal, agent_id)
         await self._cancel_runs(agent_id)
         await self._supervisor.restart_agent(agent_id)
         self._system.append_audit(
@@ -341,8 +365,7 @@ class AgentService:
 
     async def disable_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.ADMIN)
-        if not self._repo.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_editable_agent(self._repo, principal, agent_id)
         await self._supervisor.stop_agent(agent_id, stop_reason="disabled")
         row = self._repo.set_states(
             agent_id,
@@ -366,8 +389,7 @@ class AgentService:
 
     def enable_agent(self, principal: Principal, agent_id: str) -> AgentResponse:
         require_role(principal.role, UserRole.ADMIN)
-        if not self._repo.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_editable_agent(self._repo, principal, agent_id)
         row = self._repo.set_states(
             agent_id,
             AgentLifecycleState.STOPPED.value,
@@ -393,8 +415,7 @@ class AgentService:
         agent_id: str,
     ) -> list[AgentPermissionResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        if not self._repo.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_agent(self._repo, principal, agent_id)
         return [_permission_from_row(r) for r in self._repo.list_permissions(agent_id)]
 
     def replace_permissions(
@@ -404,8 +425,10 @@ class AgentService:
         items: list[AgentPermissionInput],
     ) -> list[AgentPermissionResponse]:
         require_role(principal.role, UserRole.ADMIN)
-        if not self._repo.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_editable_agent(self._repo, principal, agent_id)
+        reserved = SYSTEM_TOOL_NAMES.intersection(i.resource_id.strip() for i in items)
+        if reserved:
+            raise policy_denied(f"Reserved for the system agent: {', '.join(sorted(reserved))}.")
         rows = self._repo.replace_permissions(
             agent_id,
             [(i.scope_type.value, i.resource_id.strip(), i.action.value, i.allowed) for i in items],
@@ -428,6 +451,5 @@ class AgentService:
         agent_id: str,
     ) -> list[AgentProcessResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        if not self._repo.get_agent(agent_id):
-            raise not_found("Agent not found.")
+        require_agent(self._repo, principal, agent_id)
         return [_process_from_row(row) for row in self._repo.list_processes(agent_id)]

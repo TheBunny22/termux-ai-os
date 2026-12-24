@@ -15,6 +15,7 @@ from app.domain.enums import UserRole
 from app.domain.errors import AppError, conflict, not_found
 from app.schemas.schedules import ScheduleRequest, ScheduleResponse
 from app.security.rbac import require_role
+from app.services.agent_access import require_agent, require_editable_agent
 from app.services.principal import Principal
 from app.services.run_service import RunService
 
@@ -57,14 +58,14 @@ class ScheduleService:
 
     def list_schedules(self, principal: Principal, agent_id: str) -> list[ScheduleResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        require_agent(self._agents, principal, agent_id)
         return [_from_row(row) for row in self._repo.list_for_agent(agent_id)]
 
     def create(
         self, principal: Principal, agent_id: str, payload: ScheduleRequest
     ) -> ScheduleResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        require_editable_agent(self._agents, principal, agent_id)
         if len(self._repo.list_for_agent(agent_id)) >= _MAX_PER_AGENT:
             raise conflict(f"An agent can have up to {_MAX_PER_AGENT} schedules.")
         return self._save(principal, agent_id, str(uuid.uuid4()), payload, "schedule.created")
@@ -156,10 +157,6 @@ class ScheduleService:
         return started
 
     # ── Helpers ─────────────────────────────────────────────────────────
-    def _require_agent(self, agent_id: str) -> None:
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
-
     def _audit(self, principal: Principal, action: str, schedule_id: str, agent_id: str) -> None:
         self._system.append_audit(
             actor_type=principal.audit_actor_type,

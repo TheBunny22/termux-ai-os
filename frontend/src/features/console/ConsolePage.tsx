@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { agentCoreApi, type ExecutionState } from "../../api/modules/agentCore";
 import {
@@ -50,6 +51,12 @@ const AUTO_READ_STORAGE_KEY = "termux-ai-os:tts-autoread";
 interface ConsolePageProps {
   initialAgentId?: string;
   onSelectAgent?: (agentId: string) => void;
+  /** Chat with only this agent, without a list to choose from. */
+  fixedAgent?: BackendAgent;
+  toolbarTitle?: ReactNode;
+  notice?: ReactNode;
+  starters?: readonly string[];
+  welcome?: string;
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "timed_out"]);
@@ -86,14 +93,27 @@ function mapRunLogToActivity(log: BackendRunLog): ActivityEntry {
   };
 }
 
-export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps) {
-  const agentsLoader = useCallback(() => agentsApi.list(), []);
+export function ConsolePage({
+  initialAgentId,
+  onSelectAgent,
+  fixedAgent,
+  toolbarTitle,
+  notice,
+  starters = PROMPT_STARTERS,
+  welcome = "Ask a question, request live research, or draft code. Responses stream in real time.",
+}: ConsolePageProps) {
+  const agentsLoader = useCallback(
+    () => (fixedAgent ? Promise.resolve([fixedAgent]) : agentsApi.list()),
+    [fixedAgent],
+  );
   const isEmpty = useCallback((list: BackendAgent[]) => list.length === 0, []);
   const agentsRes = useAsyncResource(agentsLoader, isEmpty);
   const wsStatus = useWebSocketStatus();
   const { notify } = useToast();
 
-  const [selectedAgentId, setSelectedAgentId] = useState<string>(initialAgentId ?? "");
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(
+    initialAgentId ?? fixedAgent?.id ?? "",
+  );
   const [chats, setChats] = useState<BackendConversation[]>([]);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [creatingChat, setCreatingChat] = useState(false);
@@ -257,6 +277,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       if (isStale()) return;
 
       setMessages(msgs);
+      // The saved messages include the tool steps that were shown live.
+      setToolEvents([]);
       setRuns(runList);
 
       const pendingRunId = pendingAutoReadRunIdRef.current;
@@ -852,6 +874,7 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       style={keyboardOffset > 0 ? { paddingBottom: `${keyboardOffset}px` } : undefined}
     >
       <ConsoleToolbar
+        title={toolbarTitle}
         agents={agentsRes.state.data}
         selectedAgentId={selectedAgentId}
         onSelectAgent={(nextId) => {
@@ -914,6 +937,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
           errorMessage={runError}
         />
       ) : null}
+
+      {notice}
 
       {missingProvider ? (
         <div className="chat-banner chat-banner-warn" role="status">
@@ -981,11 +1006,11 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
                   <p>
                     {searchQuery
                       ? "Try another keyword or clear your search filter."
-                      : "Ask a question, request live research, or draft code. Responses stream in real time."}
+                      : welcome}
                   </p>
                   {!searchQuery && !missingProvider && !notStarted ? (
                     <div className="chat-starters">
-                      {PROMPT_STARTERS.map((starter) => (
+                      {starters.map((starter) => (
                         <button
                           key={starter}
                           type="button"

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from app.db.repositories.agents import AgentRepository
 from app.db.repositories.system import SystemRepository
 from app.domain.enums import ToolRiskLevel, UserRole
 from app.domain.errors import not_found
@@ -15,6 +16,7 @@ from app.events.bus import EventBus
 from app.schemas.runs import ApprovalResponse
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping
+from app.services.agent_access import can_use_system_agent
 from app.services.principal import Principal
 
 APPROVAL_WAIT_SEC = 600.0
@@ -41,8 +43,11 @@ class _Pending:
 class ApprovalService:
     """Kept in memory: a waiting run does not survive a restart, so neither does its question."""
 
-    def __init__(self, system_repo: SystemRepository, event_bus: EventBus) -> None:
+    def __init__(
+        self, system_repo: SystemRepository, event_bus: EventBus, agent_repo: AgentRepository
+    ) -> None:
         self._system = system_repo
+        self._agents = agent_repo
         self._bus = event_bus
         self._pending: dict[str, _Pending] = {}
 
@@ -91,12 +96,17 @@ class ApprovalService:
 
     def list_pending(self, principal: Principal) -> list[ApprovalResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        return [pending.request for pending in self._pending.values()]
+        return [p.request for p in self._pending.values() if self._visible(principal, p)]
+
+    def _visible(self, principal: Principal, pending: _Pending) -> bool:
+        return can_use_system_agent(principal) or not self._agents.is_system_channel(
+            f"agent:{pending.request.agent_id}"
+        )
 
     def decide(self, principal: Principal, approval_id: str, approve: bool) -> ApprovalResponse:
         require_role(principal.role, UserRole.OPERATOR)
         pending = self._pending.get(approval_id)
-        if pending is None or pending.answer.done():
+        if pending is None or pending.answer.done() or not self._visible(principal, pending):
             raise not_found("This request was already answered or has ended.")
         self._audit(
             principal.audit_actor_type,

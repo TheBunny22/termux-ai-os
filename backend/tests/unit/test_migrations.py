@@ -23,6 +23,8 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "0006_memory_vectors",
         "0007_stored_secrets",
         "0008_templates_schedules",
+        "0009_system_agent",
+        "0010_system_actions",
     ]
 
     second_run = apply_migrations(db)
@@ -56,6 +58,7 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "metrics_snapshots",
         "skills",
         "agent_skills",
+        "system_actions",
     }
     assert expected.issubset(tables)
 

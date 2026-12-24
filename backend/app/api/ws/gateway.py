@@ -13,6 +13,7 @@ from app.api.dependencies import SESSION_COOKIE_NAME
 from app.api.ws.registry import WsConnectionRegistry
 from app.domain.enums import UserRole
 from app.events.bus import EventBus
+from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
 from app.services.principal import Principal
 
@@ -82,6 +83,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         return
 
     event_bus: EventBus = websocket.app.state.event_bus
+    agent_service: AgentService = websocket.app.state.agent_service
     sub = event_bus.create_subscription()
     await websocket.accept()
     ws_registry.register(
@@ -147,7 +149,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         continue
                     if len(sub.channels) + len(accepted) >= _MAX_SUBSCRIPTIONS:
                         denied.append(ch)
-                    elif _is_channel_allowed(ch, principal.role):
+                    elif _is_channel_allowed(ch, principal.role) and agent_service.can_watch(
+                        principal, ch
+                    ):
                         accepted.append(ch)
                     else:
                         denied.append(ch)

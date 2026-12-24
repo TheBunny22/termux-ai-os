@@ -30,6 +30,7 @@ from app.schemas.blueprints import (
     AgentTemplateResponse,
 )
 from app.security.rbac import require_role
+from app.services.agent_access import SYSTEM_TOOL_NAMES, require_editable_agent
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.principal import Principal
@@ -205,6 +206,7 @@ class BlueprintService:
 
     # ── Export and import ───────────────────────────────────────────────
     def export_agent(self, principal: Principal, agent_id: str) -> AgentBlueprint:
+        require_editable_agent(self._agent_repo, principal, agent_id)
         agent = self._agents.get_agent(principal, agent_id)
         provider = self._providers.get_provider(agent.provider_id) if agent.provider_id else None
         return AgentBlueprint(
@@ -248,7 +250,7 @@ class BlueprintService:
                 provider_id = str(row["id"])
         if not blueprint.model.strip():
             raise validation_error("Choose a model for the agent.")
-        grants = self._grants(blueprint.tools, warnings)
+        grants = self.grants(blueprint.tools, warnings)
         skills = self._available_skills(blueprint.skills, warnings)
 
         agent = self._agents.create_agent(
@@ -284,7 +286,7 @@ class BlueprintService:
             agent=self._agents.get_agent(principal, agent.id), warnings=warnings
         )
 
-    def _grants(self, names: list[str], warnings: list[str]) -> list[AgentPermissionInput]:
+    def grants(self, names: list[str], warnings: list[str]) -> list[AgentPermissionInput]:
         """Tool grants, plus the plugin or MCP server each tool belongs to."""
         known = {str(row["name"]): row for row in self._ext.list_tools()}
         wanted: dict[tuple[PermissionScopeType, str], None] = {}
@@ -292,7 +294,7 @@ class BlueprintService:
             row = known.get(name)
             if name == SKILL_TOOL_NAME:
                 continue
-            if row is None:
+            if row is None or name in SYSTEM_TOOL_NAMES:
                 warnings.append(f"Tool '{name}' is not installed here.")
                 continue
             wanted[(PermissionScopeType.TOOL, name)] = None
@@ -307,6 +309,10 @@ class BlueprintService:
             AgentPermissionInput(scope_type=scope, resource_id=resource, allowed=True)
             for scope, resource in wanted
         ]
+
+    def missing_skills(self, names: list[str]) -> list[str]:
+        available = self._available_skills(names, [])
+        return [name for name in names if name not in available]
 
     def _available_skills(self, names: list[str], warnings: list[str]) -> list[str]:
         available: list[str] = []

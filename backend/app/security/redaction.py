@@ -30,15 +30,15 @@ def redact_text(value: str, extra_secrets: tuple[str, ...] = ()) -> str:
     return sanitized
 
 
-def _redact_value(val: object) -> object:
+def redact_value(val: object) -> object:
     if isinstance(val, str):
         return redact_text(val)
     if isinstance(val, dict):
         return redact_mapping(val)
     if isinstance(val, list):
-        return [_redact_value(item) for item in val]
+        return [redact_value(item) for item in val]
     if isinstance(val, tuple):
-        return [_redact_value(item) for item in val]
+        return [redact_value(item) for item in val]
     return val
 
 
@@ -50,5 +50,5 @@ def redact_mapping(data: dict[str, object]) -> dict[str, object]:
         if key.lower() in sensitive_keys:
             result[key] = "[REDACTED]"
         else:
-            result[key] = _redact_value(val)
+            result[key] = redact_value(val)
     return result

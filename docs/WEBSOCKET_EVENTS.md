@@ -35,6 +35,8 @@
 
 ## 2. Run Event Types (`agent:<agent_id>` and `run:<run_id>`)
 
+The channels of the system agent and its runs are only for signed-in administrators. Others see them in `denied`.
+
 | Event Type | Persisted to `event_logs`? | Payload Highlights |
 |---|---|---|
 | `run.queued` | Yes (`info`) | `status="queued"`, `stage="queued"`, `model` |

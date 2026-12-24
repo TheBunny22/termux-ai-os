@@ -18,6 +18,7 @@ from app.providers.base import ChatMessage
 from app.schemas.conversations import ConversationResponse, ConversationUpdateRequest
 from app.security.rbac import require_role
 from app.security.redaction import redact_text
+from app.services.agent_access import require_agent
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
 
@@ -100,13 +101,13 @@ class ConversationService:
 
     def list_conversations(self, principal: Principal, agent_id: str) -> list[ConversationResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        require_agent(self._agents, principal, agent_id)
         return [_to_response(r) for r in self._repo.list_recent(agent_id)]
 
     def create_conversation(self, principal: Principal, agent_id: str) -> ConversationResponse:
         """Start a new chat. An unused one is returned instead of adding another."""
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        require_agent(self._agents, principal, agent_id)
         latest = self._repo.latest_user_chat(agent_id)
         if latest is not None and self._repo.is_empty(str(latest["id"])):
             return _to_response(latest)
@@ -122,6 +123,7 @@ class ConversationService:
         payload: ConversationUpdateRequest,
     ) -> ConversationResponse:
         require_role(principal.role, UserRole.OPERATOR)
+        require_agent(self._agents, principal, agent_id)
         self.require_conversation(agent_id, conversation_id)
         self._repo.rename(conversation_id, redact_text(payload.title))
         self._audit(principal, "conversation.renamed", conversation_id)
@@ -132,6 +134,7 @@ class ConversationService:
     ) -> None:
         """Permanently delete a chat, its messages, and its runs. Saved memories stay."""
         require_role(principal.role, UserRole.OPERATOR)
+        require_agent(self._agents, principal, agent_id)
         self.require_conversation(agent_id, conversation_id)
         if not self._repo.delete_idle(conversation_id):
             raise conflict("Stop the active run in this chat before deleting it.")

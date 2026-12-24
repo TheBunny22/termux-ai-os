@@ -40,6 +40,7 @@ from app.domain.enums import UserRole
 from app.domain.errors import AppError, conflict, not_found
 from app.security.rbac import require_role
 from app.security.redaction import redact_mapping
+from app.services.agent_access import require_agent
 from app.services.memory_embedder import MemoryEmbedder
 from app.services.principal import Principal
 
@@ -119,9 +120,8 @@ class AgentCoreService:
         self._agents = agent_repo
         self._system = system_repo
 
-    def _require_agent(self, agent_id: str) -> None:
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
+    def _require_agent(self, principal: Principal, agent_id: str) -> None:
+        require_agent(self._agents, principal, agent_id)
 
     # ── Execution Profiles ──────────────────────────────────────────────
     def list_profiles(self, principal: Principal) -> list[ExecutionProfileResponse]:
@@ -175,7 +175,7 @@ class AgentCoreService:
 
     def get_intelligence(self, principal: Principal, agent_id: str) -> AgentIntelligenceResponse:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         row = self._repo.get_intelligence_config(agent_id)
         return AgentIntelligenceResponse(
             agent_id=agent_id,
@@ -191,7 +191,7 @@ class AgentCoreService:
         payload: AgentIntelligenceUpdateRequest,
     ) -> AgentIntelligenceResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
 
         resolved_config = payload.config
         if payload.profile_id:
@@ -291,7 +291,7 @@ class AgentCoreService:
         self, principal: Principal, agent_id: str, payload: MemoryCreateRequest
     ) -> MemoryEntryResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         entry = self.store_memory_internal(
             agent_id=agent_id,
             memory_type=payload.memory_type,
@@ -309,6 +309,14 @@ class AgentCoreService:
             raise AppError("MEMORY_EMPTY", "Memory content is empty after sanitization.", 400)
         return entry
 
+    def get_memory(
+        self, principal: Principal, agent_id: str, memory_id: str
+    ) -> MemoryEntryResponse | None:
+        require_role(principal.role, UserRole.VIEWER)
+        self._require_agent(principal, agent_id)
+        row = self._repo.get_memory(agent_id, memory_id)
+        return _memory_from_row(row) if row else None
+
     def list_memories(
         self,
         principal: Principal,
@@ -318,7 +326,7 @@ class AgentCoreService:
         limit: int = 100,
     ) -> list[MemoryEntryResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         self._repo.prune_expired_memories(agent_id)
         types = [memory_type] if memory_type else None
         rows = self._repo.list_memories(agent_id, memory_types=types, limit=min(200, max(1, limit)))
@@ -424,7 +432,7 @@ class AgentCoreService:
         self, principal: Principal, agent_id: str, payload: MemorySearchRequest
     ) -> list[MemoryEntryResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         return await self.recall_memories(
             agent_id=agent_id,
             query=payload.query,
@@ -441,7 +449,7 @@ class AgentCoreService:
         payload: MemoryUpdateRequest,
     ) -> MemoryEntryResponse:
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         sanitized_content = (
             sanitize_memory_content(payload.content) if payload.content is not None else None
         )
@@ -462,7 +470,7 @@ class AgentCoreService:
 
     def delete_memory(self, principal: Principal, agent_id: str, memory_id: str) -> None:
         require_role(principal.role, UserRole.OPERATOR)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         if not self._repo.delete_memory(agent_id, memory_id):
             raise not_found("Memory entry not found.")
 
@@ -470,13 +478,13 @@ class AgentCoreService:
         self, principal: Principal, agent_id: str, *, memory_type: str | None = None
     ) -> dict[str, int]:
         require_role(principal.role, UserRole.ADMIN)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         removed = self._repo.clear_memories(agent_id, memory_type=memory_type)
         return {"deleted": removed}
 
     def summarize_memories(self, principal: Principal, agent_id: str) -> MemorySummaryResponse:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         entries = self.list_memories(principal, agent_id, limit=200)
         by_type: dict[str, int] = {}
         for item in entries:
@@ -539,7 +547,7 @@ class AgentCoreService:
         self, principal: Principal, agent_id: str, run_id: str
     ) -> ExecutionStateResponse:
         require_role(principal.role, UserRole.VIEWER)
-        self._require_agent(agent_id)
+        self._require_agent(principal, agent_id)
         row = self._repo.get_execution_state(agent_id, run_id)
         if not row:
             raise not_found("Execution state not found for this run.")

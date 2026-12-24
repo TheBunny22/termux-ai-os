@@ -14,6 +14,7 @@ from app.domain.errors import AppError, not_found, validation_error
 from app.schemas.schedules import AgentFileResponse
 from app.security.path_guard import resolve_within_root
 from app.security.rbac import require_role
+from app.services.agent_access import require_agent
 from app.services.principal import Principal
 from app.tools.builtins.workspace import MAX_FILE_BYTES
 
@@ -28,9 +29,8 @@ class AgentFileService:
         self._agents = agent_repo
         self._system = system_repo
 
-    def _workspace(self, agent_id: str) -> Path:
-        if not self._agents.get_agent(agent_id):
-            raise not_found("Agent not found.")
+    def _workspace(self, principal: Principal, agent_id: str) -> Path:
+        require_agent(self._agents, principal, agent_id)
         root = resolve_within_root(self._settings.workspaces_dir, agent_id)
         if root is None:
             raise not_found("Agent not found.")
@@ -44,7 +44,7 @@ class AgentFileService:
 
     def list_files(self, principal: Principal, agent_id: str) -> list[AgentFileResponse]:
         require_role(principal.role, UserRole.VIEWER)
-        root = self._workspace(agent_id)
+        root = self._workspace(principal, agent_id)
         found: list[AgentFileResponse] = []
         for path in sorted(root.rglob("*")) if root.is_dir() else []:
             if path.is_symlink() or not path.is_file():
@@ -66,7 +66,7 @@ class AgentFileService:
 
     def path_for_download(self, principal: Principal, agent_id: str, path: str) -> Path:
         require_role(principal.role, UserRole.VIEWER)
-        target = self._file(self._workspace(agent_id), path)
+        target = self._file(self._workspace(principal, agent_id), path)
         if not target.is_file():
             raise not_found("File not found.")
         return target
@@ -76,7 +76,7 @@ class AgentFileService:
     ) -> AgentFileResponse:
         """Store an upload. The limit is what the agent's own tools can read."""
         require_role(principal.role, UserRole.OPERATOR)
-        root = self._workspace(agent_id)
+        root = self._workspace(principal, agent_id)
         target = self._file(root, path)
         content = bytearray()
         async for chunk in body:
@@ -100,7 +100,7 @@ class AgentFileService:
 
     def delete(self, principal: Principal, agent_id: str, path: str) -> None:
         require_role(principal.role, UserRole.OPERATOR)
-        target = self._file(self._workspace(agent_id), path)
+        target = self._file(self._workspace(principal, agent_id), path)
         if not target.is_file():
             raise not_found("File not found.")
         target.unlink()

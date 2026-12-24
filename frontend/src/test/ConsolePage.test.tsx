@@ -461,6 +461,48 @@ describe("ConsolePage states, composer, and controls", () => {
     expect(screen.getByText(/arXiv Paper/)).toBeInTheDocument();
   });
 
+  it("shows each tool step once after the saved messages load", async () => {
+    let saved: object[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      return Promise.resolve(jsonResponse(url.includes("/messages") ? saved : []));
+    });
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("log");
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/messages"), expect.anything());
+      expect(screen.getByLabelText("Refresh conversation")).toBeEnabled();
+    });
+    const send = (type: string, sequence: number) =>
+      act(() => {
+        wsHandler.current?.({
+          id: `e${sequence}`,
+          type,
+          channel: "agent:ag-1",
+          timestamp: "2026-12-21T00:00:00.000Z",
+          sequence,
+          payload: { agent_id: "ag-1", run_id: "r1", tool_name: "time.now", result: "12:00" },
+        } as unknown as WsEnvelope);
+      });
+    send("run.tool_call", 1);
+    send("run.tool_result", 2);
+    expect(screen.getAllByRole("button", { name: /time\.now/ })).toHaveLength(2);
+
+    const row = { agent_id: "ag-1", run_id: "r1", created_at: "2026-12-21T00:00:00.000Z" };
+    saved = [
+      { ...row, id: "m1", role: "tool", tool_name: "time.now", content: "12:00" },
+      { ...row, id: "m2", role: "assistant", content: "It is noon." },
+    ];
+    send("run.completed", 3);
+    expect(await screen.findByText("It is noon.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /time\.now/ })).toHaveLength(1);
+  });
+
   it("switches chats, starts a new one, and ignores live output from other chats", async () => {
     const chat = (id: string, title: string) => ({
       id,

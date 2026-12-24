@@ -213,6 +213,19 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `PUT` / `DELETE` | `/settings/secrets/{name}` | `admin` | Save (write-only) or delete a search key |
 | `POST` | `/system/backups` | `admin` | Trigger verified online SQLite backup |
 
+### 3.8.1 Control Center
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/control` | `admin`, signed in | State, model, and system agent (`agent` is `null` until set up), and whether its skill is approved |
+| `PUT` | `/control` | `admin`, signed in | `{provider_id, model, enabled}`. Creates the system agent the first time; `enabled: false` stops it and its runs |
+| `GET` | `/control/actions` | `admin`, signed in | The newest 30 proposed changes, waiting ones first: `title`, `notes`, `changes` (`field`, `before`, `after`), `status`, `undoable`, `error`, `expires_at` |
+| `POST` | `/control/actions/{id}` | `admin`, signed in | `{approve: true\|false}`. Applies the stored values or refuses them. `409` when it was already answered, replaced, or expired |
+| `POST` | `/control/actions/{id}/undo` | `admin`, signed in | Puts the old values back. `409` when it cannot be undone |
+
+`200` means that the answer was accepted. Read `status` to see whether the change was made: `applied`, `failed` (nothing changed, see `error`), or `unknown` (interrupted; check the target). The other values are `pending`, `applying`, `refused`, `expired`, `undoing`, and `undone`. An undo that was not possible stays `applied` with an `error`. The event `control.actions_changed` on `agent:{system agent ID}` says that the list should be read again; it carries no details.
+
+API tokens get `403`, whatever their role. Chats use the ordinary run and conversation endpoints with the system agent's ID. For everyone else that ID answers `404`, and the agent is never in lists, counts, logs, or live events. Editing, deleting, exporting, scheduling, and changing its tools or skills answer `409`, also for administrators.
+
 ### 3.9 Sample Request / Response (`POST /api/v1/agents`)
 
 **Request:**
@@ -324,6 +337,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `audit` | `audit.query` | `admin` | `AuditService` |
 | `settings` | `settings.get` | `viewer` | `SettingsService` |
 | `settings` | `settings.update` | `admin` | `SettingsService` |
+| `control` | `control.get`, `control.configure`, `control.action.list`, `control.action.decide` (`action_id`, `approve`), `control.action.undo` (`action_id`) | `admin`, signed in | `SystemAgentService`, `SystemActionService` |
 
 *(No `terminal.exec` or shell method exists anywhere in REST, JSON-RPC, or WebSocket.)*
 

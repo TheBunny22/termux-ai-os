@@ -2078,6 +2078,166 @@ p.muted-copy {
   position: relative;
 }
 
+/* Control page: the chat fills the screen, its other states are ordinary pages */
+.control-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.control-actions .btn {
+  min-height: 44px;
+}
+
+.control-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Above the chat: long cards scroll, so that the chat stays usable. */
+.chat-app > .control-changes {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 720px;
+  max-height: 45%;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+/* The card comes first; the hint returns after the answer. */
+.control-changes:has(.approval-card) + .chat-banner {
+  display: none;
+}
+
+.change-notes {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+}
+
+.change-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-footnote);
+}
+
+.change-list dt {
+  font-weight: 600;
+}
+
+.change-list dd {
+  display: flex;
+  gap: var(--space-2);
+  margin: 2px 0 0;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.change-label {
+  flex: none;
+  color: var(--label-2);
+}
+
+.change-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.change-new {
+  font-weight: 600;
+}
+
+.change-row {
+  padding: 0 var(--space-4);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.change-row:last-child {
+  border-bottom: 0;
+}
+
+.change-row[open] {
+  padding-bottom: var(--space-4);
+}
+
+.change-row summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.change-row summary > :first-child {
+  flex: 1;
+}
+
+.change-row summary .badge,
+.change-row summary svg {
+  flex: none;
+}
+
+.change-row[open] summary > svg {
+  transform: rotate(180deg);
+}
+
+.change-row .control-actions {
+  margin-top: var(--space-3);
+}
+
+.control-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.control-title .chat-agent-trigger {
+  min-height: 44px;
+  min-width: 0;
+}
+
+.control-title .chat-agent-name {
+  min-width: 0;
+}
+
+/* The toolbar icons need the room; the live steps say the same. */
+@media (max-width: 599px) {
+  .control-title .chat-agent-name,
+  .control-title .chat-agent-name + svg,
+  .chat-toolbar-actions .badge,
+  .chat-toolbar .chat-agent-avatar {
+    display: none;
+  }
+
+  .control-title .chat-agent-trigger {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .chat-toolbar .chat-tool-chevron,
+  .control-title svg {
+    flex-shrink: 0;
+  }
+}
+
 /* Single-row ConsoleToolbar */
 .chat-toolbar {
   display: flex;
@@ -3760,9 +3920,10 @@ p.muted-copy {
     display: none;
   }
 
-  .chat-tool-btn {
-    width: 38px;
-    height: 38px;
+  .chat-tool-btn,
+  .chat-action-icon {
+    width: 44px;
+    height: 44px;
   }
 
   .chat-scroll {
@@ -3787,19 +3948,22 @@ p.muted-copy {
   }
 
   .chat-composer-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .content-console .btn,
+  .content-console .input {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .chat-starter-chip,
   .chat-jump-btn,
-  .chat-error-retry {
-    min-height: 40px;
-  }
-
+  .chat-error-retry,
   .chat-activity-btn,
   .chat-tool-trigger {
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .mobile-tabbar {
