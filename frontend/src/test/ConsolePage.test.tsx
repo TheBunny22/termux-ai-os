@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WsEnvelope } from "../api/ws";
 import { ToastProvider } from "../components/ui/ToastProvider";
@@ -486,5 +486,74 @@ describe("ConsolePage states, composer, and controls", () => {
     fireEvent.change(screen.getByLabelText("Prompt message"), { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(posted).toEqual([{ input_text: "Hello", conversation_id: "c3" }]));
+  });
+
+  it("renames and deletes chats, and keeps the dialog open when deleting fails", async () => {
+    const chat = (id: string, title: string, source = "user") => ({
+      id,
+      agent_id: "ag-1",
+      title,
+      source,
+      summary: "",
+      created_at: "2026-12-21T00:00:00.000Z",
+      updated_at: "2026-12-21T00:00:00.000Z",
+    });
+    let chats = [chat("d1", "Task from Lead", "delegated"), chat("c1", "Plan the garden")];
+    let busy = true;
+    const unfiltered: string[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.pathname.endsWith("/conversations")) return Promise.resolve(jsonResponse(chats));
+      if (url.pathname.endsWith("/conversations/c1")) {
+        if (init?.method === "PATCH") {
+          const { title } = JSON.parse(String(init.body)) as { title: string };
+          return Promise.resolve(jsonResponse(chat("c1", title)));
+        }
+        if (busy) {
+          return Promise.resolve(
+            jsonResponse({ error: { code: "CONFLICT", message: "Stop the active run" } }, 409),
+          );
+        }
+        chats = chats.filter((c) => c.id !== "c1");
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (!url.searchParams.get("conversation_id")) unfiltered.push(url.pathname);
+      const rows = url.pathname.endsWith("/messages")
+        ? [{ id: "m1", agent_id: "ag-1", run_id: null, role: "assistant", content: "Plant roses" }]
+        : [];
+      return Promise.resolve(jsonResponse(rows));
+    });
+
+    render(
+      <ToastProvider>
+        <ConsolePage />
+      </ToastProvider>,
+    );
+    expect(await screen.findByText("Plant roses")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename chat" }));
+    const field = screen.getByLabelText("Chat name");
+    fireEvent.change(field, { target: { value: "  " } });
+    expect(screen.getByRole("button", { name: "Save name" })).toBeDisabled();
+    fireEvent.change(field, { target: { value: "Roses" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(await screen.findByRole("option", { name: "Roses" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }));
+    const confirm = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Delete chat" });
+    fireEvent.click(confirm());
+    expect(await screen.findByText("Stop the active run")).toBeInTheDocument();
+    expect(screen.getByText("Plant roses")).toBeInTheDocument();
+
+    busy = false;
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    fireEvent.click(confirm());
+    await waitFor(() => expect(screen.queryByText("Plant roses")).not.toBeInTheDocument());
+    expect((screen.getByLabelText("Chat") as HTMLSelectElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "Delete chat" })).toBeDisabled();
+    expect(unfiltered).toEqual([]);
   });
 });

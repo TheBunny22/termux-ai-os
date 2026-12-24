@@ -464,3 +464,13 @@ Adds separate chats per agent and moves existing messages and runs into one "Ear
 - `agent_conversations` — `title`, `source` (`user` | `delegated`), `summary` (running notes on older messages), `updated_at` (last use).
 - `agent_runs.conversation_id`, `agent_messages.conversation_id` — the chat a run or message belongs to (`ON DELETE CASCADE`).
 - `agent_messages.summarized` — `1` once the chat summary covers the message. The message itself is kept.
+
+---
+
+## Migration `0006_memory_vectors.sql`
+
+`agent_memory_vectors` holds one embedding per memory (`memory_id`, `model` as `<provider id>:<model>`, `content_hash`, `vector` as 32-bit floats). It stays empty unless an agent has an embedding model, and rows are deleted with their memory.
+
+## Backup Before Updates
+
+When an existing database has pending migrations, startup first copies it to `backups/pre-update-<time>.db`. If the copy fails, startup stops and the database is unchanged. The copy appears with the other backups in Settings; restoring it applies the migrations again. These copies are never deleted automatically.

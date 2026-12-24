@@ -25,6 +25,8 @@ const sampleProfile = {
       importance_threshold: 0.3,
       auto_extract: true,
       retention_days: 90,
+      embedding_model: "",
+      embedding_min_similarity: 0.3,
     },
     context: {
       context_window: 32000,
@@ -35,6 +37,7 @@ const sampleProfile = {
       history_budget: 10000,
       safety_margin: 2000,
       auto_compact: true,
+      summary_model: "",
     },
     loop: {
       max_iterations: 8,

@@ -121,6 +121,8 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 |--------|------|------|---------|
 | `GET` | `/agents/{agent_id}/conversations` | `viewer+` | List the agent's chats, most recent first |
 | `POST` | `/agents/{agent_id}/conversations` | `operator+` | Start a new chat (`201`); returns the latest chat if it is still empty |
+| `PATCH` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Rename a chat (`title`, 1 to 80 characters) |
+| `DELETE` | `/agents/{agent_id}/conversations/{conversation_id}` | `operator+` | Permanently delete a chat with its messages and runs (`204`); `409` while a run is active in it. Saved memories stay |
 | `POST` | `/agents/{agent_id}/runs` | `operator+` | Submit prompt/task; optional `conversation_id`, else the most recent chat continues (`202 Accepted`) |
 | `GET` | `/agents/{agent_id}/runs` | `viewer+` | List runs for agent (optional `conversation_id`) |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | `viewer+` | Run details, usage, status, error |
@@ -284,7 +286,7 @@ API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` 
 | `agent` | `agent.create`, `agent.update`, `agent.start`, `agent.stop`, `agent.restart` | `operator` | `AgentService` |
 | `agent` | `agent.delete`, `agent.disable`, `agent.enable`, `agent.permissions.update` | `admin` | `AgentService` |
 | `agent.conversation` | `agent.conversation.list` | `viewer` | `ConversationService` |
-| `agent.conversation` | `agent.conversation.create` | `operator` | `ConversationService` |
+| `agent.conversation` | `agent.conversation.create`, `agent.conversation.rename`, `agent.conversation.delete` | `operator` | `ConversationService` |
 | `agent.run` | `agent.run.list`, `agent.run.get` | `viewer` | `RunService` |
 | `agent.run` | `agent.run.create`, `agent.run.cancel` | `operator` | `RunService` |
 | `provider` | `provider.list`, `provider.models.list` | `viewer` | `ProviderService` |

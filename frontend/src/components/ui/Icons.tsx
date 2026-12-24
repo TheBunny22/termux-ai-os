@@ -299,6 +299,15 @@ export function KeyIcon(props: IconProps) {
   );
 }
 
+export function EditIcon(props: IconProps) {
+  return (
+    <BaseIcon width="15" height="15" strokeWidth="1.8" {...props}>
+      <path d="M4 20l1-4L16 5l3 3L8 19z" />
+      <path d="M14 7l3 3" />
+    </BaseIcon>
+  );
+}
+
 export function TrashIcon(props: IconProps) {
   return (
     <BaseIcon width="15" height="15" strokeWidth="1.8" {...props}>

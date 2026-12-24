@@ -2224,6 +2224,12 @@ body {
   margin-left: auto;
 }
 
+@media (max-width: 520px) {
+  .chat-switcher .btn > span {
+    display: none;
+  }
+}
+
 .chat-search-bar {
   max-width: 760px;
   margin: 0 auto;

@@ -31,7 +31,7 @@ flowchart TD
 
 ## 3. Core Design Principles
 
-- **SQLite-native & Termux-friendly:** Zero external vector DBs or heavyweight ML packages. Retrieval scores every stored memory by keyword relevance (rare words count more), importance, and recency. It matches words, not meaning.
+- **SQLite-native & Termux-friendly:** Zero external vector DBs or heavyweight ML packages. Retrieval scores every stored memory by keyword relevance (rare words count more), importance, and recency. It matches words. Set `memory.embedding_model` to match meaning too (see below).
 - **Single source of truth:** All agents run through the same `RunService` + `backend/app/core/*` modules; profiles are templates only and never grant tool permissions.
 - **Security by default:**
   - Memory is strictly isolated per `agent_id` (and optional `run_id` / `user_id` scope).
@@ -68,6 +68,16 @@ Every prompt is built from these parts, and must fit `context_window - output re
 | Tool results in the current run | what is left | older results are shortened first, then the latest batch shares the room |
 
 - **Chats:** each agent can hold several (`agent_conversations`). They share long-term memory but not history. A run without a `conversation_id` continues the most recent chat. A delegated task always gets its own chat.
-- **Running summary:** when the unsummarized messages pass three quarters of `history_budget`, the agent's own model folds all but the newest third into the saved summary. This is one extra model call every several turns, made after the reply is delivered. If it fails, nothing is lost: the next run tries again, and the prompt lists the user's own messages from any turn that does not fit. Turning `auto_compact` off disables it.
+- **Running summary:** when the unsummarized messages pass three quarters of `history_budget`, the agent's own model folds all but the newest third into the saved summary. This is one extra model call every several turns, made after the reply is delivered. If it fails, nothing is lost: the next run tries again, and the prompt lists the user's own messages from any turn that does not fit. Turning `auto_compact` off disables it. Set `context.summary_model` to use a cheaper model from the same provider. Each summary's model and token count, and any failure, appear in the agent's logs.
 - **Memories:** an unrelated message retrieves nothing, except pinned memories (importance 0.99 or more), which always lead. Each memory carries its time, and the model is told that the later one is current when two disagree. `memory_store` accepts `replaces` (a memory ID) to remove an outdated memory; pinned ones cannot be replaced.
 - **Credentials:** automatic storage and `memory_store` refuse text that contains a credential value. Mentioning the word "password" is fine.
+
+## Search by Meaning
+
+Off by default. Setting `memory.embedding_model` (for example `text-embedding-3-small`, or `gemini-embedding-001` for Gemini) also finds memories that share no words with the question.
+
+- **What is sent:** the agent's memories, once each, and every search query, to the agent's own provider. Use it only if that provider may see them all.
+- **Supported providers:** OpenAI, OpenRouter, Gemini, and custom OpenAI-compatible ones (including a local server), if they offer an embeddings model. Anthropic, OpenCode, and the unfinished llama.cpp adapter do not.
+- **Ranking:** the average of the keyword score and the similarity, relative to the closest memory. Memories below `memory.embedding_min_similarity` (0.3) get no credit for meaning. Good values differ between models, so adjust it if unrelated memories appear.
+- **Storage:** one vector per memory in SQLite. A changed memory, model, or provider makes the vector again at the next search.
+- **Failure:** after 6 seconds or an error, the search uses keywords only.

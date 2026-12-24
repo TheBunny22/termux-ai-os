@@ -512,6 +512,10 @@ export const runsApi = {
     apiGet<BackendConversation[]>(`/api/v1/agents/${agentId}/conversations`),
   createChat: (agentId: string) =>
     apiPost<BackendConversation>(`/api/v1/agents/${agentId}/conversations`),
+  renameChat: (agentId: string, chatId: string, title: string) =>
+    apiPatch<BackendConversation>(`/api/v1/agents/${agentId}/conversations/${chatId}`, { title }),
+  deleteChat: (agentId: string, chatId: string) =>
+    apiDelete<void>(`/api/v1/agents/${agentId}/conversations/${chatId}`),
   get: (agentId: string, runId: string) =>
     apiGet<BackendRun>(`/api/v1/agents/${agentId}/runs/${runId}`),
   cancel: (agentId: string, runId: string) =>

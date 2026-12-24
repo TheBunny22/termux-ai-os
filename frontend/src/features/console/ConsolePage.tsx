@@ -248,10 +248,11 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
       setChats(chatList);
       chatId = requestedChatId ?? chatList.find((chat) => chat.source === "user")?.id ?? null;
       selectChat(chatId);
-      const [msgs, runList] = await Promise.all([
-        runsApi.messages(agentId, chatId),
-        runsApi.list(agentId, chatId),
-      ]);
+      // With only delegated chats left, the next message starts a new one: show it empty.
+      const [msgs, runList] =
+        chatId === null && chatList.length > 0
+          ? [[], []]
+          : await Promise.all([runsApi.messages(agentId, chatId), runsApi.list(agentId, chatId)]);
       if (isStale()) return;
 
       setMessages(msgs);
@@ -372,6 +373,34 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
     } finally {
       setCreatingChat(false);
     }
+  };
+
+  const handleRenameChat = async (chatId: string, title: string) => {
+    try {
+      const updated = await runsApi.renameChat(selectedAgentId, chatId, title);
+      setChats((prev) => prev.map((chat) => (chat.id === chatId ? updated : chat)));
+      return true;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not rename the chat.", "error");
+      return false;
+    }
+  };
+
+  const handleDeleteChat = async (chatId: string) => {
+    const agentId = selectedAgentId;
+    try {
+      await runsApi.deleteChat(agentId, chatId);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not delete the chat.", "error");
+      return false;
+    }
+    if (activeAgentIdRef.current === agentId && activeChatIdRef.current === chatId) {
+      resetView();
+      selectChat(null);
+      void loadHistory(agentId, true);
+    }
+    notify("Chat deleted.", "success");
+    return true;
   };
 
   useEffect(() => {
@@ -846,6 +875,8 @@ export function ConsolePage({ initialAgentId, onSelectAgent }: ConsolePageProps)
         onSelect={openChat}
         onNewChat={() => void handleNewChat()}
         creating={creatingChat}
+        onRename={handleRenameChat}
+        onDelete={handleDeleteChat}
       />
 
       {showSearch ? (

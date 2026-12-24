@@ -142,6 +142,8 @@ describe("AI Agent Control Center UI", () => {
                 importance_threshold: 0.25,
                 auto_extract: true,
                 retention_days: 60,
+                embedding_model: "",
+                embedding_min_similarity: 0.3,
               },
               context: {
                 context_window: 32000,
@@ -152,6 +154,7 @@ describe("AI Agent Control Center UI", () => {
                 history_budget: 8000,
                 safety_margin: 1500,
                 auto_compact: true,
+                summary_model: "",
               },
               loop: {
                 max_iterations: 6,
