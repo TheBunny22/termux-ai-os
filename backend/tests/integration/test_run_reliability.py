@@ -11,8 +11,10 @@ from typing import Any
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.api.dependencies import SESSION_COOKIE_NAME
 from app.main import create_app
 from app.providers.base import ChatMessage, StreamChunk
+from app.schemas.runs import RunCreateRequest
 from tests.integration.test_chat_runs import (
     _create_provider_and_agent,
     _settings,
@@ -69,3 +71,48 @@ async def test_f01_history_and_message_list_keep_most_recent(tmp_path: Path) -> 
         listed = [m["content"] for m in (await c.get(f"/api/v1/agents/{aid}/messages")).json()]
         assert len(listed) == 100
         assert listed[-3:] == ["note 109", "latest question", "ok"]
+
+
+async def test_f02_unexpected_errors_never_strand_runs(tmp_path: Path) -> None:
+    async def broken_stream(**_kw: Any) -> AsyncIterator[StreamChunk]:
+        yield StreamChunk(type="text_delta", delta="partial")
+        raise ValueError("internal detail that must not leak")
+
+    async def good_stream(**_kw: Any) -> AsyncIterator[StreamChunk]:
+        yield StreamChunk(type="text_delta", delta="ok")
+
+    async with _console(tmp_path) as (app, c, aid):
+        app.state.provider_service.stream_with_provider = broken_stream
+        failed = await _run(c, aid, "trigger")
+        assert failed["status"] == "failed"
+        assert failed["error_code"] == "INTERNAL_ERROR"
+        assert failed["output_text"] == "partial"
+        assert "internal detail" not in str(failed)
+
+        # Failures while preparing the run (outside the streaming loop) are covered too.
+        core = app.state.agent_core_service
+        original = core.get_effective_config
+
+        def broken_config(_agent_id: str) -> None:
+            raise RuntimeError("bad config")
+
+        core.get_effective_config = broken_config
+        failed = await _run(c, aid, "trigger setup failure")
+        assert (failed["status"], failed["error_code"]) == ("failed", "INTERNAL_ERROR")
+        core.get_effective_config = original
+
+        # The agent still has capacity for new work.
+        app.state.provider_service.stream_with_provider = good_stream
+        assert (await _run(c, aid, "again"))["status"] == "completed"
+
+
+async def test_f02_cancel_before_first_step_is_finalized(tmp_path: Path) -> None:
+    async with _console(tmp_path) as (app, c, aid):
+        principal = app.state.auth_service.authenticate_session(
+            c.cookies[SESSION_COOKIE_NAME], ip_address=None, request_id=None
+        )
+        service = app.state.run_service
+        # No await in between: the run task is cancelled before it ever executes.
+        created = service.create_run(principal, aid, RunCreateRequest(input_text="hi"))
+        service.cancel_run(principal, aid, created.id)
+        assert (await _wait(c, aid, created.id))["status"] == "cancelled"

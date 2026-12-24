@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
+import logging
 import sqlite3
 import time
 import uuid
@@ -33,7 +33,10 @@ from app.services.provider_service import ProviderService
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
+logger = logging.getLogger("app.services.run_service")
+
 _DEFAULT_RUN_TIMEOUT_SEC = 120.0
+_INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
@@ -378,8 +381,38 @@ class RunService:
 
         task = asyncio.create_task(self._execute_run(run_id, agent_id, payload.input_text))
         self._active_tasks[run_id] = task
-        task.add_done_callback(lambda _t: self._active_tasks.pop(run_id, None))
+        task.add_done_callback(lambda t: self._on_run_task_done(t, run_id, agent_id))
         return _run_from_row(row)
+
+    def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
+        """Safety net: a finished task must never leave its run queued or running."""
+        self._active_tasks.pop(run_id, None)
+        cancelled = task.cancelled()
+        exc = None if cancelled else task.exception()
+        if exc is not None:
+            logger.error("Run %s ended with unhandled %s.", run_id, type(exc).__name__)
+        try:
+            row = self._runs.get_run(run_id)
+            if row is None or str(row["status"]) in _TERMINAL_STATUSES:
+                return
+            message = "Run cancelled." if cancelled else _INTERNAL_ERROR_MESSAGE
+            self._finalize_run(
+                run_id=run_id,
+                agent_id=agent_id,
+                status="cancelled" if cancelled else "failed",
+                event_type="run.cancelled" if cancelled else "run.failed",
+                output_text=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                total_tokens=None,
+                latency_ms=0,
+                message=message,
+                level="warning" if cancelled else "error",
+                error_code=None if cancelled else "INTERNAL_ERROR",
+                error_message=None if cancelled else message,
+            )
+        except Exception as final_exc:
+            logger.error("Could not finalize run %s: %s.", run_id, type(final_exc).__name__)
 
     def retry_run(self, principal: Principal, agent_id: str, run_id: str) -> RunResponse:
         """Start a fresh run using the prompt from a terminal run."""
@@ -435,9 +468,7 @@ class RunService:
         tasks = list(self._active_tasks.values())
         for task in tasks:
             task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _execute_run(self, run_id: str, agent_id: str, input_text: str) -> None:
         started = time.monotonic()
@@ -1150,7 +1181,12 @@ class RunService:
                 message_metadata={"partial": True, "status": "cancelled"} if partial else None,
             )
             return
-        except AppError as exc:
+        except Exception as raw_exc:
+            if isinstance(raw_exc, AppError):
+                exc = raw_exc
+            else:
+                logger.error("Run %s failed with %s.", run_id, type(raw_exc).__name__)
+                exc = AppError("INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, status_code=500)
             latency_ms = int((time.monotonic() - started) * 1000)
             partial = "".join(parts)
             plan = self._planner.mark_phase(plan, "failed")
