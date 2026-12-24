@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
 from app.db.connection import Database
-from app.db.migrator import apply_migrations
+from app.db.migrator import DEFAULT_MIGRATIONS_DIR, apply_migrations
 
 
 def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
@@ -69,3 +70,32 @@ def test_tampered_migration_checksum_fails_closed(tmp_path: Path) -> None:
     mig_file.write_text("CREATE TABLE sample (id TEXT PRIMARY KEY, extra TEXT);", encoding="utf-8")
     with pytest.raises(RuntimeError, match="checksum mismatch"):
         apply_migrations(db, mig_dir)
+
+
+def test_existing_database_is_backed_up_before_an_update(tmp_path: Path) -> None:
+    old = tmp_path / "old"
+    old.mkdir()
+    for path in DEFAULT_MIGRATIONS_DIR.glob("000[1-4]_*.sql"):
+        shutil.copy(path, old)
+    db = Database(tmp_path / "test.db")
+    backups = tmp_path / "backups"
+
+    apply_migrations(db, old, backups_dir=backups)
+    assert not backups.exists()  # A new database has nothing to save.
+
+    # If the copy cannot be made, the update does not start.
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, not a folder")
+    with pytest.raises(OSError):
+        apply_migrations(db, backups_dir=blocked)
+    assert db.fetch_one("SELECT MAX(version) AS v FROM schema_migrations;")["v"] == 4  # type: ignore[index]
+
+    assert len(apply_migrations(db, backups_dir=backups)) == 2
+    apply_migrations(db, backups_dir=backups)
+    [backup] = backups.iterdir()
+    assert backup.name.startswith("pre-update-")
+
+    # Restoring the older copy and updating it again gives a working database.
+    db.restore_from(backup)
+    assert len(apply_migrations(db)) == 2
+    assert db.fetch_all("SELECT * FROM agent_conversations;") == []
