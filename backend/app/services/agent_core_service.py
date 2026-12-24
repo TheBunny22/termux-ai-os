@@ -23,12 +23,14 @@ from app.core.intelligence import (
     PlanStepSchema,
 )
 from app.core.memory_manager import (
+    PINNED_IMPORTANCE,
     build_memory_digest,
     compute_expires_at,
     contains_potential_secret,
     normalize_memory_hash,
+    rank_relevance,
     sanitize_memory_content,
-    score_memory_relevance,
+    score_memory,
 )
 from app.db.repositories.agent_core import AgentCoreRepository
 from app.db.repositories.agents import AgentRepository
@@ -325,32 +327,45 @@ class AgentCoreService:
         memory_types: list[MemoryTypeName] | None = None,
         limit: int = 6,
         importance_threshold: float = 0.0,
+        include_pinned: bool = False,
     ) -> list[MemoryEntryResponse]:
+        """Memories matching ``query``, best first; pinned ones lead when requested."""
         if limit <= 0:
             return []
         self._repo.prune_expired_memories(agent_id)
         candidates = self._repo.list_memories(
             agent_id,
             memory_types=list(memory_types) if memory_types else None,
-            limit=200,
+            limit=5000,
         )
-        scored: list[tuple[float, sqlite3.Row]] = []
-        for row in candidates:
+        candidates = [r for r in candidates if float(r["importance"]) >= importance_threshold]
+        relevance = rank_relevance(
+            query, [f"{row['summary'] or ''} {row['content']}" for row in candidates]
+        )
+        scored: list[tuple[bool, float, sqlite3.Row]] = []
+        for row, rel in zip(candidates, relevance, strict=True):
             imp = float(row["importance"])
-            if imp < importance_threshold:
+            pinned = include_pinned and imp >= PINNED_IMPORTANCE
+            if not rel and not pinned:
                 continue
-            score = score_memory_relevance(
-                query,
-                f"{row['summary'] or ''} {row['content']}",
+            score = score_memory(
+                rel,
                 importance=imp,
                 updated_at=str(row["updated_at"]),
                 access_count=int(row["access_count"]),
             )
-            scored.append((score, row))
-        scored.sort(key=lambda pair: pair[0], reverse=True)
+            scored.append((pinned, score, row))
+        scored.sort(key=lambda item: item[:2], reverse=True)
         top = scored[:limit]
-        self._repo.record_memory_access(agent_id, [str(r["id"]) for _, r in top])
-        return [_memory_from_row(r, score=s) for s, r in top]
+        self._repo.record_memory_access(agent_id, [str(r["id"]) for _, _, r in top])
+        return [_memory_from_row(r, score=s) for _, s, r in top]
+
+    def replace_memory(self, agent_id: str, old_id: str, new_id: str) -> bool:
+        """Remove an outdated memory that ``new_id`` supersedes. Pinned memories are kept."""
+        old = self._repo.get_memory(agent_id, old_id)
+        if old is None or old_id == new_id or float(old["importance"]) >= PINNED_IMPORTANCE:
+            return False
+        return self._repo.delete_memory(agent_id, old_id)
 
     def search_memories(
         self, principal: Principal, agent_id: str, payload: MemorySearchRequest

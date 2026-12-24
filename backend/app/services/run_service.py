@@ -700,6 +700,7 @@ class RunService:
                 memory_types=intel.memory.types,
                 limit=intel.memory.retrieval_limit,
                 importance_threshold=intel.memory.importance_threshold,
+                include_pinned=True,
             )
             memory_refs = [m.id for m in retrieved]
             memory_block = wrap_untrusted_memories(retrieved)

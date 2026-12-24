@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.intelligence import MemoryTypeName
+from app.core.memory_manager import memory_text
 from app.domain.enums import ToolRiskLevel, ToolSourceType
 from app.services.agent_core_service import AgentCoreService
 from app.tools.base import ToolDefinition, ToolExecutionContext, ToolHandler
@@ -36,7 +37,7 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
                 {
                     "id": e.id,
                     "memory_type": e.memory_type,
-                    "content": e.summary or e.content[:400],
+                    "content": memory_text(e),
                     "importance": e.importance,
                     "score": e.score,
                     "updated_at": e.updated_at,
@@ -74,11 +75,21 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
                 "stored": False,
                 "reason": "Skipped: content was empty or contained potential credentials.",
             }
+        replaced = bool(args.get("replaces")) and agent_core.replace_memory(
+            ctx.agent_id, str(args["replaces"]), entry.id
+        )
+        related = agent_core.retrieve_relevant_memories(
+            agent_id=ctx.agent_id, query=content[:4000], memory_types=[mtype], limit=4
+        )
         return {
             "stored": True,
             "id": entry.id,
             "memory_type": entry.memory_type,
             "version": entry.version,
+            "replaced": replaced,
+            "similar": [
+                {"id": e.id, "content": memory_text(e)[:200]} for e in related if e.id != entry.id
+            ],
         }
 
     return [
@@ -106,7 +117,11 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
             ToolDefinition(
                 source_type=ToolSourceType.BUILTIN,
                 name="memory_store",
-                description="Store a verified non-secret fact or summary in this agent's memory.",
+                description=(
+                    "Store a verified non-secret fact or summary in this agent's memory. When it "
+                    "updates an older memory, pass that memory's id as 'replaces'. The result "
+                    "lists similar memories that may now be outdated."
+                ),
                 input_schema={
                     "type": "object",
                     "required": ["content"],
@@ -116,6 +131,7 @@ def get_memory_tools(agent_core: AgentCoreService) -> list[tuple[ToolDefinition,
                         "summary": {"type": "string"},
                         "source_ref": {"type": "string"},
                         "importance": {"type": "number"},
+                        "replaces": {"type": "string"},
                     },
                 },
                 permission_scope="memory_write",
