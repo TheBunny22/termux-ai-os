@@ -31,7 +31,7 @@ class MemoryConfig(BaseModel):
 class ContextConfig(BaseModel):
     context_window: int = Field(default=32000, ge=2048, le=2000000)
     max_output_tokens: int = Field(default=2048, ge=64, le=128000)
-    system_reserve: int = Field(default=2000, ge=128, le=64000)
+    # Room a long chat must leave for tool results.
     tool_reserve: int = Field(default=2000, ge=0, le=64000)
     memory_reserve: int = Field(default=2500, ge=0, le=64000)
     history_budget: int = Field(default=8000, ge=0, le=256000)

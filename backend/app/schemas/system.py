@@ -128,7 +128,6 @@ class SystemMetricsResponse(BaseModel):
 class SystemSettingsResponse(BaseModel):
     max_running_agents: int = Field(default=4, ge=1, le=20)
     log_retention_days: int = Field(default=14, ge=1, le=365)
-    metrics_interval_sec: int = Field(default=15, ge=5, le=300)
     default_restart_policy: RestartPolicy = RestartPolicy.ON_FAILURE
     session_idle_minutes: int = Field(default=120, ge=5, le=1440)
 
@@ -136,7 +135,6 @@ class SystemSettingsResponse(BaseModel):
 class SystemSettingsUpdateRequest(BaseModel):
     max_running_agents: int | None = Field(default=None, ge=1, le=20)
     log_retention_days: int | None = Field(default=None, ge=1, le=365)
-    metrics_interval_sec: int | None = Field(default=None, ge=5, le=300)
     default_restart_policy: RestartPolicy | None = None
     session_idle_minutes: int | None = Field(default=None, ge=5, le=1440)
 

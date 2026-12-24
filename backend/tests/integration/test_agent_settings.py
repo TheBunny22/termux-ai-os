@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 
 from app.core.history import repair_tool_pairs
-from app.providers.base import ChatMessage, StreamChunk, ToolCallRequest
+from app.core.intelligence import ContextConfig
+from app.core.token_budget import TokenBudgetManager
+from app.providers.base import ChatMessage, StreamChunk, ToolCallRequest, ToolSpec
 from tests.integration.test_run_reliability import _console, _run, _wait
 
 GRANT_TIME = [
@@ -257,6 +259,31 @@ async def test_plan_reaches_the_model_only_when_planning_is_on(tmp_path: Path) -
         assert len(plan) == 2
         assert all(step["title"] in with_plan for step in plan)
         assert "[Plan]" not in without
+
+
+def test_tool_reserve_keeps_room_for_results_in_a_long_chat() -> None:
+    tool = ToolSpec(name="t", description="", input_schema={})
+    chat = [ChatMessage(role="user", content="x" * 400) for _ in range(100)]
+
+    def free_tokens(reserve: int, tools: list[ToolSpec]) -> int:
+        config = ContextConfig(
+            context_window=8192, history_budget=256000, tool_reserve=reserve, auto_compact=False
+        )
+        built = TokenBudgetManager().build(
+            config=config,
+            system_prompt="s",
+            memory_block="",
+            history=chat,
+            current_user="hi",
+            tools=tools,
+        )
+        return built.metrics.available_budget
+
+    assert free_tokens(0, [tool]) < 200
+    assert 2000 <= free_tokens(2000, [tool]) < 2200
+    assert free_tokens(2000, []) < 200  # no tools, nothing to keep room for
+    # A reserve larger than the window still leaves half of the room to the chat.
+    assert 2000 < free_tokens(64000, [tool]) < 2500
 
 
 async def test_new_agents_use_the_default_restart_policy(tmp_path: Path) -> None:
