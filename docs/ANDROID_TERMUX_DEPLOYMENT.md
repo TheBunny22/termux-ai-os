@@ -8,7 +8,7 @@
 
 - Android device running **Termux from F-Droid** (the Google Play build is deprecated and incompatible with current Python/OpenSSL packages).
 - Optional: **Termux:API** (F-Droid) for `termux-wake-lock` / `termux-wake-unlock`.
-- Development machine (PC/laptop) with Node.js 20+ to build `frontend/dist/`. Node.js is **not** required on Android at runtime.
+- Development machine (PC/laptop) with Node.js 22.22+ or 24.15+ to build `frontend/dist/`. Node.js is **not** required on Android at runtime.
 
 ---
 

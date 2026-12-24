@@ -30,11 +30,7 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       setupFiles: "./src/test/setup.ts",
       css: true,
-      poolOptions: {
-        forks: {
-          execArgv: ["--no-experimental-webstorage"],
-        },
-      },
+      execArgv: ["--no-experimental-webstorage"],
     },
   };
 });

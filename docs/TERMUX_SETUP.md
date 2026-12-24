@@ -6,7 +6,7 @@ Guide for installing, verifying, starting, and recovering **Termux AI OS** direc
 
 - **OS:** Android with Termux (tested on `aarch64`)
 - **Python:** 3.11+ (tested on Python 3.14.11)
-- **Node.js:** 20+ (tested on Node v26.15.1)
+- **Node.js:** 22.22+ or 24.15+ (tested on Node v26.15.1)
 - **Termux packages:** `python`, `python-cryptography`, `nodejs`, `ruff` (native `aarch64` binary)
 
 > **Note:** `/usr/bin/env` does not exist on Termux. Invoke frontend tools via `node node_modules/<pkg>/...` instead of `node_modules/.bin/*`.

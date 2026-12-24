@@ -29,7 +29,7 @@ export function Stepper({ steps, currentStep, onStepClick }: StepperProps) {
             disabled={isCompleted ? undefined : undefined}
             onClick={() => handleClick(index)}
           >
-            <span className="step-number">{index + 1}</span>
+            <span className="step-number">{index + 1}</span>{" "}
             <span className="step-label">{step.label}</span>
           </button>
         );
