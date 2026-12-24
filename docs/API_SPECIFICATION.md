@@ -446,9 +446,9 @@ API tokens get `403`, whatever their role. Chats use the ordinary run and conver
 
 ## Provider Extensions (`anthropic`, `opencode`, `custom`)
 
-- `POST /api/v1/providers` and `PATCH /api/v1/providers/{provider_id}` accept `provider_type` values `openai | gemini | openrouter | deepseek | anthropic | opencode | custom | llamacpp` and non-secret `options` (`protocol`, `auth_mode`, `username`, `allow_loopback_http`, `custom_headers`, `manual_models`). Forbidden headers and CRLF sequences are stripped server-side.
+- `POST /api/v1/providers` and `PATCH /api/v1/providers/{provider_id}` accept `provider_type` values `openai | gemini | openrouter | deepseek | anthropic | nvidia | opencode | custom | llamacpp` and non-secret `options` (`protocol`, `auth_mode`, `username`, `allow_loopback_http`, `custom_headers`, `manual_models`). Forbidden headers and CRLF sequences are stripped server-side.
 - `PUT /api/v1/providers/{provider_id}/secret` accepts `api_key` with `min_length = 4` to support short local OpenCode server passwords (stored encrypted, write-only).
-- `POST /api/v1/providers/{provider_id}/test` accepts optional JSON body `{ "verify_inference": bool, "model": string | null }`. Returns `inference_verified: bool` alongside `status`, `latency_ms`, `message`, and `model_count`.
+- `POST /api/v1/providers/{provider_id}/test` accepts optional JSON body `{ "verify_inference": bool, "model": string | null }`. Returns `inference_verified: bool` alongside `status`, `latency_ms`, `message`, and `model_count`. For `nvidia`, whose model list is public, the test also sends a chat request without messages: 401 or 403 means the key is refused, and `message` says so when the key could not be checked.
 - `GET /api/v1/providers/{provider_id}/models` merges `options.manual_models` (`source: "manual"`) with live adapter discovery (`source: "discovered"`), returning manual models as a fallback if upstream discovery fails. Includes optional `supports_streaming` and `supports_tools` flags.
 - Calling `complete_with_provider()` or `stream_with_provider()` against a disabled provider fails with `PROVIDER_DISABLED` (HTTP 400).
 

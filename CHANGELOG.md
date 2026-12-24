@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — NVIDIA Provider (2026-12-24)
+
+### Added
+- **NVIDIA** as a provider type (`0011_nvidia_provider.sql`), with its address filled in. Your providers, keys, and agents are kept.
+- Its connection test also checks the key, because NVIDIA lists its models even for a wrong key.
+- NVIDIA keys (`nvapi-…`) are removed from logs, errors, and memories, like other keys.
+
 ## Unreleased — Control Center, Changes with Approval (2026-12-24)
 
 ### Before you update

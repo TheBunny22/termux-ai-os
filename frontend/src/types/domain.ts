@@ -17,6 +17,7 @@ export type ProviderType =
   | "openrouter"
   | "deepseek"
   | "anthropic"
+  | "nvidia"
   | "opencode"
   | "custom"
   | "llamacpp";

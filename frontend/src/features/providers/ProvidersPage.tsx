@@ -25,6 +25,7 @@ const DEFAULT_URLS: Record<ProviderType, string> = {
   openrouter: "https://openrouter.ai/api/v1",
   deepseek: "https://api.deepseek.com/v1",
   anthropic: "https://api.anthropic.com",
+  nvidia: "https://integrate.api.nvidia.com/v1",
   opencode: "http://127.0.0.1:4096",
   custom: "https://api.example.com/v1",
   llamacpp: "http://127.0.0.1:8081/v1",
@@ -689,6 +690,7 @@ export function ProvidersPage() {
                 <option value="openai">OpenAI</option>
                 <option value="gemini">Google Gemini</option>
                 <option value="anthropic">Anthropic</option>
+                <option value="nvidia">NVIDIA</option>
                 <option value="openrouter">OpenRouter</option>
                 <option value="deepseek">DeepSeek</option>
                 <option value="opencode">OpenCode Server (`opencode serve`)</option>

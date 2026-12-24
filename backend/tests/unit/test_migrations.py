@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "0008_templates_schedules",
         "0009_system_agent",
         "0010_system_actions",
+        "0011_nvidia_provider",
     ]
 
     second_run = apply_migrations(db)
@@ -61,6 +63,48 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "system_actions",
     }
     assert expected.issubset(tables)
+
+
+def test_adding_nvidia_keeps_providers_keys_and_agents(tmp_path: Path) -> None:
+    old = tmp_path / "old"
+    old.mkdir()
+    for path in DEFAULT_MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0011":
+            shutil.copy(path, old)
+    db = Database(tmp_path / "test.db")
+    apply_migrations(db, old)
+    add = (
+        "INSERT INTO provider_configs (id, name, provider_type, base_url, default_model, enabled,"
+        " options_json, created_at, updated_at)"
+        " VALUES (?, ?, ?, 'https://example.com/v1', 'm', 0, '{\"a\":1}', 't1', 't2');"
+    )
+    db.execute(add, ("p1", "Mine", "openrouter"))
+    db.execute(
+        "INSERT INTO provider_secrets (provider_id, ciphertext, nonce, masked_hint, updated_at)"
+        " VALUES ('p1', X'0102', X'03', '...abcd', 't2');"
+    )
+    db.execute(
+        "INSERT INTO agents (id, slug, name, provider_id, model, workspace_dir, created_at,"
+        " updated_at) VALUES ('a1', 'a', 'A', 'p1', 'm', 'w', 't1', 't2');"
+    )
+    tables = ("provider_configs", "provider_secrets", "agents")
+
+    def rows() -> list[list[tuple[object, ...]]]:
+        return [[tuple(r) for r in db.fetch_all(f"SELECT * FROM {t};")] for t in tables]
+
+    before = rows()
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(add, ("p2", "NVIDIA", "nvidia"))
+
+    apply_migrations(db)
+
+    assert rows() == before
+    assert db.fetch_all("PRAGMA foreign_key_check;") == []
+    db.execute(add, ("p2", "NVIDIA", "nvidia"))
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(add, ("p3", "Other", "unknown"))
+    db.execute("DELETE FROM provider_configs WHERE id = 'p1';")
+    assert db.fetch_all("SELECT * FROM provider_secrets;") == []
 
 
 def test_tampered_migration_checksum_fails_closed(tmp_path: Path) -> None:

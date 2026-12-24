@@ -9,6 +9,7 @@ from app.providers.custom_adapter import CustomProviderAdapter
 from app.providers.deepseek_adapter import DeepSeekAdapter
 from app.providers.gemini_adapter import GeminiAdapter
 from app.providers.llamacpp_adapter import LlamaCppAdapter
+from app.providers.nvidia_adapter import NvidiaAdapter
 from app.providers.openai_adapter import OpenAIAdapter
 from app.providers.opencode_adapter import OpenCodeAdapter
 from app.providers.openrouter_adapter import OpenRouterAdapter
@@ -41,6 +42,7 @@ def create_default_provider_registry(*, allow_private: bool = False) -> Provider
     registry.register(OpenRouterAdapter(allow_private=allow_private))
     registry.register(DeepSeekAdapter(allow_private=allow_private))
     registry.register(AnthropicAdapter(allow_private=allow_private))
+    registry.register(NvidiaAdapter(allow_private=allow_private))
     registry.register(OpenCodeAdapter(allow_private=allow_private))
     registry.register(CustomProviderAdapter(allow_private=allow_private))
     registry.register(LlamaCppAdapter())

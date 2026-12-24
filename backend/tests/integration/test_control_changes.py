@@ -585,7 +585,7 @@ def test_an_upgrade_keeps_data_and_the_table_refuses_bad_values(tmp_path: Path) 
         (PASSWORD,),
     )
     before = [tuple(r) for r in db.fetch_all("SELECT * FROM users;")]
-    assert apply_migrations(db) == ["0010_system_actions"]
+    assert apply_migrations(db)[0] == "0010_system_actions"
     assert [tuple(r) for r in db.fetch_all("SELECT * FROM users;")] == before
 
     insert = (

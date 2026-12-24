@@ -170,6 +170,10 @@ describe("ProvidersPage OpenCode & Custom management", () => {
       target: { value: "My Ollama" },
     });
     fireEvent.change(screen.getByLabelText(/Adapter Type/i), {
+      target: { value: "nvidia" },
+    });
+    expect(screen.getByLabelText(/Base URL/i)).toHaveValue("https://integrate.api.nvidia.com/v1");
+    fireEvent.change(screen.getByLabelText(/Adapter Type/i), {
       target: { value: "custom" },
     });
     fireEvent.change(screen.getByLabelText(/Base URL/i), {

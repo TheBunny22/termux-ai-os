@@ -59,9 +59,10 @@ def test_url_guard_allows_https_and_blocks_ssrf() -> None:
 
 
 def test_redaction_scrubs_secrets_and_headers() -> None:
-    raw = "Failed calling with sk-abc123def456ghi789 and Bearer mysecrettokenvalue"
+    raw = "Failed with sk-abc123def456ghi789, nvapi-Abc_123-def456g, Bearer mysecrettokenvalue"
     clean = redact_text(raw)
     assert "sk-abc123def456ghi789" not in clean
+    assert "nvapi-" not in clean
     assert "mysecrettokenvalue" not in clean
     assert "[REDACTED]" in clean
 

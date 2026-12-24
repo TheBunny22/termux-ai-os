@@ -94,7 +94,7 @@ def _parse_usage(raw: Any) -> TokenUsage:
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
-    """Shared implementation for OpenAI, OpenRouter, and DeepSeek APIs."""
+    """Shared implementation for OpenAI, OpenRouter, DeepSeek, and NVIDIA APIs."""
 
     def __init__(
         self,
