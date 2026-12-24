@@ -169,3 +169,41 @@ def test_f03_repair_drops_halves_split_by_trimming() -> None:
     assert [m.role for m in repaired] == ["user", "assistant", "tool", "user"]
     assert [t.id for t in repaired[1].tool_calls or []] == ["a"]
     assert repair_tool_pairs([assistant, user]) == [user]
+
+
+async def test_f04_cancel_flag_is_not_queried_per_token(tmp_path: Path) -> None:
+    async def long_stream(**_kw: Any) -> AsyncIterator[StreamChunk]:
+        for _ in range(500):
+            yield StreamChunk(type="text_delta", delta="x")
+
+    async with _console(tmp_path) as (app, c, aid):
+        app.state.provider_service.stream_with_provider = long_stream
+        repo = app.state.run_service._runs
+        original = repo.is_cancel_requested
+        checks = 0
+
+        def counting(run_id: str) -> bool:
+            nonlocal checks
+            checks += 1
+            return bool(original(run_id))
+
+        repo.is_cancel_requested = counting
+        done = await _run(c, aid, "long answer")
+        assert done["output_text"] == "x" * 500
+        assert checks < 50
+
+
+async def test_f04_cancel_still_stops_an_active_stream(tmp_path: Path) -> None:
+    async def endless_stream(**_kw: Any) -> AsyncIterator[StreamChunk]:
+        while True:
+            yield StreamChunk(type="text_delta", delta="x")
+            await asyncio.sleep(0.01)
+
+    async with _console(tmp_path) as (app, c, aid):
+        app.state.provider_service.stream_with_provider = endless_stream
+        created = await c.post(f"/api/v1/agents/{aid}/runs", json={"input_text": "go"})
+        run_id = str(created.json()["id"])
+        await asyncio.sleep(0.1)
+        # Flag set only in the database: the periodic check must still notice it.
+        assert app.state.run_service._runs.request_cancel(run_id)
+        assert (await _wait(c, aid, run_id))["status"] == "cancelled"

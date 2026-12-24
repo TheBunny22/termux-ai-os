@@ -37,6 +37,8 @@ from app.tools.registry import ToolRegistry
 logger = logging.getLogger("app.services.run_service")
 
 _DEFAULT_RUN_TIMEOUT_SEC = 120.0
+# In-process cancels interrupt the task directly; the stored flag is only a fallback.
+_CANCEL_POLL_INTERVAL_SEC = 0.25
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
@@ -704,6 +706,7 @@ class RunService:
         completion_tokens: int | None = None
         total_tokens: int | None = None
         first_token_seen = False
+        last_cancel_check = time.monotonic()
         tool_calls_made = 0
         tool_step_limit_hit = False
         completion_reason = "completed"
@@ -729,6 +732,7 @@ class RunService:
         async def _consume_stream() -> bool:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
+            nonlocal last_cancel_check
             for _step in range(max_iters + 1):
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
@@ -770,8 +774,11 @@ class RunService:
                     timeout_sec=timeout_sec,
                     tools=None if is_final_budget_pass else (tool_specs if tool_specs else None),
                 ):
-                    if self._runs.is_cancel_requested(run_id):
-                        return False
+                    now = time.monotonic()
+                    if now - last_cancel_check >= _CANCEL_POLL_INTERVAL_SEC:
+                        last_cancel_check = now
+                        if self._runs.is_cancel_requested(run_id):
+                            return False
 
                     if chunk.type == "text_delta" and chunk.delta:
                         if not first_token_seen:
