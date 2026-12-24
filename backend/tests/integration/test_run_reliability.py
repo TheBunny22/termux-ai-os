@@ -63,19 +63,23 @@ async def test_f01_history_and_message_list_keep_most_recent(tmp_path: Path) -> 
 
     async with _console(tmp_path) as (app, c, aid):
         repo = app.state.run_service._runs
-        for i in range(110):
-            repo.append_message(agent_id=aid, run_id=None, role="user", content=f"note {i}")
-
         app.state.provider_service.stream_with_provider = fake_stream
+        seed = (await _run(c, aid, "first question"))["id"]
+        for i in range(110):
+            repo.append_message(
+                agent_id=aid, run_id=seed, role="user", content=f"note {i} " + "x" * 400
+            )
+
         assert (await _run(c, aid, "latest question"))["status"] == "completed"
 
         user_texts = [m.content for m in sent if m.role == "user"]
-        assert user_texts[-2:] == ["note 109", "latest question"]
-        assert "note 0" not in user_texts
+        assert user_texts[-2].startswith("note 109 ")
+        assert user_texts[-1] == "latest question"
+        assert not any(t.startswith("note 0 ") for t in user_texts)
 
         listed = [m["content"] for m in (await c.get(f"/api/v1/agents/{aid}/messages")).json()]
         assert len(listed) == 100
-        assert listed[-3:] == ["note 109", "latest question", "ok"]
+        assert [m.split(" x")[0] for m in listed[-3:]] == ["note 109", "latest question", "ok"]
 
 
 async def test_f02_unexpected_errors_never_strand_runs(tmp_path: Path) -> None:

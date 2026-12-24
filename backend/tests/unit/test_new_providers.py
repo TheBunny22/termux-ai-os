@@ -356,6 +356,7 @@ def test_migration_0002_preserves_existing_provider_and_agent_fk(tmp_path: Path)
         "0002_opencode_custom_providers",
         "0003_agent_core",
         "0004_skills",
+        "0005_conversations",
     ]
     assert db.fetch_all("PRAGMA foreign_key_check;") == []
     prov = db.fetch_one("SELECT name, provider_type FROM provider_configs WHERE id = 'prov-g1';")

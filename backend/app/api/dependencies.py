@@ -13,6 +13,7 @@ from app.security.tokens import hash_token
 from app.services.agent_core_service import AgentCoreService
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
+from app.services.conversation_service import ConversationService
 from app.services.extension_service import ExtensionService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
@@ -57,6 +58,11 @@ def get_skill_service(request: Request) -> SkillService:
 
 def get_system_service(request: Request) -> SystemService:
     svc: SystemService = request.app.state.system_service
+    return svc
+
+
+def get_conversation_service(request: Request) -> ConversationService:
+    svc: ConversationService = request.app.state.conversation_service
     return svc
 
 

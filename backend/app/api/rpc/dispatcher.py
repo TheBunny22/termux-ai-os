@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from app.api.dependencies import (
     get_agent_service,
+    get_conversation_service,
     get_extension_service,
     get_provider_service,
     get_run_service,
@@ -91,6 +92,10 @@ def _req_str(params: dict[str, Any], key: str) -> str:
     return val.strip()
 
 
+def _opt_str(params: dict[str, Any], key: str) -> str | None:
+    return _req_str(params, key) if params.get(key) is not None else None
+
+
 async def _system_overview(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
     return get_system_service(req).get_overview(p)
 
@@ -157,17 +162,32 @@ async def _agent_processes(req: Request, p: Principal, params: dict[str, Any]) -
 
 
 async def _agent_messages(req: Request, p: Principal, params: dict[str, Any]) -> Any:
-    return get_run_service(req).list_messages(p, _req_str(params, "agent_id"))
+    return get_run_service(req).list_messages(
+        p, _req_str(params, "agent_id"), _opt_str(params, "conversation_id")
+    )
+
+
+async def _conversation_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).list_conversations(p, _req_str(params, "agent_id"))
+
+
+async def _conversation_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_conversation_service(req).create_conversation(p, _req_str(params, "agent_id"))
 
 
 async def _run_create(req: Request, p: Principal, params: dict[str, Any]) -> Any:
     agent_id = _req_str(params, "agent_id")
-    payload = RunCreateRequest(input_text=_req_str(params, "input_text"))
+    payload = RunCreateRequest(
+        input_text=_req_str(params, "input_text"),
+        conversation_id=_opt_str(params, "conversation_id"),
+    )
     return get_run_service(req).create_run(p, agent_id, payload)
 
 
 async def _run_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
-    return get_run_service(req).list_runs(p, _req_str(params, "agent_id"))
+    return get_run_service(req).list_runs(
+        p, _req_str(params, "agent_id"), _opt_str(params, "conversation_id")
+    )
 
 
 async def _run_get(req: Request, p: Principal, params: dict[str, Any]) -> Any:
@@ -322,6 +342,8 @@ _METHODS: dict[str, RpcHandler] = {
     "agent.enable": _agent_enable,
     "agent.processes.list": _agent_processes,
     "agent.messages.list": _agent_messages,
+    "agent.conversation.list": _conversation_list,
+    "agent.conversation.create": _conversation_create,
     "agent.run.create": _run_create,
     "agent.run.list": _run_list,
     "agent.run.get": _run_get,
@@ -368,6 +390,8 @@ _METHOD_SCOPES: dict[str, str] = {
     "agent.enable": "agents:control",
     "agent.processes.list": "agents:read",
     "agent.messages.list": "agents:read",
+    "agent.conversation.list": "agents:read",
+    "agent.conversation.create": "runs:execute",
     "agent.run.create": "runs:execute",
     "agent.run.list": "agents:read",
     "agent.run.get": "agents:read",

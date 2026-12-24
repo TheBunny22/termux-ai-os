@@ -14,11 +14,14 @@ class WsTicketResponse(BaseModel):
 
 class RunCreateRequest(BaseModel):
     input_text: str = Field(min_length=1, max_length=16000)
+    # Omitted: continue the agent's most recent chat.
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class RunResponse(BaseModel):
     id: str
     agent_id: str
+    conversation_id: str | None = None
     status: str
     input_text: str
     output_text: str | None = None
@@ -40,6 +43,7 @@ class AgentMessageResponse(BaseModel):
     id: str
     agent_id: str
     run_id: str | None = None
+    conversation_id: str | None = None
     role: str
     content: str
     tool_name: str | None = None

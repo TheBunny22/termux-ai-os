@@ -25,6 +25,7 @@ class RunRepository:
         provider_type: str | None,
         model: str | None,
         max_concurrent: int | None = None,
+        conversation_id: str | None = None,
     ) -> sqlite3.Row | None:
         with self._db.write() as conn:
             if max_concurrent is not None:
@@ -42,8 +43,8 @@ class RunRepository:
                 """
                 INSERT INTO agent_runs (
                     id, agent_id, process_id, initiated_by, status, input_text,
-                    provider_type, model, cancel_requested, created_at
-                ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?);
+                    provider_type, model, cancel_requested, created_at, conversation_id
+                ) VALUES (?, ?, NULL, ?, 'queued', ?, ?, ?, 0, ?, ?);
                 """,
                 (
                     run_id,
@@ -53,6 +54,7 @@ class RunRepository:
                     provider_type,
                     model,
                     now,
+                    conversation_id,
                 ),
             )
         row = self.get_run(run_id)
@@ -62,10 +64,16 @@ class RunRepository:
     def get_run(self, run_id: str) -> sqlite3.Row | None:
         return self._db.fetch_one("SELECT * FROM agent_runs WHERE id = ?;", (run_id,))
 
-    def list_runs(self, agent_id: str, limit: int = 50) -> list[sqlite3.Row]:
+    def list_runs(
+        self, agent_id: str, limit: int = 50, *, conversation_id: str | None = None
+    ) -> list[sqlite3.Row]:
         return self._db.fetch_all(
-            "SELECT * FROM agent_runs WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?;",
-            (agent_id, limit),
+            """
+            SELECT * FROM agent_runs
+            WHERE agent_id = ? AND (? IS NULL OR conversation_id = ?)
+            ORDER BY created_at DESC LIMIT ?;
+            """,
+            (agent_id, conversation_id, conversation_id, limit),
         )
 
     def mark_running(self, run_id: str) -> bool:
@@ -160,14 +168,16 @@ class RunRepository:
         tool_call_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> sqlite3.Row:
+        """Store a message in the chat its run belongs to."""
         msg_id = str(uuid.uuid4())
         now = utc_now_iso()
         self._db.execute(
             """
             INSERT INTO agent_messages (
                 id, agent_id, run_id, role, content, tool_name, tool_call_id,
-                metadata_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                metadata_json, created_at, conversation_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                      (SELECT conversation_id FROM agent_runs WHERE id = ?));
             """,
             (
                 msg_id,
@@ -179,20 +189,24 @@ class RunRepository:
                 tool_call_id,
                 json.dumps(redact_mapping(metadata or {})),
                 now,
+                run_id,
             ),
         )
         row = self._db.fetch_one("SELECT * FROM agent_messages WHERE id = ?;", (msg_id,))
         assert row is not None
         return row
 
-    def list_messages(self, agent_id: str, limit: int = 100) -> list[sqlite3.Row]:
+    def list_messages(
+        self, agent_id: str, limit: int = 100, *, conversation_id: str | None = None
+    ) -> list[sqlite3.Row]:
         """Return the most recent ``limit`` messages in chronological order."""
         rows = self._db.fetch_all(
             """
-            SELECT * FROM agent_messages WHERE agent_id = ?
+            SELECT * FROM agent_messages
+            WHERE agent_id = ? AND (? IS NULL OR conversation_id = ?)
             ORDER BY created_at DESC, rowid DESC LIMIT ?;
             """,
-            (agent_id, limit),
+            (agent_id, conversation_id, conversation_id, limit),
         )
         rows.reverse()
         return rows

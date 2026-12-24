@@ -18,6 +18,7 @@ def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
         "0002_opencode_custom_providers",
         "0003_agent_core",
         "0004_skills",
+        "0005_conversations",
     ]
 
     second_run = apply_migrations(db)
