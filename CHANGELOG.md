@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Mobile Networks (2026-12-24)
+
+### Fixed
+- Adding or using a provider, MCP server, or web tool no longer fails with "URL resolves to a blocked non-routable or metadata address" on mobile networks that translate IPv4 addresses (NAT64). Private and unsafe addresses stay blocked, also in translated form.
+
 ## Unreleased — NVIDIA Provider (2026-12-24)
 
 ### Added

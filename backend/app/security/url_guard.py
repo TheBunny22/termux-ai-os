@@ -9,10 +9,14 @@ from urllib.parse import urlparse
 from app.domain.errors import policy_denied
 
 _LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+# IPv6-only mobile networks put the IPv4 address in the last 32 bits (NAT64, RFC 6052).
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 
 
 def _check_ip(ip_text: str, allow_loopback: bool, allow_private: bool) -> None:
     ip = ipaddress.ip_address(ip_text)
+    if ip in _NAT64:
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         raise policy_denied("URL resolves to a blocked non-routable or metadata address.")
     if ip.is_loopback and not allow_loopback:

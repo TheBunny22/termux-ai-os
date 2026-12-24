@@ -123,8 +123,9 @@ All permission checks run inside **internal services** (defense in depth), never
 `security/url_guard.py` validates every provider `base_url` and HTTP MCP server URL before persistence **and** again before opening a socket (to prevent DNS rebinding):
 1. Permit only `https://` for remote hosts (explicit allowlist exception: `http://127.0.0.1` / `http://[::1]` **only** when configuring future local `llamacpp` in M10 or an explicitly admin-approved loopback MCP server).
 2. Block link-local (`169.254.0.0/16`, `fe80::/10`), cloud metadata IPs, multicast, unspecified (`0.0.0.0`), and RFC1918 private LAN ranges by default unless explicitly permitted by an admin allowlist setting.
-3. Disable HTTP redirects (or re-validate every redirect hop through `url_guard`).
-4. Enforce connect/read timeouts and max response size caps.
+3. For addresses in `64:ff9b::/96` (NAT64, used by IPv6-only mobile networks), apply the same rules to the IPv4 address inside.
+4. Disable HTTP redirects (or re-validate every redirect hop through `url_guard`).
+5. Enforce connect/read timeouts and max response size caps.
 
 ---
 
