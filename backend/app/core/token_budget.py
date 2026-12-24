@@ -11,12 +11,18 @@ from app.core.history import repair_tool_pairs
 from app.core.intelligence import ContextConfig
 from app.providers.base import ChatMessage, ToolSpec
 
+_MIN_TOOL_TOKENS = 100
+_CUT_NOTE_TOKENS = 20
+
 
 def estimate_tokens(text: str) -> int:
-    """Lightweight Termux-safe heuristic (~4 chars/token)."""
+    """Lightweight Termux-safe heuristic: ~4 ASCII chars per token, 1 per other character."""
     if not text:
         return 0
-    return max(1, math.ceil(len(text) / 4))
+    if text.isascii():
+        return math.ceil(len(text) / 4)
+    other = sum(1 for c in text if not c.isascii())
+    return math.ceil((len(text) - other) / 4) + other
 
 
 def estimate_message_tokens(msg: ChatMessage) -> int:
@@ -92,6 +98,60 @@ def _compact_tool_text(content: str, max_chars: int = 1200) -> str:
     )
 
 
+def _shorten(msg: ChatMessage, max_tokens: int) -> ChatMessage:
+    """Cut a message to about ``max_tokens``, telling the model that text is missing."""
+    tokens = estimate_tokens(msg.content)
+    if tokens <= max_tokens:
+        return msg
+    keep = int(len(msg.content) * max_tokens / tokens)
+    note = f"\n… [{len(msg.content) - keep} characters removed to fit the context window]"
+    return msg.model_copy(update={"content": msg.content[:keep] + note})
+
+
+def fit_tool_results(messages: list[ChatMessage], input_limit: int) -> int:
+    """Shorten tool results in place until the prompt fits; return how many were cut.
+
+    Older results are cut first. The latest batch, which the model has not read yet, shares
+    whatever room is left.
+    """
+    excess = sum(estimate_message_tokens(m) for m in messages) - input_limit
+    if excess <= 0:
+        return 0
+    calls = [i for i, m in enumerate(messages) if m.tool_calls]
+    latest_start = calls[-1] if calls else len(messages)
+    tool_rows = [i for i, m in enumerate(messages) if m.role == "tool"]
+    cut = 0
+
+    def shorten(index: int, max_tokens: int) -> None:
+        nonlocal excess, cut
+        before = estimate_message_tokens(messages[index])
+        shorter = _shorten(messages[index], max_tokens)
+        after = estimate_message_tokens(shorter)
+        if after < before:
+            messages[index] = shorter
+            excess -= before - after
+            cut += 1
+
+    for i in tool_rows:
+        if excess <= 0:
+            return cut
+        if i < latest_start:
+            shorten(i, _MIN_TOOL_TOKENS)
+    if excess <= 0:
+        return cut
+    latest = sorted(
+        (i for i in tool_rows if i > latest_start),
+        key=lambda i: estimate_tokens(messages[i].content),
+    )
+    room = sum(estimate_tokens(messages[i].content) for i in latest) - excess
+    for position, i in enumerate(latest):
+        # Smallest first, so results that need less than an equal share leave room for the rest.
+        share = max(_MIN_TOOL_TOKENS, room // (len(latest) - position) - _CUT_NOTE_TOKENS)
+        shorten(i, share)
+        room -= estimate_tokens(messages[i].content)
+    return cut
+
+
 def summarize_messages(
     dropped: list[ChatMessage],
     *,
@@ -125,6 +185,12 @@ def summarize_messages(
     return "\n".join(lines)
 
 
+def input_token_limit(config: ContextConfig, tools: list[ToolSpec]) -> int:
+    """Tokens available for messages after reserving output, safety margin, and tool schemas."""
+    reserved = config.max_output_tokens + config.safety_margin + estimate_tools_tokens(tools)
+    return max(512, config.context_window - reserved)
+
+
 class TokenBudgetManager:
     """Allocates context-window tokens with priority protection for system & user messages."""
 
@@ -141,10 +207,7 @@ class TokenBudgetManager:
         pending_steps: list[str] | None = None,
     ) -> BuiltContext:
         tool_tokens = estimate_tools_tokens(tools)
-        input_limit = max(
-            512,
-            config.context_window - config.max_output_tokens - config.safety_margin - tool_tokens,
-        )
+        input_limit = input_token_limit(config, tools)
 
         system_msg = ChatMessage(role="system", content=system_prompt) if system_prompt else None
         system_tokens = estimate_message_tokens(system_msg) if system_msg else 0

@@ -15,7 +15,12 @@ from app.core.intelligence import AgentIntelligenceConfig, PlanStepSchema
 from app.core.loop_controller import AgenticLoopController
 from app.core.memory_manager import wrap_untrusted_memories
 from app.core.planner import PlanningEngine
-from app.core.token_budget import TokenBudgetManager
+from app.core.token_budget import (
+    TokenBudgetManager,
+    estimate_message_tokens,
+    fit_tool_results,
+    input_token_limit,
+)
 from app.db.repositories.agents import AgentRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
@@ -815,6 +820,28 @@ class RunService:
             extra={"model": model},
         )
 
+        input_limit = input_token_limit(intel.context, tool_specs)
+
+        def _fit_context() -> None:
+            """Keep the growing prompt inside the window and report its real size."""
+            cut = fit_tool_results(messages, input_limit)
+            used = sum(estimate_message_tokens(m) for m in messages)
+            total = used + context_metrics_dict["tool_tokens"]
+            context_metrics_dict["estimated_input_tokens"] = max(
+                total, context_metrics_dict["estimated_input_tokens"]
+            )
+            context_metrics_dict["available_budget"] = max(0, input_limit - used)
+            context_metrics_dict["overflow_warning"] |= used > input_limit
+            if not cut:
+                return
+            context_metrics_dict["compactions"] += cut
+            note = "Shortened tool results to fit the context window."
+            if note not in context_metrics_dict["notes"]:
+                context_metrics_dict["notes"].append(note)
+            self._emit_stage(
+                run_id=run_id, agent_id=agent_id, stage="context_compaction", message=note
+            )
+
         async def _consume_stream() -> bool:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
@@ -846,6 +873,7 @@ class RunService:
                             "summarizing collected results…"
                         ),
                     )
+                _fit_context()
                 step_text_parts: list[str] = []
                 step_tool_calls: list[ToolCallRequest] = []
                 step_prompt_tokens: int | None = None
