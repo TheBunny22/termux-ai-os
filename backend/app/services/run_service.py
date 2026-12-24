@@ -31,6 +31,7 @@ from app.security.redaction import redact_mapping, redact_text
 from app.services.agent_core_service import AgentCoreService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
+from app.services.skill_service import SKILL_TOOL_NAME, SkillService
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
 
@@ -97,6 +98,7 @@ class RunService:
         tool_registry: ToolRegistry | None = None,
         tool_executor: ToolExecutor | None = None,
         agent_core: AgentCoreService | None = None,
+        skills: SkillService | None = None,
     ) -> None:
         self._runs = runs_repo
         self._agents = agent_repo
@@ -108,6 +110,7 @@ class RunService:
         self._tool_registry = tool_registry
         self._tool_executor = tool_executor
         self._agent_core = agent_core
+        self._skills = skills
         self._token_budget = TokenBudgetManager()
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
@@ -658,6 +661,8 @@ class RunService:
                 include_tools=bool(tool_specs),
             )
         system_prompt = str(agent_row["system_prompt"]).strip()
+        if self._skills is not None and any(t.name == SKILL_TOOL_NAME for t in tool_specs):
+            system_prompt = f"{system_prompt}\n\n{self._skills.prompt_block(agent_id)}".strip()
         built_ctx = self._token_budget.build(
             config=intel.context,
             system_prompt=system_prompt,

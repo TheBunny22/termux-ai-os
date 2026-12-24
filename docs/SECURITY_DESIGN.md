@@ -152,6 +152,12 @@ All permission checks run inside **internal services** (defense in depth), never
 
 ---
 
+### Agent Skills
+
+Skills are instruction text and are never executed. They start disabled, need `admin` approval of an exact SHA-256 fingerprint, are re-checked on every load, and grant no tool permission except the read-only `skill_load`. See [AGENT_SKILLS.md](AGENT_SKILLS.md).
+
+---
+
 ## 10. HTTP Security Headers & Transport Defaults
 
 - **Default bind:** `127.0.0.1:8000` (loopback only). Binding to `0.0.0.0` requires explicit opt-in flag (`TERMUX_AI_OS_ALLOW_NON_LOOPBACK=true`) and emits a prominent startup security warning.

@@ -445,3 +445,12 @@ Adds 4 SQLite-native Agent Core tables without altering existing tables or rows:
 - `agent_intelligence_configs` — per-agent JSON overrides (`memory`, `context`, `loop`, `planning`) + optional `profile_id`.
 - `agent_memories` — isolated per-agent persistent memories (`working`, `short_term`, `long_term`, `episodic`, `semantic`) with importance, version, SHA-256 `content_hash` deduplication, `access_count`, and optional `expires_at` pruning.
 - `agent_execution_states` — per-run persisted state (`current_phase`, `plan_json`, `completed_steps_json`, `pending_steps_json`, `memory_refs_json`, `saved_memory_refs_json`, `context_summary`, `context_metrics_json`, iteration/tool/retry/no-progress counters, `resumable`, `completion_reason`).
+
+---
+
+## Migration `0004_skills.sql`
+
+Adds 2 tables without altering existing tables or rows:
+
+- `skills` — one row per discovered skill: `id` (folder name), `description`, `source` (`bundled` | `user`), `content_hash` (SHA-256 of all files), `enabled` (default `0`), `last_error`. Skill text stays on disk.
+- `agent_skills` — `(agent_id, skill_id)` assignments, removed with either parent (`ON DELETE CASCADE`).

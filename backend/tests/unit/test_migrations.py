@@ -10,13 +10,14 @@ from app.db.connection import Database
 from app.db.migrator import apply_migrations
 
 
-def test_migrations_create_all_18_tables_idempotently(tmp_path: Path) -> None:
+def test_migrations_create_all_tables_idempotently(tmp_path: Path) -> None:
     db = Database(tmp_path / "db" / "test.db")
     applied = apply_migrations(db)
     assert applied == [
         "0001_initial",
         "0002_opencode_custom_providers",
         "0003_agent_core",
+        "0004_skills",
     ]
 
     second_run = apply_migrations(db)
@@ -48,6 +49,8 @@ def test_migrations_create_all_18_tables_idempotently(tmp_path: Path) -> None:
         "audit_logs",
         "system_settings",
         "metrics_snapshots",
+        "skills",
+        "agent_skills",
     }
     assert expected.issubset(tables)
 

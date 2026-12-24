@@ -22,6 +22,8 @@ from app.api.rest.extensions import mcp_router, plugins_router, tools_router
 from app.api.rest.health import router as health_router
 from app.api.rest.providers import router as providers_router
 from app.api.rest.runs import router as runs_router
+from app.api.rest.skills import agent_skills_router
+from app.api.rest.skills import router as skills_router
 from app.api.rest.system import router as system_router
 from app.api.rpc.dispatcher import router as rpc_router
 from app.api.ws.gateway import router as ws_router
@@ -36,6 +38,7 @@ from app.db.repositories.auth import AuthRepository
 from app.db.repositories.extensions import ExtensionRepository
 from app.db.repositories.providers import ProviderRepository
 from app.db.repositories.runs import RunRepository
+from app.db.repositories.skills import SkillRepository
 from app.db.repositories.system import SystemRepository
 from app.events.bus import EventBus
 from app.logging_config import configure_logging
@@ -50,9 +53,11 @@ from app.services.extension_service import ExtensionService
 from app.services.health_service import HealthService
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
+from app.tools.builtins.skills import get_skill_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -149,6 +154,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     agent_core_service = AgentCoreService(agent_core_repo, agent_repo, system_repo)
     for definition, handler in get_memory_tools(agent_core_service):
         tool_registry.register(definition, handler)
+    skill_service = SkillService(resolved_settings, SkillRepository(db), agent_repo, system_repo)
+    skill_service.sync()
+    for definition, handler in get_skill_tools(skill_service):
+        tool_registry.register(definition, handler)
     run_service = RunService(
         runs_repo,
         agent_repo,
@@ -160,6 +169,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tool_registry=tool_registry,
         tool_executor=tool_executor,
         agent_core=agent_core_service,
+        skills=skill_service,
     )
     system_service = SystemService(
         resolved_settings,
@@ -220,6 +230,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.agent_core_service = agent_core_service
     application.state.extension_service = ext_service
     application.state.run_service = run_service
+    application.state.skill_service = skill_service
     application.state.system_service = system_service
 
     application.add_middleware(RequestContextMiddleware)
@@ -241,6 +252,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(execution_profiles_router, prefix="/api/v1")
     application.include_router(agent_core_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
+    application.include_router(skills_router, prefix="/api/v1")
+    application.include_router(agent_skills_router, prefix="/api/v1")
     application.include_router(plugins_router, prefix="/api/v1")
     application.include_router(mcp_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")

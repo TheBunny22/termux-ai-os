@@ -23,6 +23,7 @@ import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { getAgentStateBadge } from "../../utils/agentStateBadge";
 import { formatBytes, formatRelativeTime } from "../../utils/format";
 import { AgentIntelligenceSection } from "./AgentIntelligenceSection";
+import { AgentSkillsSection } from "./AgentSkillsSection";
 
 interface AgentDetailsPageProps {
   agentId: string;
@@ -118,6 +119,16 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
       notify("Permissions saved to SQLite.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Failed to save permissions.", "error");
+    }
+  };
+
+  const refreshPermissions = async () => {
+    try {
+      const saved = await agentsApi.listPermissions(agentId);
+      setData((prev) => ({ ...prev, perms: saved }));
+    } catch {
+      // Stale grants could overwrite the new ones on the next save, so reload everything.
+      reload();
     }
   };
 
@@ -408,6 +419,8 @@ export function AgentDetailsPage({ agentId, onNavigate }: AgentDetailsPageProps)
           </div>
         </div>
       </section>
+
+      <AgentSkillsSection agentId={agentId} onAssigned={refreshPermissions} />
 
       <section className="section-block">
         <div className="section-header">

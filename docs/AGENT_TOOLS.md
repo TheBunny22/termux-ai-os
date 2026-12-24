@@ -11,6 +11,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 | `backend/app/tools/executor.py` | Mandatory security gateway: global enable check, default-deny per-agent RBAC, JSON Schema validation, workspace confinement, timeout, output byte cap, secret redaction, `event_logs`, `audit_logs`, and WS events |
 | `backend/app/tools/builtins/workspace.py` | Builtin workspace/time tools (`time.now`, `workspace.list_files`, `workspace.read_file`, `workspace.write_file`, `workspace.search_text`) |
 | `backend/app/tools/builtins/research.py` | Builtin read-only public web research tools (`web_search`, `web_fetch`, `research_search`, `github_search`) |
+| `backend/app/tools/builtins/skills.py` | Builtin read-only `skill_load` tool for assigned skills |
 
 ## 2. Registered Builtin Tools
 
@@ -25,6 +26,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 | `web_fetch` | `web_research:read` | `low` | 30s | 32 KiB | SSRF-guarded HTML/text extraction |
 | `research_search` | `web_research:read` | `low` | 30s | 32 KiB | arXiv Atom API paper search |
 | `github_search` | `web_research:read` | `low` | 30s | 32 KiB | GitHub repository search & repo releases lookup |
+| `skill_load` | `read_only` | `low` | 10s | 64 KiB | Read an assigned skill; granted by assigning a skill ([AGENT_SKILLS.md](AGENT_SKILLS.md)) |
 
 > No unrestricted shell/terminal execution tool exists.
 

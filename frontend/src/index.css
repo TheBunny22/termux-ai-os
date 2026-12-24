@@ -4048,3 +4048,14 @@ body {
     min-width: 40px;
   }
 }
+
+.skill-instructions {
+  max-height: 50dvh;
+  margin: 12px 0 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

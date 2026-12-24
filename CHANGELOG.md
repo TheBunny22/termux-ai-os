@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Run Reliability & Agent Skills (2026-12-24)
+
+### Added
+- **Agent skills (`0004_skills.sql`):** admins can review, approve, and assign `SKILL.md` instruction folders to agents. Agents see names and descriptions, and load full text on demand through the read-only `skill_load` tool. Added REST and JSON-RPC methods, a Skills page, and per-agent assignment. See `docs/AGENT_SKILLS.md`.
+
+### Fixed
+- **F-01:** long conversations sent the oldest messages to the model instead of the most recent ones.
+- **F-02:** an unexpected error, or a cancel before the run started, left the run `running` or `queued` and blocked the agent.
+- **F-03:** tool results from earlier turns were replayed without the tool call they answer.
+- **F-05:** streaming requests now retry temporary provider failures, using the agent's `max_retries`, as long as no output has arrived.
+
+### Performance
+- **F-04:** the cancel flag is checked every 0.25 s while streaming instead of once per token.
+
 ## Unreleased — Interactive Console & Inbound MCP Upgrade (2026-12-21)
 
 ### Added

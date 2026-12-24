@@ -17,6 +17,7 @@ from app.services.extension_service import ExtensionService
 from app.services.principal import Principal
 from app.services.provider_service import ProviderService
 from app.services.run_service import RunService
+from app.services.skill_service import SkillService
 from app.services.system_service import SystemService
 
 SESSION_COOKIE_NAME = "tao_session"
@@ -46,6 +47,11 @@ def get_provider_service(request: Request) -> ProviderService:
 
 def get_extension_service(request: Request) -> ExtensionService:
     svc: ExtensionService = request.app.state.extension_service
+    return svc
+
+
+def get_skill_service(request: Request) -> SkillService:
+    svc: SkillService = request.app.state.skill_service
     return svc
 
 

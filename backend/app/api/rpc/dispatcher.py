@@ -15,6 +15,7 @@ from app.api.dependencies import (
     get_extension_service,
     get_provider_service,
     get_run_service,
+    get_skill_service,
     get_system_service,
     require_principal,
 )
@@ -22,6 +23,7 @@ from app.domain.errors import AppError
 from app.schemas.agents import AgentCreateRequest, AgentUpdateRequest
 from app.schemas.extensions import ToolInvokeRequest
 from app.schemas.runs import RunCreateRequest
+from app.schemas.skills import AgentSkillsUpdateRequest, SkillApproveRequest
 from app.schemas.system import SystemSettingsUpdateRequest
 from app.security.rbac import require_scope
 from app.services.principal import Principal
@@ -206,6 +208,38 @@ async def _plugin_reload(req: Request, p: Principal, params: dict[str, Any]) -> 
     return get_extension_service(req).reload_plugin(p, _req_str(params, "plugin_id"))
 
 
+async def _skill_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_skill_service(req).list_skills(p)
+
+
+async def _skill_get(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).get_skill(p, _req_str(params, "skill_id"))
+
+
+async def _skill_discover(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
+    return get_skill_service(req).discover(p)
+
+
+async def _skill_enable(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = SkillApproveRequest.model_validate(params)
+    return get_skill_service(req).approve(p, _req_str(params, "skill_id"), payload.content_hash)
+
+
+async def _skill_disable(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).disable(p, _req_str(params, "skill_id"))
+
+
+async def _agent_skills_list(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    return get_skill_service(req).list_agent_skills(p, _req_str(params, "agent_id"))
+
+
+async def _agent_skills_set(req: Request, p: Principal, params: dict[str, Any]) -> Any:
+    payload = AgentSkillsUpdateRequest.model_validate(params)
+    return get_skill_service(req).set_agent_skills(
+        p, _req_str(params, "agent_id"), payload.skill_ids
+    )
+
+
 async def _mcp_list(req: Request, p: Principal, _params: dict[str, Any]) -> Any:
     return get_extension_service(req).list_mcp_servers(p)
 
@@ -299,6 +333,13 @@ _METHODS: dict[str, RpcHandler] = {
     "plugin.enable": _plugin_enable,
     "plugin.disable": _plugin_disable,
     "plugin.reload": _plugin_reload,
+    "skill.list": _skill_list,
+    "skill.get": _skill_get,
+    "skill.discover": _skill_discover,
+    "skill.enable": _skill_enable,
+    "skill.disable": _skill_disable,
+    "agent.skills.list": _agent_skills_list,
+    "agent.skills.set": _agent_skills_set,
     "mcp.list": _mcp_list,
     "mcp.syncTools": _mcp_sync_tools,
     "tool.list": _tool_list,
@@ -338,6 +379,13 @@ _METHOD_SCOPES: dict[str, str] = {
     "plugin.enable": "tools:control",
     "plugin.disable": "tools:control",
     "plugin.reload": "tools:control",
+    "skill.list": "tools:read",
+    "skill.get": "tools:read",
+    "skill.discover": "tools:control",
+    "skill.enable": "tools:control",
+    "skill.disable": "tools:control",
+    "agent.skills.list": "agents:read",
+    "agent.skills.set": "agents:control",
     "mcp.list": "tools:read",
     "mcp.syncTools": "tools:control",
     "tool.list": "tools:read",

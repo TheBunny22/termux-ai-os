@@ -150,6 +150,19 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `POST` | `/plugins/{plugin_id}/reload` | `admin` | Reload enabled plugin safely |
 | `DELETE` | `/plugins/{plugin_id}` | `admin` | Unregister plugin metadata |
 
+### 3.6.1 Agent Skills
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/skills` | `viewer+` | List known skills with approval state |
+| `POST` | `/skills/discover` | `admin` | Rescan bundled skills and `$DATA_DIR/skills/` |
+| `GET` | `/skills/{skill_id}` | `viewer+` | Current instructions, file list, and `content_hash` for review |
+| `POST` | `/skills/{skill_id}/enable` | `admin` | Approve the reviewed `{ "content_hash" }`; `409` if files changed |
+| `POST` | `/skills/{skill_id}/disable` | `admin` | Disable for all agents |
+| `GET` | `/agents/{agent_id}/skills` | `viewer+` | Skills assigned to an agent |
+| `PUT` | `/agents/{agent_id}/skills` | `admin` | Replace assignments with `{ "skill_ids": [...] }` (max 20); also sets the agent's `skill_load` grant |
+
+API tokens need `tools:read` / `tools:control` for `/skills`, and `agents:read` / `agents:control` for agent assignments.
+
 ### 3.7 MCP Servers & Unified Tools
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
@@ -274,6 +287,10 @@ Stack traces, SQL queries, filesystem absolute paths, provider API keys, and raw
 | `provider` | `provider.test` | `operator` | `ProviderService` |
 | `plugin` | `plugin.list` | `viewer` | `ExtensionService` |
 | `plugin` | `plugin.enable`, `plugin.disable`, `plugin.reload` | `admin` | `ExtensionService` |
+| `skill` | `skill.list`, `skill.get` | `viewer` | `SkillService` |
+| `skill` | `skill.discover`, `skill.enable`, `skill.disable` | `admin` | `SkillService` |
+| `agent.skills` | `agent.skills.list` | `viewer` | `SkillService` |
+| `agent.skills` | `agent.skills.set` | `admin` | `SkillService` |
 | `mcp` | `mcp.list` | `viewer` | `ExtensionService` |
 | `mcp` | `mcp.syncTools` | `admin` | `ExtensionService` |
 | `tool` | `tool.list`, `tool.history` | `viewer` | `ExtensionService` |

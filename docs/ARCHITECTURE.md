@@ -179,6 +179,7 @@ Termux AI OS/
 │   │   │   ├── manifest.py          # Plugin manifest schema & validator
 │   │   │   ├── loader.py            # Safe discovery, hash verification, enable/disable
 │   │   │   └── host.py              # Controlled plugin invocation wrapper
+│   │   ├── skills/                  # Bundled SKILL.md folders (see AGENT_SKILLS.md)
 │   │   ├── mcp/
 │   │   │   ├── client.py            # MCP protocol client (stdio & HTTP transports)
 │   │   │   ├── manager.py           # Server lifecycle, tool sync, health tracking
@@ -324,6 +325,7 @@ $TERMUX_AI_OS_DATA_DIR/
 │   └── agents/
 │       └── <agent_id>/              # Rotating per-agent stdout/stderr/runtime logs
 ├── plugins/                         # Local Python plugin packages
+├── skills/                          # User-added SKILL.md folders (read, never executed)
 └── backups/                         # Verified SQLite backup snapshots
 ```
 

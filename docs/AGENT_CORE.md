@@ -46,3 +46,11 @@ flowchart TD
 - [API_SPECIFICATION.md](API_SPECIFICATION.md)
 - [SECURITY_DESIGN.md](SECURITY_DESIGN.md)
 - [TERMUX_SETUP.md](TERMUX_SETUP.md)
+
+## Run Reliability Guarantees
+
+- **History:** the most recent messages are sent, in order. Tool results are replayed together with the tool call they answer, and unpaired halves are dropped (`backend/app/core/history.py`).
+- **Finalization:** every run ends as `completed`, `failed`, or `cancelled`, including after an unexpected error or a cancel before it starts. Unexpected errors are logged and reported as `INTERNAL_ERROR` without internal details.
+- **Cancellation:** the cancel flag is polled every 0.25 s while streaming.
+- **Provider retries:** temporary failures are retried up to the agent's `max_retries` with backoff, only before any output arrives. Rejected credentials are never retried.
+- **Skills:** see [AGENT_SKILLS.md](AGENT_SKILLS.md).
