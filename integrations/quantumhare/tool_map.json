@@ -1,0 +1,58 @@
+{
+  "always": [
+    "time.now",
+    "memory_search",
+    "memory_store"
+  ],
+  "map": {
+    "Agent": [
+      "agent_delegate"
+    ],
+    "Bash": null,
+    "Edit": [
+      "workspace.write_file"
+    ],
+    "Glob": [
+      "workspace.list_files"
+    ],
+    "Grep": [
+      "workspace.search_text"
+    ],
+    "PowerShell": null,
+    "Read": [
+      "workspace.read_file"
+    ],
+    "Skill": [],
+    "Task": [
+      "agent_delegate"
+    ],
+    "WebSearch": [
+      "web_search",
+      "web_fetch"
+    ],
+    "Write": [
+      "workspace.write_file"
+    ]
+  },
+  "known_app_tools": [
+    "agent_delegate",
+    "github_search",
+    "memory_search",
+    "memory_store",
+    "research_search",
+    "time.now",
+    "web_fetch",
+    "web_search",
+    "workspace.list_files",
+    "workspace.read_file",
+    "workspace.search_text",
+    "workspace.write_file"
+  ],
+  "skills_without_files": [
+    "anthropic-skills-deep-research",
+    "code-review",
+    "dataviz",
+    "security-review",
+    "simplify"
+  ]
+}
