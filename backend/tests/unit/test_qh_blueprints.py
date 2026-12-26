@@ -46,6 +46,8 @@ def test_blueprint_is_valid_and_self_contained(path: Path) -> None:
     assert blueprint.model == ""
     assert blueprint.provider is None
     assert blueprint.intelligence.loop.ask_before == "medium"
+    # Delegation only reaches agents that also hold agent_delegate.
+    assert "agent_delegate" in blueprint.tools
 
 
 @pytest.mark.parametrize("slug", ["qh-engineering-lead", "qh-quality-platform"])
@@ -67,3 +69,12 @@ def test_orchestrator_delegates_to_every_specialist() -> None:
     for slug in SPECIALISTS:
         assert f"`{slug}`" in blueprint.system_prompt
     assert "Agent tool" not in blueprint.system_prompt
+
+
+def test_run_limits_leave_room_for_delegation() -> None:
+    lead = _load(BLUEPRINT_DIR / "qh-orchestrator.json").intelligence.loop
+    # The lead's clock keeps running while a teammate works, so it must outlast several hand-offs.
+    assert (lead.timeout_sec, lead.max_tool_calls, lead.max_iterations) == (900, 10, 10)
+    for slug in SPECIALISTS:
+        loop = _load(BLUEPRINT_DIR / f"{slug}.json").intelligence.loop
+        assert (loop.timeout_sec, loop.max_tool_calls, loop.max_iterations) == (600, 20, 15)

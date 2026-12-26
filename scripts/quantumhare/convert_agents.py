@@ -36,6 +36,13 @@ SPECIALISTS = (
     "qh-quality-platform",
 )
 ORCHESTRATOR = "qh-orchestrator"
+# Run limits copied from the app's own templates (blueprint_service.py): Team Lead and Coding Agent.
+ORCHESTRATOR_LOOP = LoopConfig(
+    max_iterations=10, max_tool_calls=10, timeout_sec=900, ask_before="medium"
+)
+SPECIALIST_LOOP = LoopConfig(
+    max_iterations=15, max_tool_calls=20, timeout_sec=600, ask_before="medium"
+)
 # Root AGENTS.md sections the agents cite and that fit in the prompt budget.
 EMBEDDED_SECTIONS = ("1", "2", "7", "8", "9", "10")
 ROOT_FILE_RE = re.compile(r"`Documents\\Bunny\\AGENTS\.md`")
@@ -206,7 +213,12 @@ def build_prompt(body: str, rules: str) -> str:
 
 
 def make_blueprint(
-    name: str, description: str, prompt: str, tools: list[str], skills: list[str]
+    name: str,
+    description: str,
+    prompt: str,
+    tools: list[str],
+    skills: list[str],
+    loop: LoopConfig,
 ) -> AgentBlueprint:
     blueprint = AgentBlueprint(
         name=name,
@@ -214,7 +226,7 @@ def make_blueprint(
         system_prompt=prompt,
         tools=tools,
         skills=skills,
-        intelligence=AgentIntelligenceConfig(loop=LoopConfig(ask_before="medium")),
+        intelligence=AgentIntelligenceConfig(loop=loop),
     )
     if len(blueprint.system_prompt) > MAX_PROMPT:
         raise SystemExit(f"{name}: system_prompt is {len(prompt)} chars (limit {MAX_PROMPT}).")
@@ -225,7 +237,8 @@ def convert_specialist(path: Path, rules: str, tool_map: dict[str, Any]) -> Conv
     header, body = parse_header(path.read_text(encoding="utf-8"))
     slug = header["name"]
     tool_names = [t.strip() for t in header.get("tools", "").split(",") if t.strip()]
-    tools, unmapped = map_tools(tool_names, tool_map)
+    # The app only delegates to agents that also hold agent_delegate (run_service._teammates).
+    tools, unmapped = map_tools([*tool_names, "Agent"], tool_map)
     named = extract_skills(body)
     no_file = set(tool_map.get("skills_without_files", []))
     skills = [s for s in named if s not in no_file]
@@ -234,7 +247,8 @@ def convert_specialist(path: Path, rules: str, tool_map: dict[str, Any]) -> Conv
     description = header.get("description", "")
     if unmapped:
         description = f"No {'/'.join(unmapped)} in this app. " + description
-    blueprint = make_blueprint(slug, description, build_prompt(body, rules), tools, skills)
+    prompt = build_prompt(body, rules)
+    blueprint = make_blueprint(slug, description, prompt, tools, skills, SPECIALIST_LOOP)
     return Converted(
         slug, blueprint, unmapped, skills, skills_without_files=missing, path_notes=notes
     )
@@ -248,7 +262,8 @@ def convert_orchestrator(path: Path, rules: str, tool_map: dict[str, Any]) -> Co
         "QuantumHare Chief of Staff. Classifies each request and hands parts to the four qh-* "
         "specialists with agent_delegate."
     )
-    blueprint = make_blueprint(ORCHESTRATOR, description, build_prompt(body, rules), tools, [])
+    prompt = build_prompt(body, rules)
+    blueprint = make_blueprint(ORCHESTRATOR, description, prompt, tools, [], ORCHESTRATOR_LOOP)
     return Converted(ORCHESTRATOR, blueprint, path_notes=notes)
 
 
