@@ -162,11 +162,11 @@ def require_principal(request: Request) -> Principal:
 def require_scope(required_scope: str) -> Callable[..., None]:
     """FastAPI dependency that enforces an API token scope.
 
-    Session users carry ``scopes=None`` and retain role-based access; API tokens
+    Session logins keep role-based access; every other principal (API tokens)
     must explicitly include ``required_scope`` (or ``"*"``).
     """
 
     def _dependency(principal: Principal = Depends(require_principal)) -> None:
-        _enforce_scope(principal.scopes, required_scope)
+        _enforce_scope(principal, required_scope)
 
     return _dependency

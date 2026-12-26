@@ -512,7 +512,7 @@ async def _dispatch_one(
     try:
         required_scope = _METHOD_SCOPES.get(method)
         if required_scope is not None:
-            require_scope(principal.scopes, required_scope)
+            require_scope(principal, required_scope)
         result = await handler(request, principal, params)
         return _rpc_result(req_id, _to_jsonable(result))
     except ValidationError as exc:

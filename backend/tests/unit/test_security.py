@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app.domain.errors import AppError
 from app.security.passwords import hash_password, verify_password
 from app.security.redaction import redact_mapping, redact_text
-from app.security.url_guard import validate_outbound_url
+from app.security.url_guard import guarded_transport, validate_outbound_url
 from app.security.vault import SecretVault
 
 
@@ -87,6 +89,49 @@ def test_addresses_translated_by_mobile_networks(
         with pytest.raises(AppError) as exc_info:
             validate_outbound_url(target, resolve_dns=True)
         assert exc_info.value.code == "POLICY_DENIED"
+
+
+@pytest.mark.parametrize(
+    "url", ["https://100.64.0.1/v1", "https://100.127.255.254/v1", "https://[64:ff9b::6440:1]/v1"]
+)
+def test_url_guard_treats_cgnat_as_private(url: str) -> None:
+    """100.64.0.0/10 (RFC 6598, also Tailscale) is internal: blocked unless private is allowed."""
+    with pytest.raises(AppError) as exc_info:
+        validate_outbound_url(url)
+    assert exc_info.value.code == "POLICY_DENIED"
+    assert validate_outbound_url(url, allow_private=True) == url
+
+
+def _answer(ip: str, port: int) -> list[tuple[object, ...]]:
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+
+async def test_guarded_transport_rechecks_dns_at_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DNS rebinding: a name that passed validation and then resolves to loopback is refused."""
+    answers = iter([_answer("99.83.136.103", 443), _answer("127.0.0.1", 443)])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: next(answers))
+    url = validate_outbound_url("https://rebind.example/v1", resolve_dns=True)
+    async with httpx.AsyncClient(transport=guarded_transport()) as client:
+        with pytest.raises(AppError) as exc_info:
+            await client.get(url)
+    assert exc_info.value.code == "POLICY_DENIED"
+
+
+async def test_guarded_transport_connects_to_the_checked_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def reply(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(reply, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: _answer("127.0.0.1", port))
+    async with server, httpx.AsyncClient(transport=guarded_transport(allow_loopback=True)) as c:
+        resp = await c.get(f"http://named.example:{port}/")
+    assert resp.text == "ok"
 
 
 def test_redaction_scrubs_secrets_and_headers() -> None:

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Token and Address Checks (2026-12-26)
+
+### Before you update
+- **API tokens now get only what their scopes allow.** A token can no longer create a token with more scopes than it has, and live updates (WebSocket channels) need the same scopes as the matching pages. Give a token `agents:read`, `logs:read` or `settings:read` if its live view stays empty.
+- **Addresses in `100.64.0.0/10` count as private** (carrier-grade NAT, Tailscale). To use a provider or MCP server there, allow private addresses, as for a LAN address.
+
+### Fixed
+- Outbound requests check the address at connect time, so a name that changes its address after the check cannot reach a private one.
+
 ## Unreleased — Mobile Networks (2026-12-24)
 
 ### Fixed

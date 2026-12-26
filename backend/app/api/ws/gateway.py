@@ -13,6 +13,7 @@ from app.api.dependencies import SESSION_COOKIE_NAME
 from app.api.ws.registry import WsConnectionRegistry
 from app.domain.enums import UserRole
 from app.events.bus import EventBus
+from app.security.rbac import has_scope
 from app.services.agent_service import AgentService
 from app.services.auth_service import AuthService
 from app.services.principal import Principal
@@ -21,17 +22,34 @@ router = APIRouter(tags=["websocket"])
 
 _MAX_INBOUND_BYTES = 16 * 1024
 _MAX_SUBSCRIPTIONS = 50
-_VALID_STATIC_CHANNELS = frozenset({"overview", "system.metrics", "agents", "logs", "audit"})
 
 
-def _is_channel_allowed(channel: str, role: UserRole) -> bool:
-    if channel == "audit":
-        return role == UserRole.ADMIN
-    if channel in _VALID_STATIC_CHANNELS:
-        return True
+# Same scopes the matching REST reads require (system.py, agents.py, runs.py).
+_STATIC_CHANNEL_SCOPES = {
+    "overview": "settings:read",
+    "system.metrics": "settings:read",
+    "agents": "agents:read",
+    "logs": "logs:read",
+    "audit": "settings:control",
+}
+
+
+def _channel_scope(channel: str) -> str | None:
+    """Scope a channel needs, or ``None`` when the channel name is not valid."""
+    if channel in _STATIC_CHANNEL_SCOPES:
+        return _STATIC_CHANNEL_SCOPES[channel]
     if channel.startswith("agent:") and len(channel) > 6:
-        return True
-    return channel.startswith("run:") and len(channel) > 4
+        return "agents:read"
+    if channel.startswith("run:") and len(channel) > 4:
+        return "agents:read"
+    return None
+
+
+def _is_channel_allowed(channel: str, principal: Principal) -> bool:
+    if channel == "audit" and principal.role != UserRole.ADMIN:
+        return False
+    scope = _channel_scope(channel)
+    return scope is not None and has_scope(principal, scope)
 
 
 def _authenticate_ws(websocket: WebSocket) -> Principal | None:
@@ -93,9 +111,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         token_id=principal.token_id,
     )
 
-    allowed_list = sorted(
-        _VALID_STATIC_CHANNELS - (set() if principal.role == UserRole.ADMIN else {"audit"})
-    )
+    allowed_list = sorted(c for c in _STATIC_CHANNEL_SCOPES if _is_channel_allowed(c, principal))
     await websocket.send_json(
         {
             "type": "connection.ready",
@@ -149,7 +165,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         continue
                     if len(sub.channels) + len(accepted) >= _MAX_SUBSCRIPTIONS:
                         denied.append(ch)
-                    elif _is_channel_allowed(ch, principal.role) and agent_service.can_watch(
+                    elif _is_channel_allowed(ch, principal) and agent_service.can_watch(
                         principal, ch
                     ):
                         accepted.append(ch)

@@ -28,7 +28,7 @@ from app.schemas.auth import (
     UserResponse,
 )
 from app.security.passwords import hash_password, verify_password
-from app.security.rbac import DOCUMENTED_TOKEN_SCOPES, require_role
+from app.security.rbac import DOCUMENTED_TOKEN_SCOPES, has_scope, require_role
 from app.security.tokens import (
     generate_api_token,
     generate_bootstrap_token,
@@ -410,6 +410,10 @@ class AuthService:
                 f"Invalid API token scope(s): {', '.join(invalid)}. "
                 f"Valid scopes are: {', '.join(sorted(DOCUMENTED_TOKEN_SCOPES))}."
             )
+        # A token may only mint tokens with scopes it holds itself (no escalation).
+        beyond = [s for s in payload.scopes if not has_scope(principal, s)]
+        if beyond:
+            raise forbidden(f"Cannot grant scope(s) the calling token lacks: {', '.join(beyond)}.")
         raw, prefix, token_hash = generate_api_token()
         row = self._auth.create_api_token(
             user_id=principal.user_id,

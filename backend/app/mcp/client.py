@@ -25,7 +25,7 @@ import httpx
 
 from app.domain.errors import AppError, policy_denied
 from app.security.redaction import redact_text
-from app.security.url_guard import validate_outbound_url
+from app.security.url_guard import guarded_transport, validate_outbound_url
 from app.tools.constants import ALLOWED_STDIO_COMMANDS, SHELL_META
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -151,6 +151,7 @@ class HttpMcpClient:
         self._timeout_sec = timeout_sec
         self._secrets = (auth_token,) if auth_token else ()
         self._transport = transport
+        self._allow_private = allow_private
 
     async def _send(self, http: httpx.AsyncClient, message: Message) -> dict[str, Any] | None:
         async with http.stream("POST", self._endpoint, json=message) as response:
@@ -194,7 +195,8 @@ class HttpMcpClient:
                 httpx.AsyncClient(
                     timeout=httpx.Timeout(self._timeout_sec, connect=min(10.0, self._timeout_sec)),
                     follow_redirects=False,
-                    transport=self._transport,
+                    transport=self._transport
+                    or guarded_transport(allow_private=self._allow_private),
                     headers=headers,
                 ) as http,
             ):

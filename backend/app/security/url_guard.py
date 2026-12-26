@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
+import typing
 from urllib.parse import urlparse
+
+import httpcore
+import httpx
 
 from app.domain.errors import policy_denied
 
 _LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 # IPv6-only mobile networks put the IPv4 address in the last 32 bits (NAT64, RFC 6052).
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# Carrier-grade NAT shared space (RFC 6598); Python marks it neither private nor global.
+_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 
 
 def _check_ip(ip_text: str, allow_loopback: bool, allow_private: bool) -> None:
@@ -21,7 +28,7 @@ def _check_ip(ip_text: str, allow_loopback: bool, allow_private: bool) -> None:
         raise policy_denied("URL resolves to a blocked non-routable or metadata address.")
     if ip.is_loopback and not allow_loopback:
         raise policy_denied("Loopback URLs are blocked for this endpoint.")
-    if ip.is_private and not ip.is_loopback and not allow_private:
+    if (ip.is_private or ip in _CGNAT) and not ip.is_loopback and not allow_private:
         raise policy_denied("Private network URLs are blocked by SSRF policy.")
 
 
@@ -79,3 +86,73 @@ def validate_outbound_url(
                     )
 
     return cleaned
+
+
+class _CheckedBackend(httpcore.AsyncNetworkBackend):
+    """Resolves the host itself and connects only to an address that passes ``_check_ip``.
+
+    Closes the DNS-rebinding window between ``validate_outbound_url`` and the
+    connect: the checked IP is the one dialled. TLS still uses the hostname for
+    SNI and certificate checks (httpcore passes it to ``start_tls``).
+    """
+
+    def __init__(self, *, allow_loopback: bool, allow_private: bool) -> None:
+        self._inner = httpcore.AnyIOBackend()
+        self._allow_loopback = allow_loopback
+        self._allow_private = allow_private
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: typing.Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(
+                host, port, type=socket.SOCK_STREAM
+            )
+        except OSError as exc:
+            raise httpcore.ConnectError(f"Hostname could not be resolved: {exc}") from exc
+        addresses = list(dict.fromkeys(str(info[4][0]) for info in infos))
+        for address in addresses:
+            _check_ip(address, self._allow_loopback, self._allow_private)
+        last_error: Exception = httpcore.ConnectError("No address to connect to.")
+        for address in addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        raise last_error
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: typing.Iterable[httpcore.SOCKET_OPTION] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError("Unix sockets are not permitted for outbound URLs.")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def guarded_transport(
+    *, allow_loopback: bool = False, allow_private: bool = False
+) -> httpx.AsyncHTTPTransport:
+    """httpx transport whose connections re-check the resolved IP at connect time."""
+    transport = httpx.AsyncHTTPTransport()
+    # shortcut: httpx 0.28/0.29 has no public network_backend option, so we set the pool's;
+    # tests/unit/test_security.py fails if an httpx upgrade drops it.
+    pool = typing.cast(typing.Any, transport)._pool
+    pool._network_backend = _CheckedBackend(
+        allow_loopback=allow_loopback, allow_private=allow_private
+    )
+    return transport

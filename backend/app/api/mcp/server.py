@@ -119,9 +119,7 @@ def _tool_permitted(principal: Principal, tool_name: str) -> bool:
     spec = TOOL_MAP.get(tool_name)
     if spec is None:
         return False
-    return has_role(principal.role, spec.min_role) and has_scope(
-        principal.scopes, spec.required_scope
-    )
+    return has_role(principal.role, spec.min_role) and has_scope(principal, spec.required_scope)
 
 
 def _format_tool_payload(data: Any) -> tuple[str, dict[str, Any] | list[Any] | None, bool]:

@@ -10,7 +10,7 @@ import httpx
 
 from app.domain.errors import AppError
 from app.security.redaction import redact_text
-from app.security.url_guard import validate_outbound_url
+from app.security.url_guard import guarded_transport, validate_outbound_url
 
 # 529 is Anthropic's "overloaded" status.
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504, 529})
@@ -70,7 +70,8 @@ def make_client(
         base_url=safe_base,
         timeout=timeout,
         follow_redirects=False,
-        transport=transport,
+        transport=transport
+        or guarded_transport(allow_loopback=allow_loopback_http, allow_private=allow_private),
     )
 
 

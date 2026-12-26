@@ -52,10 +52,13 @@
 6. **Scoped API Tokens:**
    - Generated with prefix `tao_` + 256-bit random secret; **shown once** on creation; stored hashed in `api_tokens`.
    - Restricted by explicit scopes (`agents:read|write|control`, `runs:execute`, `approvals:decide`, `logs:read|control`, `providers:read|control`, `settings:read|control`, `tools:read|control`) and optional expiry. The dashboard suggests `agents:read` and `runs:execute`. Give `approvals:decide` only to a client that a person uses: with it, a program can approve its own agents' tools.
+   - Scope checks fail closed: only session (cookie) logins skip them and keep role-based access; any other caller must hold the scope.
+   - A token can create tokens only with scopes it holds itself; it cannot widen its own access.
 7. **WebSocket Authentication:**
    - Authenticated prior to accepting subscriptions via `tao_session` cookie (strict `Origin` check) OR single-use 30 s ticket from `POST /api/v1/auth/ws-ticket`.
    - Long-lived Bearer tokens are **never** accepted in URL query parameters.
    - Revoking a session or token forcefully closes active WebSocket connections.
+   - Channels need the scope of the matching REST read: `logs` → `logs:read`; `agents`, `agent:<id>`, `run:<id>` → `agents:read`; `overview`, `system.metrics` → `settings:read`; `audit` → admin role and `settings:control`.
 
 ---
 
@@ -122,10 +125,11 @@ All permission checks run inside **internal services** (defense in depth), never
 
 `security/url_guard.py` validates every provider `base_url` and HTTP MCP server URL before persistence **and** again before opening a socket (to prevent DNS rebinding):
 1. Permit only `https://` for remote hosts (explicit allowlist exception: `http://127.0.0.1` / `http://[::1]` **only** when configuring future local `llamacpp` in M10 or an explicitly admin-approved loopback MCP server).
-2. Block link-local (`169.254.0.0/16`, `fe80::/10`), cloud metadata IPs, multicast, unspecified (`0.0.0.0`), and RFC1918 private LAN ranges by default unless explicitly permitted by an admin allowlist setting.
+2. Block link-local (`169.254.0.0/16`, `fe80::/10`), cloud metadata IPs, multicast, unspecified (`0.0.0.0`), RFC1918 private LAN ranges, and carrier-grade NAT `100.64.0.0/10` (also Tailscale) by default unless explicitly permitted by an admin allowlist setting.
 3. For addresses in `64:ff9b::/96` (NAT64, used by IPv6-only mobile networks), apply the same rules to the IPv4 address inside.
-4. Disable HTTP redirects (or re-validate every redirect hop through `url_guard`).
-5. Enforce connect/read timeouts and max response size caps.
+4. Outbound HTTP clients (providers, HTTP MCP, web research) use `guarded_transport`: it resolves the host at connect time, checks every address, and dials the checked IP, so DNS rebinding between validation and connect is refused. TLS still verifies the hostname. Requests sent through an environment proxy (`HTTPS_PROXY`) are resolved by the proxy and skip this connect-time check.
+5. Disable HTTP redirects (or re-validate every redirect hop through `url_guard`).
+6. Enforce connect/read timeouts and max response size caps.
 
 ---
 

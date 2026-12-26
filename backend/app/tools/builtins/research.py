@@ -21,7 +21,7 @@ from app.config import Settings
 from app.domain.enums import ToolRiskLevel, ToolSourceType
 from app.domain.errors import policy_denied
 from app.security.redaction import redact_text
-from app.security.url_guard import validate_outbound_url
+from app.security.url_guard import guarded_transport, validate_outbound_url
 from app.tools.base import ToolDefinition, ToolExecutionContext, ToolHandler
 
 _MAX_FETCH_BYTES = 524_288  # 512 KiB streamed cap per web_fetch
@@ -258,7 +258,7 @@ async def _safe_get_bytes(
     async with httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
-        transport=transport,
+        transport=transport or guarded_transport(allow_private=allow_private),
     ) as client:
         current_params = params
         for _ in range(_MAX_REDIRECTS + 1):
@@ -376,7 +376,7 @@ def get_research_tools(
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
                 follow_redirects=False,
-                transport=transport,
+                transport=transport or guarded_transport(allow_private=settings.allow_private_urls),
             ) as client:
                 resp = await client.post(
                     url,
