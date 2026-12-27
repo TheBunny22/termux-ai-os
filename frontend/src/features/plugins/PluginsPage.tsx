@@ -234,7 +234,7 @@ function McpDevStatusCard() {
         <div className="page-stack" style={{ gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
             <StatusBadge
-              status={state.data.dev_mode_active ? "running" : "idle"}
+              tone={state.data.dev_mode_active ? "ok" : "muted"}
               label={
                 state.data.dev_mode_active
                   ? `Dev Mode active (${Math.ceil(state.data.remaining_seconds / 60)}m left)`
