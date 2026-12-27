@@ -23,8 +23,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from app.config import Settings  # noqa: E402
-from app.core.skill_loader import SKILL_FILE, SkillFormatError, load_skill_package  # noqa: E402
+from app.config import Settings
+from app.core.skill_loader import SKILL_FILE, SkillFormatError, load_skill_package
 
 APPROVED = REPO_ROOT / "integrations" / "quantumhare" / "skills" / "APPROVED.md"
 ID_LINE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")

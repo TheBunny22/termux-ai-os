@@ -25,8 +25,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from app.core.intelligence import AgentIntelligenceConfig, LoopConfig  # noqa: E402
-from app.schemas.blueprints import AgentBlueprint  # noqa: E402
+from app.core.intelligence import AgentIntelligenceConfig, LoopConfig
+from app.schemas.blueprints import AgentBlueprint
 
 MAX_PROMPT = 16000
 SPECIALISTS = (
@@ -42,7 +42,7 @@ ROOT_FILE_RE = re.compile(r"`Documents\\Bunny\\AGENTS\.md`")
 ROOT_NAME_RE = re.compile(r"root `AGENTS\.md`", re.IGNORECASE)
 WINDOWS_PATH_RE = re.compile(r"(Documents\\|[A-Za-z]:[\\/])")
 SKILL_TOKEN_RE = re.compile(r"`([a-z0-9][a-z0-9:-]*)`")
-HEADER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+HEADER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 PREAMBLE = (
     "You run inside Termux AI OS as one agent of the QuantumHare team.\n"
@@ -288,12 +288,18 @@ def write_gaps(out: Path, items: list[Converted]) -> None:
         "",
         "## Not carried over",
         "",
-        "- Root `AGENTS.md` §0, §3 to §6, §11, §12 and the appendix (prompt budget). §6 skill "
-        "routing is replaced by each agent's own skill table.",
-        "- Claude Code model choice (`model: inherit`): the owner picks a provider and model "
-        "at import.",
-        "- Command execution: agents that need builds, tests or git report those checks as "
-        "NOT RUN.",
+        (
+            "- Root `AGENTS.md` §0, §3 to §6, §11, §12 and the appendix (prompt budget). §6 skill "
+            "routing is replaced by each agent's own skill table."
+        ),
+        (
+            "- Claude Code model choice (`model: inherit`): the owner picks a provider and model "
+            "at import."
+        ),
+        (
+            "- Command execution: agents that need builds, tests or git report those checks as "
+            "NOT RUN."
+        ),
         "",
     ]
     (out / "GAPS.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")

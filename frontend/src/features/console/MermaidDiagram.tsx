@@ -471,9 +471,18 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
       {showSource || renderError ? (
         <div className="chat-mermaid-source">
           {renderError ? (
-            <p className="chat-mermaid-error" role="alert">
-              Diagram preview unavailable: {renderError}
-            </p>
+            <div className="chat-mermaid-error" role="alert">
+              <span>Diagram preview unavailable: {renderError}</span>
+              {/dynamically imported module|loading chunk/i.test(renderError) ? (
+                <button
+                  type="button"
+                  className="chat-micro-btn"
+                  onClick={() => window.location.reload()}
+                >
+                  Reload app
+                </button>
+              ) : null}
+            </div>
           ) : null}
           <div className="chat-codeblock-header">
             <span className="chat-codeblock-lang mono">mermaid source</span>

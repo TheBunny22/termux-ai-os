@@ -18,8 +18,10 @@ pytestmark = pytest.mark.skipif(
 
 
 def _write(path: Path, body: str) -> None:
+    assert BASH is not None
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8", newline="\n")
+    # Termux has no /usr/bin/env shim; use the resolved bash path.
+    path.write_text(f"#!{BASH}\n{body}\n", encoding="utf-8", newline="\n")
     path.chmod(0o755)
 
 

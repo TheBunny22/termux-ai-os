@@ -50,6 +50,19 @@ export function ChatComposer({
     el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
   }, [value]);
 
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!vv) return;
+    const onResize = () => {
+      const el = localRef.current;
+      if (el && document.activeElement === el) {
+        el.scrollIntoView({ block: "nearest" });
+      }
+    };
+    vv.addEventListener("resize", onResize);
+    return () => vv.removeEventListener("resize", onResize);
+  }, []);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       // On touch devices with narrow viewports, let Return insert a newline naturally.

@@ -55,6 +55,7 @@ _CANCEL_POLL_INTERVAL_SEC = 0.25
 _CANCEL_WAIT_SEC = 5.0
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 DELEGATE_TOOL_NAME = "agent_delegate"
+MAX_DELEGATION_DEPTH = 2
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
@@ -135,7 +136,9 @@ class RunService:
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
-        self._delegated_runs: set[str] = set()
+        # Delegated runs mapped to depth (1 = child of user run, max MAX_DELEGATION_DEPTH).
+        self._delegated_runs: dict[str, int] = {}
+        self._delegation_chain: dict[str, frozenset[str]] = {}
         self._run_conversations: dict[str, str] = {}
         self._run_principals: dict[str, Principal] = {}
         # Tokens of unfinished runs: run id -> (agent id, tokens so far).
@@ -547,7 +550,12 @@ class RunService:
         )
 
         if parent_run_id:
-            self._delegated_runs.add(run_id)
+            parent_depth = self._delegated_runs.get(parent_run_id, 0)
+            self._delegated_runs[run_id] = parent_depth + 1
+            parent_chain = self._delegation_chain.get(parent_run_id, frozenset())
+            self._delegation_chain[run_id] = (
+                parent_chain | ({actor_id} if actor_id else set()) | {agent_id}
+            )
         task = asyncio.create_task(self._execute_run(run_id, agent_id, input_text))
         self._active_tasks[run_id] = task
         task.add_done_callback(lambda t: self._on_run_task_done(t, run_id, agent_id))
@@ -567,11 +575,19 @@ class RunService:
     ) -> dict[str, Any]:
         """Run ``task`` on a teammate and return its answer. Delegation is one level deep."""
         parent = self._runs.get_run(parent_run_id) if parent_run_id else None
-        if parent is None or parent_run_id in self._delegated_runs:
-            raise policy_denied("Delegation is only available to a run started by a user.")
+        parent_depth = self._delegated_runs.get(parent_run_id, 0) if parent_run_id else 0
+        if parent is None or parent_run_id is None or parent_depth >= MAX_DELEGATION_DEPTH:
+            raise policy_denied(
+                f"Delegation depth limit ({MAX_DELEGATION_DEPTH}) reached for this run."
+            )
         payload = RunCreateRequest(input_text=task)
         caller = self._agents.get_agent(agent_id)
-        teammates = {str(row["slug"]): row for row in self._teammates(agent_id)}
+        chain = self._delegation_chain.get(parent_run_id, frozenset({agent_id})) | {agent_id}
+        teammates = {
+            str(row["slug"]): row
+            for row in self._teammates(agent_id)
+            if str(row["id"]) not in chain
+        }
         if target_slug not in teammates:
             raise policy_denied(f"Unknown teammate. Available: {', '.join(teammates) or 'none'}.")
         run = self._start_run(
@@ -584,17 +600,66 @@ class RunService:
             delegated_by=str(caller["name"]) if caller else "another agent",
         )
         child = self._active_tasks[run.id]
+        started = time.monotonic()
+        self._emit_run_event(
+            "subagent.started",
+            run_id=parent_run_id,
+            agent_id=agent_id,
+            payload={
+                "subagent_slug": target_slug,
+                "subagent_run_id": run.id,
+                "task": task[:200],
+            },
+            persist_message=f"Delegated task to sub-agent '{target_slug}'.",
+        )
         try:
             # Awaiting the task directly would lose our own cancellation: runs absorb theirs.
             await asyncio.wait({child})
         except asyncio.CancelledError:
             child.cancel()
+            self._emit_run_event(
+                "subagent.cancelled",
+                run_id=parent_run_id,
+                agent_id=agent_id,
+                payload={
+                    "subagent_slug": target_slug,
+                    "subagent_run_id": run.id,
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
+                persist_message=f"Sub-agent '{target_slug}' cancelled.",
+                persist_level="warning",
+            )
             raise
+        duration_ms = int((time.monotonic() - started) * 1000)
         row = self._runs.get_run(run.id)
         status = str(row["status"]) if row else "failed"
         if row is None or status != "completed":
             reason = (row["error_message"] if row else None) or "no details"
+            self._emit_run_event(
+                "subagent.failed",
+                run_id=parent_run_id,
+                agent_id=agent_id,
+                payload={
+                    "subagent_slug": target_slug,
+                    "subagent_run_id": run.id,
+                    "duration_ms": duration_ms,
+                    "reason": str(reason)[:200],
+                },
+                persist_message=f"Sub-agent '{target_slug}' failed: {reason}",
+                persist_level="error",
+            )
             raise AppError("DELEGATION_FAILED", f"{target_slug} run {status}: {reason}")
+        self._emit_run_event(
+            "subagent.completed",
+            run_id=parent_run_id,
+            agent_id=agent_id,
+            payload={
+                "subagent_slug": target_slug,
+                "subagent_run_id": run.id,
+                "duration_ms": duration_ms,
+            },
+            persist_message=f"Sub-agent '{target_slug}' completed.",
+        )
         return {"agent": target_slug, "run_id": run.id, "answer": str(row["output_text"] or "")}
 
     def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
@@ -602,7 +667,8 @@ class RunService:
         self._active_tasks.pop(run_id, None)
         self._live_tokens.pop(run_id, None)
         self._run_principals.pop(run_id, None)
-        self._delegated_runs.discard(run_id)
+        self._delegated_runs.pop(run_id, None)
+        self._delegation_chain.pop(run_id, None)
         cancelled = task.cancelled()
         exc = None if cancelled else task.exception()
         if exc is not None:
@@ -822,7 +888,13 @@ class RunService:
             tool_specs = [t for t in tool_specs if t.name not in MEMORY_TOOL_NAMES]
         teammates: list[sqlite3.Row] = []
         if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
-            teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)
+            depth = self._delegated_runs.get(run_id, 0)
+            chain = self._delegation_chain.get(run_id, frozenset())
+            teammates = (
+                []
+                if depth >= MAX_DELEGATION_DEPTH
+                else [t for t in self._teammates(agent_id) if str(t["id"]) not in chain]
+            )
             if not teammates:
                 tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
         loop_ctrl = AgenticLoopController(limits)

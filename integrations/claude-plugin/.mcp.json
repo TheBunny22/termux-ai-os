@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "termux-ai-os": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TERMUX_AI_OS_MCP_TOKEN}"
+      }
+    }
+  }
+}

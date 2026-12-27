@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { extensionsApi } from "../../api/modules/controlPlane";
+import { extensionsApi, type McpDevStatus } from "../../api/modules/controlPlane";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
@@ -197,7 +197,84 @@ export function PluginsPage() {
         </div>
       ) : null}
 
+      <McpDevStatusCard />
+
       <ToolsSection />
     </div>
+  );
+}
+
+function McpDevStatusCard() {
+  const loader = useCallback(() => extensionsApi.getMcpDevStatus(), []);
+  const isEmpty = useCallback(
+    (d: McpDevStatus) => d.tier1_tools.length === 0 && d.tier2_tools.length === 0,
+    [],
+  );
+  const { state, reload } = useAsyncResource(loader, isEmpty);
+
+  return (
+    <section className="grouped-card" aria-label="Inbound MCP Server Status">
+      <div className="toolbar-row" style={{ marginBottom: 8 }}>
+        <strong>Inbound MCP Server &amp; Dev Mode</strong>
+        <button type="button" className="btn btn-secondary btn-compact" onClick={reload}>
+          <RefreshIcon />
+          <span>Refresh</span>
+        </button>
+      </div>
+      {state.status === "loading" ? (
+        <LoadingState label="Checking MCP status…" />
+      ) : state.status === "error" ? (
+        <ErrorState message={state.message} onRetry={reload} />
+      ) : state.status === "empty" ? (
+        <EmptyState
+          title="No MCP tools exposed"
+          description="Enable TERMUX_AI_OS_MCP_SERVER_ENABLED=true and restart to expose tools."
+        />
+      ) : (
+        <div className="page-stack" style={{ gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <StatusBadge
+              status={state.data.dev_mode_active ? "running" : "idle"}
+              label={
+                state.data.dev_mode_active
+                  ? `Dev Mode active (${Math.ceil(state.data.remaining_seconds / 60)}m left)`
+                  : "Dev Mode off (Tier 1 read-only)"
+              }
+            />
+            <span className="text-muted-sm">Branch: {state.data.dev_branch}</span>
+            {state.data.last_checkpoint ? (
+              <span className="text-muted-sm">
+                Checkpoint: {state.data.last_checkpoint.slice(0, 8)}
+              </span>
+            ) : null}
+            <span className="text-muted-sm">
+              Auth: {state.data.auth_methods.join(", ")}
+            </span>
+          </div>
+          <details>
+            <summary className="text-muted-sm" style={{ cursor: "pointer" }}>
+              Tier 1 tools ({state.data.tier1_tools.length}) · Tier 2 dev tools (
+              {state.data.tier2_tools.length})
+            </summary>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+              {state.data.tier1_tools.map((t) => (
+                <span key={t.name} className="tag-chip">
+                  {t.name}
+                </span>
+              ))}
+              {state.data.tier2_tools.map((t) => (
+                <span
+                  key={t.name}
+                  className="tag-chip"
+                  title={`${t.scope}${t.active ? " · active" : " · inactive"}`}
+                >
+                  {t.name}
+                </span>
+              ))}
+            </div>
+          </details>
+        </div>
+      )}
+    </section>
   );
 }

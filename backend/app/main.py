@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse, Response
 
 from app.api.error_handlers import register_error_handlers
 from app.api.mcp import router as inbound_mcp_router
+from app.api.mcp.dev_guard import DevModeState
+from app.api.mcp.oauth import router as oauth_router
 from app.api.middleware import RequestContextMiddleware
 from app.api.rest.agent_core import profiles_router as execution_profiles_router
 from app.api.rest.agent_core import router as agent_core_router
@@ -22,6 +24,7 @@ from app.api.rest.agent_setup import templates_router
 from app.api.rest.agents import router as agents_router
 from app.api.rest.approvals import router as approvals_router
 from app.api.rest.auth import router as auth_router
+from app.api.rest.browser import router as browser_router
 from app.api.rest.control import router as control_router
 from app.api.rest.conversations import router as conversations_router
 from app.api.rest.extensions import mcp_router, plugins_router, tools_router
@@ -101,7 +104,7 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
 
     @app.get("/", include_in_schema=False)
     async def serve_root() -> Response:
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-store"})
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa(full_path: str) -> Response:
@@ -112,9 +115,18 @@ def _mount_frontend(app: FastAPI, dist_dir: Path) -> None:
 
         resolved = resolve_within_root(dist_dir, full_path)
         if resolved is not None and resolved.is_file():
-            return FileResponse(resolved)
+            headers = (
+                {"Cache-Control": "public, max-age=31536000, immutable"}
+                if full_path.startswith("assets/")
+                else None
+            )
+            return FileResponse(resolved, headers=headers)
 
-        return FileResponse(index_file)
+        # Missing hashed JS/CSS chunks must 404, never return index.html with 200.
+        if full_path.startswith("assets/"):
+            raise HTTPException(status_code=404, detail="Asset not found.")
+
+        return FileResponse(index_file, headers={"Cache-Control": "no-store"})
 
 
 async def _prune_logs_daily(system_repo: SystemRepository) -> None:
@@ -351,6 +363,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.ws_registry = ws_registry
     application.state.tool_registry = tool_registry
     application.state.tool_executor = tool_executor
+    application.state.auth_repo = auth_repo
+    application.state.dev_mode_state = DevModeState.from_settings(
+        settings_enabled=resolved_settings.dev_mode,
+        ttl_minutes=resolved_settings.dev_mode_ttl_minutes,
+    )
     application.state.mcp_manager = mcp_manager
     application.state.supervisor = supervisor
     application.state.health_service = health_service
@@ -389,6 +406,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(providers_router, prefix="/api/v1")
+    application.include_router(browser_router, prefix="/api/v1")
     application.include_router(control_router, prefix="/api/v1")
     application.include_router(agents_router, prefix="/api/v1")
     application.include_router(agent_setup_router, prefix="/api/v1")
@@ -409,6 +427,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if resolved_settings.mcp_server_enabled:
         application.include_router(inbound_mcp_router)
+        application.include_router(oauth_router)
 
     if resolved_settings.serve_frontend:
         _mount_frontend(application, resolved_settings.resolved_frontend_dist_dir)

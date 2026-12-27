@@ -43,7 +43,7 @@ import { ConsoleToolbar } from "./ConsoleToolbar";
 import { FailurePanel } from "./FailurePanel";
 import { RunDetails } from "./RunDetails";
 import { RunsPanel } from "./RunsPanel";
-import { ToolActivityCard, type ToolActivityItem } from "./ToolActivityCard";
+import { ToolActivityGroup, type ToolActivityItem } from "./ToolActivityCard";
 import { isTtsSupported, speakText, stopSpeaking } from "./tts";
 
 const AUTO_READ_STORAGE_KEY = "termux-ai-os:tts-autoread";
@@ -595,6 +595,74 @@ export function ConsolePage({
           durationMs,
           timestamp: evt.timestamp,
         });
+      } else if (evt.type === "subagent.started") {
+        const slug = String(p.subagent_slug ?? "sub-agent");
+        const subRunId = String(p.subagent_run_id ?? evt.id);
+        const task = typeof p.task === "string" ? p.task : "";
+        setCurrentStage("delegating");
+        setCurrentStageMessage(`Running sub-agent ${slug}…`);
+        setToolEvents((prev) => {
+          const itemId = `subagent:${subRunId}`;
+          if (prev.some((i) => i.id === itemId)) return prev;
+          return [
+            ...prev,
+            {
+              id: itemId,
+              type: "call",
+              name: "agent_delegate",
+              summary: JSON.stringify({ agent: slug, task }),
+              status: "running",
+            },
+          ];
+        });
+        appendActivity({
+          id: evt.id,
+          stage: "delegating",
+          message: `Started sub-agent ${slug}.`,
+          level: "info",
+          toolName: "agent_delegate",
+          timestamp: evt.timestamp,
+        });
+      } else if (
+        evt.type === "subagent.completed" ||
+        evt.type === "subagent.failed" ||
+        evt.type === "subagent.cancelled"
+      ) {
+        const slug = String(p.subagent_slug ?? "sub-agent");
+        const subRunId = String(p.subagent_run_id ?? evt.id);
+        const durationMs = typeof p.duration_ms === "number" ? p.duration_ms : null;
+        const nextStatus =
+          evt.type === "subagent.completed"
+            ? "completed"
+            : evt.type === "subagent.failed"
+              ? "failed"
+              : "cancelled";
+        const itemId = `subagent:${subRunId}`;
+        setToolEvents((prev) =>
+          prev.map((i) =>
+            i.id === itemId
+              ? {
+                  ...i,
+                  type: "result",
+                  status: nextStatus,
+                  durationMs,
+                  summary:
+                    nextStatus === "failed" && typeof p.reason === "string"
+                      ? JSON.stringify({ agent: slug, status: nextStatus, reason: p.reason })
+                      : i.summary,
+                }
+              : i,
+          ),
+        );
+        appendActivity({
+          id: evt.id,
+          stage: evt.type,
+          message: `Sub-agent ${slug} ${nextStatus}.`,
+          level: nextStatus === "failed" ? "error" : nextStatus === "cancelled" ? "warning" : "info",
+          toolName: "agent_delegate",
+          durationMs,
+          timestamp: evt.timestamp,
+        });
       } else if (evt.type === "run.usage") {
         setRunTokens(typeof p.total_tokens === "number" ? p.total_tokens : null);
       } else if (evt.type === "run.cancel_requested") {
@@ -814,6 +882,34 @@ export function ConsolePage({
     );
   }, [messages, searchQuery]);
 
+  const threadEntries = useMemo(() => {
+    type Entry =
+      | { kind: "message"; msg: BackendMessage }
+      | { kind: "tools"; id: string; items: ToolActivityItem[] };
+    const entries: Entry[] = [];
+    for (const msg of filteredMessages) {
+      if (msg.role === "tool") {
+        const item: ToolActivityItem = {
+          id: msg.id,
+          type: "result",
+          name: msg.tool_name ?? "tool",
+          summary: msg.content,
+          durationMs:
+            typeof msg.metadata?.duration_ms === "number" ? msg.metadata.duration_ms : null,
+        };
+        const prev = entries[entries.length - 1];
+        if (prev && prev.kind === "tools") {
+          prev.items.push(item);
+        } else {
+          entries.push({ kind: "tools", id: `tool-group-${msg.id}`, items: [item] });
+        }
+      } else {
+        entries.push({ kind: "message", msg });
+      }
+    }
+    return entries;
+  }, [filteredMessages]);
+
   const toolCount = useMemo(
     () => messages.filter((m) => m.role === "tool" && (!activeRun || m.run_id === activeRun.id)).length,
     [messages, activeRun],
@@ -1028,30 +1124,38 @@ export function ConsolePage({
                 </div>
               ) : (
                 <>
-                  {filteredMessages.map((msg) => (
-                    <ChatMessage
-                      key={msg.id}
-                      message={msg}
-                      agentName={activeAgent?.name ?? "Assistant"}
-                      isSpeaking={speakingMessageId === msg.id}
-                      onToggleSpeak={
-                        ttsSupported && msg.role === "assistant" && msg.content.trim()
-                          ? () => handleToggleSpeak(msg)
-                          : undefined
-                      }
-                      onRetry={
-                        msg.role === "assistant" && msg.id === lastAssistantId && canRetryActive
-                          ? () => void handleRetry(activeRun)
-                          : undefined
-                      }
-                    />
-                  ))}
+                  {threadEntries.map((entry) =>
+                    entry.kind === "tools" ? (
+                      <div key={entry.id} className="chat-turn chat-turn-tool">
+                        <ToolActivityGroup items={entry.items} />
+                      </div>
+                    ) : (
+                      <ChatMessage
+                        key={entry.msg.id}
+                        message={entry.msg}
+                        agentName={activeAgent?.name ?? "Assistant"}
+                        isSpeaking={speakingMessageId === entry.msg.id}
+                        onToggleSpeak={
+                          ttsSupported && entry.msg.role === "assistant" && entry.msg.content.trim()
+                            ? () => handleToggleSpeak(entry.msg)
+                            : undefined
+                        }
+                        onRetry={
+                          entry.msg.role === "assistant" &&
+                          entry.msg.id === lastAssistantId &&
+                          canRetryActive
+                            ? () => void handleRetry(activeRun)
+                            : undefined
+                        }
+                      />
+                    ),
+                  )}
 
-                  {toolEvents.map((item) => (
-                    <div key={item.id} className="chat-turn chat-turn-tool">
-                      <ToolActivityCard item={item} />
+                  {toolEvents.length > 0 ? (
+                    <div className="chat-turn chat-turn-tool">
+                      <ToolActivityGroup items={toolEvents} />
                     </div>
-                  ))}
+                  ) : null}
 
                   {isRunning || currentStage ? (
                     <ActivityTimeline

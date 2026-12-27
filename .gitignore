@@ -46,6 +46,7 @@ data/
 logs/
 backups/
 workspaces/
+backend/skills/
 # App source may use these folder names too (features/logs/).
 !frontend/src/**/
 

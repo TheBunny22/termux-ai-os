@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -33,6 +33,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     env: Environment = "development"
@@ -59,6 +60,20 @@ class Settings(BaseSettings):
     mcp_rate_limit_per_min: int = Field(default=60, ge=5, le=600)
     mcp_allowed_origins: str = ""
     mcp_tool_timeout_sec: float = Field(default=15.0, ge=1.0, le=60.0)
+
+    # Developer Mode (Tier 2 MCP tools; OFF by default, env-only, auto-expires)
+    dev_mode: bool = False
+    dev_mode_ttl_minutes: int = Field(default=60, ge=1, le=240)
+    dev_branch: str = "ai-dev"
+    dev_project_root: Path | None = None
+    oauth_issuer: str | None = None
+    mcp_static_token: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "TERMUX_AI_OS_MCP_STATIC_TOKEN",
+            "TERMUX_AI_OS_MCP_TOKEN",
+        ),
+    )
 
     # Public web research tools (read-only, SSRF-guarded)
     web_search_provider: Literal["duckduckgo", "tavily", "brave", "searxng"] = "duckduckgo"

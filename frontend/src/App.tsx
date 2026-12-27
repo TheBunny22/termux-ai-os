@@ -4,6 +4,7 @@ import { AgentDetailsPage } from "./features/agents/AgentDetailsPage";
 import { AgentFormPage } from "./features/agents/AgentFormPage";
 import { AgentWizardPage } from "./features/agents/AgentWizardPage";
 import { AgentsPage } from "./features/agents/AgentsPage";
+import { BrowserPage } from "./features/browser/BrowserPage";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthGatePage } from "./features/auth/AuthGatePage";
 import { ConsolePage } from "./features/console/ConsolePage";
@@ -87,6 +88,12 @@ function getHeaderMeta(route: RouteMatch): {
         subtitle: "Live WebSocket streaming, execution status, and run history",
         activeNavId: "console",
       };
+    case "browser":
+      return {
+        title: "Browser",
+        subtitle: "SSRF-guarded search and plain-text page inspection",
+        activeNavId: "browser",
+      };
     case "control":
       return {
         title: "Control Center",
@@ -169,6 +176,7 @@ function AuthenticatedApp() {
             onSelectAgent={(id) => navigate(`/agents/${id}/console`)}
           />
         ) : null}
+        {route.page === "browser" ? <BrowserPage /> : null}
         {route.page === "control" ? <ControlPage onNavigate={navigate} /> : null}
         {route.page === "workflows" ? <WorkflowsPage onNavigate={navigate} /> : null}
         {route.page === "memory" ? <MemoryContextPage /> : null}

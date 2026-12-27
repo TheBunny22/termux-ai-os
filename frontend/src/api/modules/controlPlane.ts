@@ -554,6 +554,24 @@ export const runsApi = {
   },
 };
 
+export interface McpDevStatus {
+  dev_mode_enabled: boolean;
+  dev_mode_active: boolean;
+  remaining_seconds: number;
+  dev_branch: string;
+  last_checkpoint: string | null;
+  auth_methods: string[];
+  command_allowlist: string[];
+  tier1_tools: Array<{ name: string; readOnlyHint: boolean }>;
+  tier2_tools: Array<{
+    name: string;
+    scope: string;
+    readOnlyHint: boolean;
+    destructiveHint: boolean;
+    active: boolean;
+  }>;
+}
+
 export const extensionsApi = {
   listPlugins: async () => (await apiGet<BackendPlugin[]>("/api/v1/plugins")).map(mapPlugin),
   discoverPlugins: async () =>
@@ -591,6 +609,7 @@ export const extensionsApi = {
     }),
   deleteMcpSecret: (id: string) => apiDelete<void>(`/api/v1/mcp/servers/${id}/secret`),
   listMcpTools: (id: string) => apiGet<BackendTool[]>(`/api/v1/mcp/servers/${id}/tools`),
+  getMcpDevStatus: () => apiGet<McpDevStatus>("/api/v1/mcp/dev-status"),
   listTools: () => apiGet<BackendTool[]>("/api/v1/tools"),
   updateTool: (
     id: string,

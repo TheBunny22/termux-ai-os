@@ -6,6 +6,7 @@ import { ActivityTimeline } from "../features/console/ActivityTimeline";
 import { ChatMarkdown } from "../features/console/ChatMarkdown";
 import { ConsolePage } from "../features/console/ConsolePage";
 import { FailurePanel } from "../features/console/FailurePanel";
+import { ToolActivityGroup } from "../features/console/ToolActivityCard";
 
 const wsHandler = vi.hoisted(() => ({
   current: null as ((event: WsEnvelope) => void) | null,
@@ -491,6 +492,7 @@ describe("ConsolePage states, composer, and controls", () => {
       });
     send("run.tool_call", 1);
     send("run.tool_result", 2);
+    fireEvent.click(screen.getByRole("button", { name: /Used 2 tools/i }));
     expect(screen.getAllByRole("button", { name: /time\.now/ })).toHaveLength(2);
 
     const row = { agent_id: "ag-1", run_id: "r1", created_at: "2026-12-21T00:00:00.000Z" };
@@ -650,5 +652,90 @@ describe("ConsolePage states, composer, and controls", () => {
     expect((screen.getByLabelText("Chat") as HTMLSelectElement).value).toBe("");
     expect(screen.getByRole("button", { name: "Delete chat" })).toBeDisabled();
     expect(unfiltered).toEqual([]);
+  });
+});
+
+describe("ToolActivityGroup", () => {
+  it("collapses multiple tool and sub-agent calls into one expandable pill", () => {
+    render(
+      <ToolActivityGroup
+        items={[
+          { id: "t1", type: "result", name: "web_search", summary: '{"hits":2}' },
+          {
+            id: "t2",
+            type: "call",
+            name: "agent_delegate",
+            summary: JSON.stringify({ agent: "qh-orchestrator", task: "plan" }),
+          },
+        ]}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /Used 1 tool · 1 sub-agent/i });
+    expect(screen.queryByText("qh-orchestrator")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(screen.getByText("web_search")).toBeInTheDocument();
+    expect(screen.getByText("qh-orchestrator")).toBeInTheDocument();
+    expect(screen.getByText("Sub-agent")).toBeInTheDocument();
+  });
+
+  it("renders live sub-agent status badge and duration", () => {
+    render(
+      <ToolActivityGroup
+        items={[
+          {
+            id: "subagent:r1",
+            type: "result",
+            name: "agent_delegate",
+            summary: JSON.stringify({ agent: "qh-engineering-lead" }),
+            status: "completed",
+            durationMs: 420,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("qh-engineering-lead")).toBeInTheDocument();
+    expect(screen.getByText("Sub-agent · completed")).toBeInTheDocument();
+    expect(screen.getByText("420 ms")).toBeInTheDocument();
+  });
+
+  it("opens HTML blocks in a sandboxed ArtifactViewer with source toggle", () => {
+    render(<ChatMarkdown content={"```html\n<h1>Hello</h1>\n```"} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open artifact viewer" }));
+    const frame = screen.getByTitle("Sandboxed artifact preview");
+    expect(frame).toHaveAttribute("sandbox", "");
+    fireEvent.click(screen.getByRole("button", { name: "View Source" }));
+    expect(screen.queryByTitle("Sandboxed artifact preview")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
+  });
+
+  it("renders nested blockquotes, hr inside quotes, and nested task lists", () => {
+    const md = [
+      "> Outer quote",
+      "> > Inner quote",
+      "> ---",
+      "- [x] Parent task",
+      "  - Nested child",
+    ].join("\n");
+    const { container } = render(<ChatMarkdown content={md} />);
+    expect(container.querySelectorAll("blockquote").length).toBe(2);
+    expect(container.querySelector("blockquote hr")).not.toBeNull();
+    expect(screen.getByText("Nested child")).toBeInTheDocument();
+  });
+
+  it("renders safe inline images, blocks unsafe image schemes, and renders inline math", () => {
+    const md = [
+      "![Chart](https://example.com/chart.png)",
+      "![Bad](javascript:alert(1))",
+      "Formula: $E=mc^2$ and price $499/month.",
+    ].join("\n\n");
+    render(<ChatMarkdown content={md} />);
+    const img = screen.getByRole("img", { name: "Chart" });
+    expect(img).toHaveAttribute("src", "https://example.com/chart.png");
+    expect(screen.queryByRole("img", { name: "Bad" })).not.toBeInTheDocument();
+    expect(screen.getByText("E=mc^2")).toBeInTheDocument();
+    expect(screen.getByText(/\$499\/month/)).toBeInTheDocument();
   });
 });

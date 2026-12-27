@@ -1,0 +1,8 @@
+{
+  "name": "termux-ai-os-bridge",
+  "version": "0.1.0",
+  "description": "Connect Claude Code to Termux AI OS MCP server, Control Center, and qh-orchestrator (read-only MCP + token-gated API).",
+  "author": {
+    "name": "Termux AI OS"
+  }
+}

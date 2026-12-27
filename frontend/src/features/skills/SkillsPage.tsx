@@ -4,6 +4,7 @@ import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
 import { RefreshIcon, ShieldIcon } from "../../components/ui/Icons";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Modal } from "../../components/ui/Modal";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useToast } from "../../components/ui/ToastProvider";
@@ -21,6 +22,8 @@ export function SkillsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [review, setReview] = useState<SkillDetail | null>(null);
+  const [bulkAction, setBulkAction] = useState<"approve" | "disable" | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const closeReview = useCallback(() => setReview(null), []);
 
   const replaceSkill = (updated: Skill) =>
@@ -66,6 +69,49 @@ export function SkillsPage() {
       notify(`${skill.id}: disabled.`);
     });
 
+  const handleBulk = async (action: "approve" | "disable") => {
+    if (state.status !== "success") return;
+    const targets = state.data.filter((s) =>
+      action === "approve" ? !s.enabled && !s.last_error : s.enabled,
+    );
+    if (targets.length === 0) {
+      setBulkAction(null);
+      return;
+    }
+    setBulkBusy(true);
+    let ok = 0;
+    let failed = 0;
+    const updatedMap = new Map<string, Skill>();
+    for (const skill of targets) {
+      try {
+        const res =
+          action === "approve"
+            ? await skillsApi.enable(skill.id, skill.content_hash)
+            : await skillsApi.disable(skill.id);
+        updatedMap.set(res.id, res);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    if (updatedMap.size > 0) {
+      setData((prev) => prev.map((s) => updatedMap.get(s.id) ?? s));
+    }
+    setBulkBusy(false);
+    setBulkAction(null);
+    notify(
+      failed > 0
+        ? `${action === "approve" ? "Approved" : "Disabled"} ${ok}, ${failed} failed.`
+        : `${action === "approve" ? "Approved" : "Disabled"} ${ok} skill(s).`,
+      failed > 0 ? "error" : "success",
+    );
+  };
+
+  const pendingSkills =
+    state.status === "success" ? state.data.filter((s) => !s.enabled && !s.last_error) : [];
+  const enabledSkills = state.status === "success" ? state.data.filter((s) => s.enabled) : [];
+  const showBulk = state.status === "success" && state.data.length > 5;
+
   return (
     <div className="page-stack">
       <div className="trust-notice" role="note">
@@ -109,6 +155,36 @@ export function SkillsPage() {
             actionLabel="Scan for Skills"
             onAction={handleScan}
           />
+        </div>
+      ) : null}
+
+      {showBulk ? (
+        <div className="toolbar-row" aria-label="Bulk skill actions">
+          <span className="text-muted-sm">
+            {enabledSkills.length} approved · {pendingSkills.length} pending
+          </span>
+          <div className="action-group">
+            {pendingSkills.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-compact"
+                disabled={bulkBusy}
+                onClick={() => setBulkAction("approve")}
+              >
+                Approve All Pending ({pendingSkills.length})
+              </button>
+            ) : null}
+            {enabledSkills.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                disabled={bulkBusy}
+                onClick={() => setBulkAction("disable")}
+              >
+                Disable All ({enabledSkills.length})
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -190,6 +266,25 @@ export function SkillsPage() {
           </>
         ) : null}
       </Modal>
+      <ConfirmDialog
+        open={bulkAction !== null}
+        title={
+          bulkAction === "approve"
+            ? `Approve ${pendingSkills.length} pending skill(s)?`
+            : `Disable ${enabledSkills.length} approved skill(s)?`
+        }
+        description={
+          bulkAction === "approve"
+            ? "Each skill will be approved using its current SHA-256 hash. Only proceed if you trust these instructions."
+            : "Disabled skills will no longer be available to agents until re-approved."
+        }
+        confirmLabel={bulkAction === "approve" ? "Approve All" : "Disable All"}
+        busy={bulkBusy}
+        onCancel={() => setBulkAction(null)}
+        onConfirm={() => {
+          if (bulkAction) void handleBulk(bulkAction);
+        }}
+      />
     </div>
   );
 }
