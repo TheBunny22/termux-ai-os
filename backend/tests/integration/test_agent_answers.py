@@ -93,7 +93,7 @@ async def test_run_continues_with_other_tools_after_one_breaks(tmp_path: Path) -
             call = ToolCallRequest(id="c2", name="time.now", arguments={})
             yield StreamChunk(type="tool_call", tool_call=call)
         else:
-            results.extend(json.loads(m.content) for m in kw["messages"] if m.role == "tool")
+            results.extend(m.content for m in kw["messages"] if m.role == "tool")
             yield StreamChunk(type="text_delta", delta="done")
 
     async with _console(tmp_path) as (app, c, aid):
