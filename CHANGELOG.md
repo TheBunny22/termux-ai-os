@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Agent Answers and Teamwork (2026-12-28)
+
+### Fixed
+- A blank model answer is asked for once more with more output room. If it stays blank, the run fails with `EMPTY_RESPONSE` instead of showing "completed" with no text.
+- One broken tool no longer ends a run that can still use its other tools.
+- A request that ended without an answer is marked as closed in the chat history, so the agent does not carry it out during a later request.
+- The QuantumHare specialists hold `agent_delegate`, so the orchestrator can reach them, and every team member may use 4096 output tokens.
+
+### Added
+- `scripts/quantumhare/import_team.py --update` brings existing team agents up to date without deleting them.
+
 ## Unreleased — Mobile Networks (2026-12-24)
 
 ### Fixed
