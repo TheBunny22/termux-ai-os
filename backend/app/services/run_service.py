@@ -56,6 +56,7 @@ _CANCEL_WAIT_SEC = 5.0
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 DELEGATE_TOOL_NAME = "agent_delegate"
 MAX_DELEGATION_DEPTH = 2
+_MIN_RETRY_TOKENS = 4096
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
