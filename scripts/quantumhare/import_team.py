@@ -102,6 +102,7 @@ def import_team(
     model: str = "",
     blueprints_dir: Path = DEFAULT_BLUEPRINTS_DIR,
     replace: bool = False,
+    update: bool = False,
     request_fn: Any = _request_json,
 ) -> int:
     if not is_allowed_base_url(base_url):
