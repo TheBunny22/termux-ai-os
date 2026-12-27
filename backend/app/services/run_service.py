@@ -1151,7 +1151,7 @@ class RunService:
                     model=model,
                     messages=messages,
                     temperature=float(params.get("temperature", 0.2)),
-                    max_tokens=int(params.get("max_tokens", 1024)),
+                    max_tokens=output_tokens,
                     timeout_sec=timeout_sec,
                     tools=None if is_final_pass else (tool_specs or None),
                     max_retries=limits.max_retries,
