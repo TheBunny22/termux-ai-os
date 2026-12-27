@@ -176,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             blueprints_dir=args.blueprints_dir,
             replace=args.replace,
+            update=args.update,
         )
     except urllib.error.HTTPError as exc:
         print(f"ERROR: HTTP {exc.code} from server: {exc.reason}", file=sys.stderr)
