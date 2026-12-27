@@ -1233,7 +1233,49 @@ class RunService:
                 self._live_tokens[run_id] = (agent_id, run_tokens)
 
                 if not step_tool_calls or self._tool_executor is None or is_final_pass:
-                    if is_final_pass and not "".join(step_text_parts).strip():
+                    step_empty = not "".join(step_text_parts).strip()
+                    no_answer = step_empty and (is_final_pass or not "".join(parts).strip())
+                    if no_answer and not empty_retry_used:
+                        # Reasoning models can spend the whole output limit before the first
+                        # visible word. Ask once more, with the room that the window allows.
+                        empty_retry_used = True
+                        room = (
+                            context_cfg.context_window
+                            - context_cfg.safety_margin
+                            - int(context_metrics_dict["tool_tokens"])
+                            - sum(estimate_message_tokens(m) for m in messages)
+                        )
+                        output_tokens = max(
+                            output_tokens, min(max(output_tokens * 4, _MIN_RETRY_TOKENS), room)
+                        )
+                        messages.append(
+                            ChatMessage(
+                                role="system",
+                                content=(
+                                    "Your last reply had no visible text. Think briefly, then "
+                                    "write the answer to the user's latest message."
+                                ),
+                            )
+                        )
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="processing_results",
+                            message=(
+                                "The model returned no visible answer. Trying once more with "
+                                f"up to {output_tokens} output tokens…"
+                            ),
+                        )
+                        continue
+                    if no_answer and not is_final_pass:
+                        raise AppError(
+                            "EMPTY_RESPONSE",
+                            "The model returned no visible answer, also after a retry with up to "
+                            f"{output_tokens} output tokens. Raise the agent's max tokens or "
+                            "choose another model.",
+                            status_code=502,
+                        )
+                    if no_answer:
                         raise AppError(
                             "TOOL_STEP_LIMIT",
                             f"The agent reached its tool limit ({tool_calls_made} calls in "
