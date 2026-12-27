@@ -1106,12 +1106,17 @@ class RunService:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
             nonlocal last_cancel_check, run_tokens
-            for _step in range(max_rounds + 1):
+            output_tokens = int(params.get("max_tokens", 1024))
+            empty_retry_used = False
+            final_notice_sent = False
+            # One round more than the limit, reached only by the retry of an empty answer.
+            for _step in range(max_rounds + 2):
                 self._check_token_limits(agent_id, limits, run_tokens)
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
                 is_final_pass = _step >= max_rounds or force_final
-                if is_final_pass and tool_specs:
+                if is_final_pass and tool_specs and not final_notice_sent:
+                    final_notice_sent = True
                     tool_step_limit_hit = True
                     completion_reason = force_reason or "tool_budget_reached"
                     why = (
