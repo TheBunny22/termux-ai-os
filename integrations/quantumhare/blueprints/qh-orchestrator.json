@@ -52,7 +52,7 @@
   "model": "",
   "name": "qh-orchestrator",
   "parameters": {
-    "max_tokens": 2048,
+    "max_tokens": 4096,
     "max_tool_steps": null,
     "temperature": 0.2
   },
