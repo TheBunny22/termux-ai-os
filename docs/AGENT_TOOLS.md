@@ -63,6 +63,7 @@ All builtin, plugin, and MCP tools share a single registry and security enforcem
 ## 5. Agent Delegation
 
 - Grant `agent_delegate` to every agent that should take part. Granted agents can call each other; all others are unreachable.
+- QuantumHare team: `scripts/quantumhare/import_team.py --update` adds missing tools and answer room to agents that already exist. It keeps their chats and memories, and tools that you switched off stay off. `--replace` deletes and recreates them.
 - The teammate runs the task with **its own** tools and permissions, in its own conversation. Granting delegation therefore lets an agent indirectly use what its teammates can do.
 - Delegation is one level deep: a delegated run cannot delegate again. It also counts toward the teammate's concurrent run limit.
 - The calling run's timeout (120 s by default) includes the wait. Cancelling the calling run cancels the delegated run.
