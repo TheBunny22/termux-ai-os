@@ -78,6 +78,7 @@ def history_from_rows(
                 tool_call_id=call_id,
             )
         )
+        close_if_unanswered(index, run_id)
     return history
 
 
