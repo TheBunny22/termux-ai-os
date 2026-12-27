@@ -63,6 +63,38 @@ def _request_json(
         return json.loads(raw) if raw else None
 
 
+def update_agent(
+    api: str, token: str, agent: dict[str, Any], blueprint: dict[str, Any], request_fn: Any
+) -> None:
+    """Add missing tools and answer room to an agent. Its chats and memories stay."""
+    slug = agent["slug"]
+    url = f"{api}/agents/{agent['id']}"
+    current = request_fn("GET", f"{url}/permissions", token) or []
+    keys = ("scope_type", "resource_id", "action", "allowed")
+    grants = [{key: item[key] for key in keys} for item in current]
+    known = {g["resource_id"]: g["allowed"] for g in grants if g["scope_type"] == "tool"}
+    missing = [t for t in blueprint.get("tools", []) if t not in known]
+    for tool in blueprint.get("tools", []):
+        if known.get(tool) is False:
+            print(f"  KEEP {slug}: '{tool}' was switched off in the app and stays off")
+    if missing:
+        grants += [
+            {"scope_type": "tool", "resource_id": t, "action": "invoke", "allowed": True}
+            for t in missing
+        ]
+        request_fn("PUT", f"{url}/permissions", token, grants)
+
+    params = dict(agent.get("parameters") or {})
+    wanted = int(blueprint.get("parameters", {}).get("max_tokens", 0))
+    raised = wanted > int(params.get("max_tokens", 0))
+    if raised:
+        body = {"parameters": {**params, "max_tokens": wanted}}
+        request_fn("PATCH", url, token, body)
+    tools_note = ", ".join(missing) or "none"
+    tokens_note = str(wanted) if raised else "unchanged"
+    print(f"UPDATE {slug} (tools added: {tools_note}; max_tokens: {tokens_note})")
+
+
 def import_team(
     base_url: str,
     provider_id: str,
