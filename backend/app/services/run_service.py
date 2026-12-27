@@ -897,7 +897,7 @@ class RunService:
             )
             if not teammates:
                 tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
-        loop_ctrl = AgenticLoopController(limits)
+        loop_ctrl = AgenticLoopController(limits, (t.name for t in tool_specs))
 
         # ── Agent Core: Chat History ────────────────────────────────────
         try:
