@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.core.intelligence import AgentIntelligenceConfig, LoopConfig
+from app.schemas.agents import AgentParameters
 from app.schemas.blueprints import AgentBlueprint
 
 MAX_PROMPT = 16000
