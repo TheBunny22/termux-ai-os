@@ -11,8 +11,9 @@ from app.core.intelligence import LoopConfig
 class AgenticLoopController:
     """Tracks per-run iteration, tool-call, failure, and no-progress budgets."""
 
-    def __init__(self, config: LoopConfig) -> None:
+    def __init__(self, config: LoopConfig, tool_names: Iterable[str] = ()) -> None:
         self.config = config
+        self.tool_names = frozenset(tool_names)
         self.iteration_count = 0
         self.tool_call_count = 0
         self.retry_count = 0
