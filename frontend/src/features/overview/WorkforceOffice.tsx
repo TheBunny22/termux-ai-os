@@ -1,112 +1,37 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { WorkforceAgentSnapshot } from "../../api/modules/agentCore";
+import {
+  FitIcon,
+  MaximizeIcon,
+  PlayIcon,
+  RefreshIcon,
+  SearchIcon,
+  StopIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "../../components/ui/Icons";
 import { StatusBadge } from "../../components/ui/StatusBadge";
-
-type OfficeVisualState =
-  | "idle"
-  | "queued"
-  | "initializing"
-  | "thinking"
-  | "tool_running"
-  | "processing"
-  | "completed"
-  | "failed";
-
-function deriveVisualState(agent: WorkforceAgentSnapshot): OfficeVisualState {
-  const phase = (agent.current_phase ?? agent.latest_run_status ?? "idle").toLowerCase();
-  if (phase === "queued") return "queued";
-  if (phase === "initializing" || phase === "retrieving_memory" || phase === "building_context") {
-    return "initializing";
-  }
-  if (phase === "planning" || phase === "generating_response" || phase === "executing") {
-    return "thinking";
-  }
-  if (phase === "tool_running" || phase === "tool_call") return "tool_running";
-  if (phase === "processing_results" || phase === "evaluating_progress" || phase === "saving") {
-    return "processing";
-  }
-  if (phase === "completed") return "completed";
-  if (phase === "failed" || phase === "timed_out" || agent.lifecycle_state === "error") {
-    return "failed";
-  }
-  return "idle";
-}
-
-function deskRoleLabel(agent: WorkforceAgentSnapshot): string {
-  if (agent.tools.some((t) => t.includes("research") || t.includes("web_"))) return "Research Desk";
-  if (agent.tools.some((t) => t.startsWith("workspace."))) return "Coding Desk";
-  return "Assistant Desk";
-}
-
-const STATE_LABELS: Record<OfficeVisualState, { label: string; tone: "ok" | "warning" | "error" | "muted" }> = {
-  idle: { label: "Idle", tone: "muted" },
-  queued: { label: "Queued", tone: "warning" },
-  initializing: { label: "Preparing", tone: "warning" },
-  thinking: { label: "Thinking", tone: "warning" },
-  tool_running: { label: "Using Tools", tone: "warning" },
-  processing: { label: "Processing", tone: "warning" },
-  completed: { label: "Completed", tone: "ok" },
-  failed: { label: "Failed", tone: "error" },
-};
-
-function AgentDoodleSvg({ state }: { state: OfficeVisualState }) {
-  const isWorking =
-    state === "initializing" ||
-    state === "thinking" ||
-    state === "tool_running" ||
-    state === "processing";
-  const accent =
-    state === "failed"
-      ? "var(--error-text)"
-      : state === "completed"
-        ? "var(--success-text)"
-        : isWorking
-          ? "var(--accent)"
-          : "var(--label-secondary)";
-
-  return (
-    <svg
-      viewBox="0 0 120 84"
-      className={`office-doodle-svg ${isWorking ? "office-doodle-working" : ""}`}
-      aria-hidden="true"
-    >
-      {/* Desk surface */}
-      <rect x="14" y="56" width="92" height="8" rx="3" fill="var(--bg-elevated)" stroke="var(--border-subtle)" strokeWidth="1.5" />
-      <rect x="22" y="64" width="6" height="14" rx="2" fill="var(--border-subtle)" />
-      <rect x="92" y="64" width="6" height="14" rx="2" fill="var(--border-subtle)" />
-      {/* Monitor */}
-      <rect x="44" y="34" width="32" height="20" rx="3" fill="var(--bg-surface)" stroke={accent} strokeWidth="1.8" />
-      <line x1="50" y1="41" x2="70" y2="41" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
-      <line x1="50" y1="46" x2="64" y2="46" stroke="var(--label-secondary)" strokeWidth="1.5" strokeLinecap="round" />
-      {/* Agent head & shoulders */}
-      <circle cx="30" cy="34" r="9" fill="var(--bg-surface)" stroke={accent} strokeWidth="1.8" />
-      <circle cx="27" cy="33" r="1.3" fill={accent} />
-      <circle cx="33" cy="33" r="1.3" fill={accent} />
-      <path d="M19 55c0-7 5-11 11-11s11 4 11 11" fill="var(--bg-surface)" stroke={accent} strokeWidth="1.8" />
-      {/* State indicator bubble */}
-      {state === "thinking" || state === "queued" ? (
-        <g className="office-bubble">
-          <circle cx="88" cy="22" r="9" fill="var(--bg-surface)" stroke="var(--accent)" strokeWidth="1.5" />
-          <circle cx="85" cy="22" r="1.2" fill="var(--accent)" />
-          <circle cx="88" cy="22" r="1.2" fill="var(--accent)" />
-          <circle cx="91" cy="22" r="1.2" fill="var(--accent)" />
-        </g>
-      ) : null}
-      {state === "tool_running" ? (
-        <g className="office-gear">
-          <circle cx="89" cy="22" r="7" fill="none" stroke="var(--accent)" strokeWidth="2" strokeDasharray="3 2" />
-          <circle cx="89" cy="22" r="2.5" fill="var(--accent)" />
-        </g>
-      ) : null}
-      {state === "completed" ? (
-        <path d="M83 22l4 4 8-8" fill="none" stroke="var(--success-text)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      ) : null}
-      {state === "failed" ? (
-        <path d="M84 18l8 8M92 18l-8 8" fill="none" stroke="var(--error-text)" strokeWidth="2.2" strokeLinecap="round" />
-      ) : null}
-    </svg>
-  );
-}
+import { useWebSocketStatus } from "../../hooks/useWebSocket";
+import type { RackState } from "./office/officeArt";
+import { ActivityFeed, AgentPanel, ApprovalsPanel, ProvidersPanel, ToolsPanel } from "./office/OfficePanels";
+import {
+  APPROVALS_ROOM,
+  OfficeScene,
+  PROVIDERS_ROOM,
+  TOOLS_ROOM,
+  type RoomKey,
+} from "./office/OfficeScene";
+import {
+  clampZoom,
+  DEPARTMENTS,
+  isBusy,
+  STATIONS,
+  stationOf,
+  viewAgent,
+  type DepartmentId,
+  type StationId,
+} from "./office/officeModel";
+import { useOfficeLive } from "./office/useOfficeLive";
 
 interface WorkforceOfficeProps {
   agents: WorkforceAgentSnapshot[];
@@ -115,107 +40,214 @@ interface WorkforceOfficeProps {
   onNavigate?: (path: string) => void;
 }
 
-export function WorkforceOffice({
-  agents,
-  memoriesTotal,
-  toolsEnabled,
-  onNavigate,
-}: WorkforceOfficeProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(agents[0]?.agent_id ?? null);
-  const selected = agents.find((a) => a.agent_id === selectedId) ?? agents[0] ?? null;
+const FOCUS_ZOOM = 1.8;
+
+export function WorkforceOffice({ agents, memoriesTotal, toolsEnabled, onNavigate }: WorkforceOfficeProps) {
+  const { live, approvals, tools, providers } = useOfficeLive();
+  const connection = useWebSocketStatus();
+  const [selected, setSelected] = useState<RoomKey>("");
+  const [filter, setFilter] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const [resetCount, setResetCount] = useState(0);
+  const [focusCount, setFocusCount] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [animate, setAnimate] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [showLinks, setShowLinks] = useState(true);
+  const [showFeed, setShowFeed] = useState(true);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setZoom(1);
+      setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
+
+  const views = useMemo(() => {
+    const waitingFor = new Map(approvals.map((a) => [a.agent_id, a.tool_name]));
+    return agents
+      .map((agent) => viewAgent(agent, live, waitingFor.get(agent.agent_id) ?? null))
+      .sort(
+        (a, b) =>
+          Number(b.department === "orchestration") - Number(a.department === "orchestration") ||
+          a.agent.name.localeCompare(b.agent.name),
+      );
+  }, [agents, live, approvals]);
+
+  const activeTools = new Set(
+    views.filter((v) => v.tool && v.activity !== "approval").map((v) => v.tool!),
+  );
+  const sourceOf = new Map((tools ?? []).map((t) => [t.name, t.source_type]));
+  const stations = (Object.keys(STATIONS) as StationId[])
+    .filter((id) => (tools ?? []).some((t) => stationOf(t.name, t.source_type) === id))
+    .map((id) => ({
+      id,
+      active: [...activeTools].some((name) => stationOf(name, sourceOf.get(name)) === id),
+    }));
+  const racks = (providers ?? []).map((p) => ({
+    id: p.id,
+    state: (views.some((v) => v.usesProvider && v.agent.provider_id === p.id)
+      ? "active"
+      : !p.enabled || p.lastTestStatus === "error"
+        ? "problem"
+        : "ready") as RackState,
+  }));
+
+  const departments = [...new Set(views.map((v) => v.department))];
+  const matches = (key: RoomKey): boolean => {
+    if (!filter) return true;
+    const view = views.find((v) => v.agent.agent_id === key);
+    if (filter === "busy") return view ? isBusy(view.activity) : key === APPROVALS_ROOM && approvals.length > 0;
+    if (filter === "tools") return view ? view.tool !== null : key === TOOLS_ROOM;
+    if (filter === "providers") return view ? view.usesProvider : key === PROVIDERS_ROOM;
+    return view?.department === filter;
+  };
+
+  const room = selected || views[0]?.agent.agent_id || APPROVALS_ROOM;
+  const selectedView = views.find((v) => v.agent.agent_id === room) ?? (room.startsWith("room:") ? null : views[0]);
+  const shownRoom = selectedView ? selectedView.agent.agent_id : room;
+  const busyCount = views.filter((v) => isBusy(v.activity)).length;
+
+  const reset = () => {
+    setZoom(1);
+    setResetCount((n) => n + 1);
+  };
+  const review = () => {
+    if (fullscreen) setZoom(1);
+    setFullscreen(false);
+    // The banner at the top of every page is the one place where approvals are answered.
+    window.setTimeout(() => {
+      document.querySelector(".approval-banner")?.scrollIntoView({ block: "center" });
+    }, 0);
+  };
 
   return (
     <section className="section-block" aria-labelledby="workforce-office-heading">
       <div className="section-header">
-        <h2 id="workforce-office-heading">AI Workforce Office (Live)</h2>
+        <h2 id="workforce-office-heading">AI Office HQ (Live)</h2>
         <span className="muted-copy mono">
           {toolsEnabled} tools · {memoriesTotal} memories
         </span>
       </div>
 
       {agents.length === 0 ? (
-        <div className="grouped-card" style={{ padding: "1rem" }}>
+        <div className="grouped-card section-card">
           <p className="muted-copy">No registered agents yet. Create one to populate the office.</p>
         </div>
       ) : (
-        <div className="office-grid">
-          {agents.map((agent) => {
-            const vstate = deriveVisualState(agent);
-            const badge = STATE_LABELS[vstate];
-            const isSelected = selected?.agent_id === agent.agent_id;
-            return (
-              <button
-                key={agent.agent_id}
-                type="button"
-                className={`office-desk-card ${isSelected ? "office-desk-card-selected" : ""}`}
-                onClick={() => setSelectedId(agent.agent_id)}
-                aria-pressed={isSelected}
-              >
-                <div className="office-desk-top">
-                  <span className="row-title">{agent.name}</span>
-                  <StatusBadge label={badge.label} tone={badge.tone} />
-                </div>
-                <AgentDoodleSvg state={vstate} />
-                <div className="office-desk-meta">
-                  <span className="mono">{deskRoleLabel(agent)} · {agent.provider_name ?? "No provider"}</span>
-                  <span className="mono">{agent.model}</span>
-                  <span>{agent.tool_count} tools · {agent.memory_count} memories</span>
-                </div>
+        <div className={`mermaid-viewer ${fullscreen ? "mermaid-fullscreen office-fullscreen" : ""}`}>
+          <div className="mermaid-toolbar">
+            <div className="mermaid-toolbar-left">
+              <StatusBadge
+                label={connection === "connected" ? "Live" : connection === "disconnected" ? "Not Live" : "Reconnecting"}
+                tone={connection === "connected" ? "ok" : connection === "disconnected" ? "muted" : "warning"}
+              />
+              <span className="mermaid-label">
+                {busyCount} of {views.length} working
+              </span>
+            </div>
+            <div className="office-tools" role="toolbar" aria-label="Office view">
+              <button type="button" className="mermaid-btn office-btn" aria-label="Zoom out office" onClick={() => setZoom((z) => clampZoom(z - 0.25))}>
+                <ZoomOutIcon />
               </button>
-            );
-          })}
+              <button type="button" className="mermaid-btn office-btn" aria-label="Zoom in office" onClick={() => setZoom((z) => clampZoom(z + 0.25))}>
+                <ZoomInIcon />
+              </button>
+              <button
+                type="button"
+                className="mermaid-btn office-btn"
+                aria-label="Focus selected room"
+                onClick={() => {
+                  setZoom(FOCUS_ZOOM);
+                  setFocusCount((n) => n + 1);
+                }}
+              >
+                <SearchIcon />
+              </button>
+              <button type="button" className="mermaid-btn office-btn" aria-label={fullscreen ? "Show whole office" : "Reset office view"} onClick={reset}>
+                {fullscreen ? <FitIcon /> : <RefreshIcon />}
+              </button>
+              <button type="button" className="mermaid-btn office-btn" aria-label={animate ? "Pause animations" : "Play animations"} onClick={() => setAnimate((v) => !v)}>
+                {animate ? <StopIcon /> : <PlayIcon />}
+              </button>
+              <button type="button" className="mermaid-btn office-btn" aria-label={fullscreen ? "Exit fullscreen office" : "Fullscreen office"} onClick={() => {
+                  setZoom(1);
+                  setResetCount(0);
+                  setFullscreen((v) => !v);
+                }}>
+                <MaximizeIcon />
+              </button>
+            </div>
+          </div>
+          <div className="office-options">
+            <select className="input office-filter" aria-label="Highlight rooms" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">Whole office</option>
+              <option value="busy">Working now</option>
+              <option value="tools">Using tools</option>
+              <option value="providers">Waiting for a model</option>
+              {departments.map((id: DepartmentId) => (
+                <option key={id} value={id}>
+                  {DEPARTMENTS[id].name}
+                </option>
+              ))}
+            </select>
+            <label className="office-check">
+              <input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} />
+              Labels
+            </label>
+            <label className="office-check">
+              <input type="checkbox" checked={showLinks} onChange={(e) => setShowLinks(e.target.checked)} />
+              Connections
+            </label>
+            <label className="office-check">
+              <input type="checkbox" checked={showFeed} onChange={(e) => setShowFeed(e.target.checked)} />
+              Activity
+            </label>
+          </div>
+          <OfficeScene
+            views={views}
+            stations={stations}
+            racks={racks}
+            handoffs={live.handoffs}
+            approvalCount={approvals.length}
+            selected={shownRoom}
+            onSelect={setSelected}
+            dimmed={(key) => !matches(key)}
+            showLabels={showLabels}
+            showLinks={showLinks}
+            animate={animate}
+            fullscreen={fullscreen}
+            zoom={zoom}
+            onZoom={setZoom}
+            resetCount={resetCount}
+            focusCount={focusCount}
+          />
         </div>
       )}
 
-      {selected ? (
-        <div className="grouped-card section-card" style={{ marginTop: "0.75rem" }}>
-          <div className="toolbar-row">
-            <div>
-              <h3 className="card-heading">{selected.name}</h3>
-              <p className="muted-copy">
-                {selected.provider_name ?? "Unassigned"} · <span className="mono">{selected.model}</span>
-                {selected.profile_id ? ` · profile: ${selected.profile_id}` : ""}
-              </p>
-            </div>
-            {onNavigate ? (
-              <div className="action-group">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-compact"
-                  onClick={() => onNavigate(`/agents/${selected.agent_id}`)}
-                >
-                  Configure
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-compact"
-                  onClick={() => onNavigate(`/agents/${selected.agent_id}/console`)}
-                >
-                  Open Console
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <dl className="chat-details-grid">
-            <div>
-              <dt>Latest Task</dt>
-              <dd>{selected.current_task || "No runs yet"}</dd>
-            </div>
-            <div>
-              <dt>Context (est.)</dt>
-              <dd className="mono">
-                {selected.estimated_input_tokens !== null
-                  ? `${selected.estimated_input_tokens.toLocaleString()} / ${selected.context_window.toLocaleString()}`
-                  : `0 / ${selected.context_window.toLocaleString()} cap`}
-              </dd>
-            </div>
-            <div>
-              <dt>Connected Tools</dt>
-              <dd className="mono">{selected.tools.length > 0 ? selected.tools.join(", ") : "None"}</dd>
-            </div>
-          </dl>
+      {agents.length === 0 ? null : (
+        <div className="office-panels">
+          {selectedView ? (
+            <AgentPanel
+              key={selectedView.agent.agent_id}
+              view={selectedView}
+              recent={live.feed.filter((e) => e.agentId === selectedView.agent.agent_id)}
+              onNavigate={onNavigate}
+            />
+          ) : room === TOOLS_ROOM ? (
+            <ToolsPanel tools={tools ?? []} uses={live.toolUses} views={views} active={activeTools} />
+          ) : room === PROVIDERS_ROOM ? (
+            <ProvidersPanel providers={providers ?? []} views={views} onNavigate={onNavigate} />
+          ) : (
+            <ApprovalsPanel approvals={approvals} onReview={review} />
+          )}
+          {showFeed ? <ActivityFeed feed={live.feed} views={views} /> : null}
         </div>
-      ) : null}
+      )}
     </section>
   );
 }
