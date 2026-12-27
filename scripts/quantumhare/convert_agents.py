@@ -215,6 +215,8 @@ def make_blueprint(
         tools=tools,
         skills=skills,
         intelligence=AgentIntelligenceConfig(loop=LoopConfig(ask_before="medium")),
+        # Reasoning models can use 1024 tokens before the first visible word.
+        parameters=AgentParameters(max_tokens=4096),
     )
     if len(blueprint.system_prompt) > MAX_PROMPT:
         raise SystemExit(f"{name}: system_prompt is {len(prompt)} chars (limit {MAX_PROMPT}).")
