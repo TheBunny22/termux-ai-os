@@ -107,7 +107,7 @@ async def test_run_continues_with_other_tools_after_one_breaks(tmp_path: Path) -
         done = await _run(c, aid, "use both tools")
 
     assert (done["status"], done["output_text"]) == ("completed", "done")
-    assert ["error" in r for r in results] == [True, True, False]
+    assert ['"error"' in r for r in results] == [True, True, False]
 
 
 def test_loop_ends_when_every_tool_has_failed() -> None:
