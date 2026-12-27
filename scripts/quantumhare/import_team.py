@@ -164,7 +164,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provider-id", required=True, help="Provider ID to assign to imported agents")
     parser.add_argument("--model", default="", help="Model ID to use when a blueprint leaves model empty")
     parser.add_argument("--blueprints-dir", type=Path, default=DEFAULT_BLUEPRINTS_DIR)
-    parser.add_argument("--replace", action="store_true", help="Delete and re-import existing slugs")
+    existing = parser.add_mutually_exclusive_group()
+    existing.add_argument(
+        "--update",
+        action="store_true",
+        help="Add missing tools and max tokens to existing agents; keeps chats and memories",
+    )
+    existing.add_argument(
+        "--replace", action="store_true", help="Delete and re-import existing slugs"
+    )
     args = parser.parse_args(argv)
 
     token = os.environ.get("QH_APP_TOKEN", "")
