@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — AI Office HQ (2026-12-28)
+
+### Changed
+- The **AI Workforce Office** on the Overview page is now the **AI Office HQ**: every agent works in a room of its own, with a tool room, an AI provider room, and an approval desk. It shows live run events, tool calls, model requests, hand-offs, and waiting approvals. Approvals are still answered in the banner only.
+- The Overview page refreshes its numbers when a run starts or ends, no longer on every streamed token, and without a loading flash.
+
+### Known limits
+- Departments follow from an agent's name and description, because the registry does not store one.
+- The backend reports no provider fallback, no tokens or latency per provider, and no messages between agents besides delegation, so the office does not show them.
+
 ## Unreleased — Agent Answers and Teamwork (2026-12-28)
 
 ### Fixed
