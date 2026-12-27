@@ -52,7 +52,7 @@
   "model": "",
   "name": "qh-engineering-lead",
   "parameters": {
-    "max_tokens": 1024,
+    "max_tokens": 4096,
     "max_tool_steps": null,
     "temperature": 0.2
   },
