@@ -12,6 +12,11 @@ import sqlite3
 
 from app.providers.base import ChatMessage, ToolCallRequest
 
+UNANSWERED_NOTE = (
+    "(This request ended without an answer. It is closed: do not work on it unless the user "
+    "asks for it again.)"
+)
+
 
 def _stored_arguments(row: sqlite3.Row) -> dict[str, object]:
     try:
