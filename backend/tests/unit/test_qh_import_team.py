@@ -63,6 +63,44 @@ def test_skips_existing_and_allows_pending_skill_warnings(tmp_path: Path) -> Non
     assert calls[1][2]["blueprint"]["model"] == "nvidia/test"
 
 
+def test_update_adds_tools_and_tokens_without_deleting(tmp_path: Path) -> None:
+    blueprint = {
+        "name": "qh-alpha",
+        "tools": ["agent_delegate", "memory_search", "web_search"],
+        "parameters": {"max_tokens": 4096},
+    }
+    (tmp_path / "qh-alpha.json").write_text(json.dumps(blueprint), encoding="utf-8")
+    params = {"temperature": 0.7, "max_tokens": 1024, "max_tool_steps": None}
+    grant = {"scope_type": "tool", "action": "invoke"}
+    current = [
+        {**grant, "id": "p1", "resource_id": "memory_search", "allowed": True},
+        {**grant, "id": "p2", "resource_id": "web_search", "allowed": False},
+    ]
+    calls: list[tuple[str, str, Any]] = []
+
+    def fake_req(method: str, url: str, _credential: str, body: Any = None) -> Any:
+        calls.append((method, url, body))
+        if url.endswith("/agents"):
+            return [{"slug": "qh-alpha", "id": "id-1", "parameters": params}]
+        return current if method == "GET" else None
+
+    rc = mod.import_team(
+        "http://127.0.0.1:8000",
+        "prov-1",
+        "tok",
+        blueprints_dir=tmp_path,
+        update=True,
+        request_fn=fake_req,
+    )
+
+    assert rc == 0
+    assert [c[0] for c in calls] == ["GET", "GET", "PUT", "PATCH"]
+    allowed = {p["resource_id"]: p["allowed"] for p in calls[2][2]}
+    # A tool that the owner switched off stays off.
+    assert allowed == {"memory_search": True, "web_search": False, "agent_delegate": True}
+    assert calls[3][2] == {"parameters": {**params, "max_tokens": 4096}}
+
+
 def test_exits_nonzero_on_unexpected_warning(tmp_path: Path) -> None:
     _write_bp(tmp_path, "qh-orchestrator")
 
