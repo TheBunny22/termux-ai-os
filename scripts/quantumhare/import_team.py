@@ -128,8 +128,13 @@ def import_team(
     for path in files:
         slug = path.stem
         if slug in existing_by_slug:
+            if update:
+                agent = next(a for a in existing_list if a.get("slug") == slug)
+                blueprint = json.loads(path.read_text(encoding="utf-8"))
+                update_agent(api, token, agent, blueprint, request_fn)
+                continue
             if not replace:
-                print(f"SKIP {slug} (already exists; pass --replace to recreate)")
+                print(f"SKIP {slug} (already exists; pass --update to add missing settings)")
                 continue
             request_fn("DELETE", f"{api}/agents/{existing_by_slug[slug]}", token)
             print(f"DELETE {slug}")
