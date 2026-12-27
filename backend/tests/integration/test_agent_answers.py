@@ -79,7 +79,7 @@ async def test_request_without_an_answer_is_closed_in_later_history(tmp_path: Pa
 
 
 async def test_run_continues_with_other_tools_after_one_breaks(tmp_path: Path) -> None:
-    results: list[dict[str, Any]] = []
+    results: list[str] = []
 
     async def stream(**kw: Any) -> AsyncIterator[StreamChunk]:
         step = sum(1 for m in kw["messages"] if m.role == "tool")
