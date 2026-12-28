@@ -3,7 +3,7 @@
  * app really reports. Lines of "code" or "text" are plain bars, so nothing looks like real content.
  */
 import { CanvasTexture, SRGBColorSpace } from "three";
-import { ACTIVITY_META, DEPARTMENTS, isBusy, STATIONS, type FeedEntry, type OfficeAgentView, type StationId, type Tone } from "../officeModel";
+import { ACTIVITY_META, callText, DEPARTMENTS, isBusy, STATIONS, type FeedEntry, type CallStatus, type OfficeAgentView, type StationId, type Tone, type ToolCall } from "../officeModel";
 import { displayName, hashOf } from "./behaviour";
 
 type Ctx = CanvasRenderingContext2D;
@@ -270,7 +270,7 @@ export const STATION_COLOR: Record<StationId, string> = {
   web: "#3b82f6", files: "#e0a030", checks: "#2fa36b", memory: "#9061d6", teamwork: "#e0654f", extensions: "#14a3a3", other: "#64748b",
 };
 
-export function paintStation(c: Ctx, w: number, h: number, id: StationId, tools: readonly string[], active: string | null) {
+export function paintStation(c: Ctx, w: number, h: number, id: StationId, tools: readonly string[], active: string | null, last: string | null) {
   c.fillStyle = active ? STATION_COLOR[id] : "#152033";
   c.fillRect(0, 0, w, h);
   c.save();
@@ -284,7 +284,23 @@ export function paintStation(c: Ctx, w: number, h: number, id: StationId, tools:
   c.stroke();
   c.restore();
   write(c, STATIONS[id], 142, h / 2 - 16, 34, "#ffffff", w - 160, 700);
-  write(c, active ?? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`, 142, h / 2 + 26, 27, active ? "#ffffff" : "#93a2b8", w - 160, 600);
+  write(c, active ?? last ?? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`, 142, h / 2 + 26, 27, active ? "#ffffff" : "#93a2b8", w - 160, 600);
+}
+
+export const CALL_COLOR: Record<CallStatus, string> = {
+  running: "#4f9bff", waiting: "#ffb648", ok: "#3ddc97", failed: "#ff6b6b", skipped: "#8b98ab",
+};
+
+/** The card that travels between a desk and a tool station. */
+export function paintCall(c: Ctx, w: number, h: number, call: ToolCall) {
+  const color = CALL_COLOR[call.status];
+  bar(c, 3, 3, w - 6, h - 6, "#101827", 26);
+  c.strokeStyle = color;
+  c.lineWidth = 6;
+  c.stroke();
+  bar(c, 28, h / 2 - 13, 26, 26, color);
+  write(c, call.tool, 74, h / 2 - 8, 38, "#ffffff", w - 100, 700, MONO);
+  write(c, callText(call), 74, h / 2 + 36, 31, color, w - 100, 600);
 }
 
 export function paintRack(c: Ctx, w: number, h: number, name: string, status: string, color: string) {
@@ -340,6 +356,40 @@ export function paintWeave(c: Ctx, w: number, h: number) {
     const v = 205 + Math.floor(next() * 50);
     c.fillStyle = `rgb(${v} ${v} ${v})`;
     c.fillRect(next() * w, next() * h, 2.4, 1.2);
+  }
+}
+
+export function paintGrass(c: Ctx, w: number, h: number) {
+  const next = seeded(9);
+  c.fillStyle = "#86b765";
+  c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2600; i++) {
+    c.fillStyle = `hsl(${88 + next() * 18} ${36 + next() * 12}% ${46 + next() * 14}%)`;
+    c.fillRect(next() * w, next() * h, 1.6, 3 + next() * 5);
+  }
+}
+
+export function paintPaving(c: Ctx, w: number, h: number) {
+  const next = seeded(21);
+  c.fillStyle = "#b9b3a7";
+  c.fillRect(0, 0, w, h);
+  for (let r = 0; r < 4; r++) {
+    for (let k = -1; k < 3; k++) {
+      c.fillStyle = `hsl(38 ${9 + next() * 7}% ${76 + next() * 8}%)`;
+      c.fillRect(k * (w / 2) + (r % 2) * (w / 4) + 2, r * (h / 4) + 2, w / 2 - 4, h / 4 - 4);
+    }
+  }
+}
+
+export function paintFacade(c: Ctx, w: number, h: number, night: boolean) {
+  const next = seeded(47);
+  c.fillStyle = night ? "#1b2747" : "#b5cbda";
+  c.fillRect(0, 0, w, h);
+  for (let r = 0; r < 12; r++) {
+    for (let k = 0; k < 7; k++) {
+      c.fillStyle = night ? (next() > 0.6 ? "#ffd98a" : "#26345c") : next() > 0.5 ? "#dcebf4" : "#96b4c8";
+      c.fillRect(8 + k * 35, 6 + r * 21, 24, 13);
+    }
   }
 }
 
