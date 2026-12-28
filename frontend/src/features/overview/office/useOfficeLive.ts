@@ -22,7 +22,7 @@ export interface OfficeData {
   providers: ProviderConfig[] | null;
 }
 
-/** Everything the office shows besides the agent list. It only reads; it never changes a run. */
+/** Everything the office shows besides the agent list. This hook only reads. */
 export function useOfficeLive(): OfficeData {
   const [live, setLive] = useState<OfficeLiveState>(EMPTY_LIVE);
   const [approvals, setApprovals] = useState<Approval[]>([]);
