@@ -1,6 +1,6 @@
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
-import { AnimationMixer, type AnimationAction, type BufferGeometry, type Group, MathUtils, type Mesh, type Texture, type Vector3 } from "three";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { AnimationMixer, Quaternion, type AnimationAction, type Object3D, type BufferGeometry, type Group, MathUtils, type Mesh, type Texture, type Vector3 } from "three";
 import { DEPARTMENTS, isBusy, type OfficeActivity, type OfficeAgentView } from "../officeModel";
 import { person, type OfficeAssets } from "./assets";
 import { lookOf, type Behaviour, type Clip } from "./behaviour";
@@ -24,6 +24,8 @@ interface PersonProps {
   /** Where the name tag belongs; this component keeps it up to date. */
   anchor: Vector3;
   onSelect: () => void;
+  /** The visitor who walks through the office, if there is one. */
+  visitor: RefObject<Vector3 | null>;
 }
 
 interface Walk {
@@ -32,7 +34,7 @@ interface Walk {
   leg: number;
 }
 
-export function Person({ view, index, behaviour, plan, assets, props, shadow, moving, castShadow, selected, anchor, onSelect }: PersonProps) {
+export function Person({ view, index, behaviour, plan, assets, props, shadow, moving, castShadow, selected, anchor, onSelect, visitor }: PersonProps) {
   const group = useRef<Group>(null);
   const paper = useRef<Mesh>(null);
   const folder = useRef<Mesh>(null);
@@ -59,6 +61,11 @@ export function Person({ view, index, behaviour, plan, assets, props, shadow, mo
     [stage, body],
   );
 
+  const neck = useMemo(
+    () => ["neck", "head"].map((name) => ({ bone: body.root.getObjectByName(name) as Object3D, pose: new Quaternion(), held: false })),
+    [body],
+  );
+  const glance = useRef(0);
   const at = useRef<{ spot: Spot; place: string; walk: Walk | null } | null>(null);
   const before = useRef<OfficeActivity>(view.activity);
   const cheerUntil = useRef(0);
@@ -82,7 +89,10 @@ export function Person({ view, index, behaviour, plan, assets, props, shadow, mo
     const delta = Math.min(rawDelta, 0.1);
     const now = clock.elapsedTime;
     if (before.current !== view.activity) {
-      if (moving && isBusy(before.current) && view.activity === "completed") cheerUntil.current = now + 8;
+      // The place next to the desk may be taken by the visitor.
+      const guest = visitor.current;
+      const room = !guest || Math.hypot(guest.x - seat.x, guest.z - seat.z) > 3;
+      if (moving && room && isBusy(before.current) && view.activity === "completed") cheerUntil.current = now + 8;
       before.current = view.activity;
     }
     const goal: Behaviour = now < cheerUntil.current && view.activity === "completed"
@@ -138,7 +148,21 @@ export function Person({ view, index, behaviour, plan, assets, props, shadow, mo
     me.spot.rot += moving ? gap * Math.min(1, TURN * delta) : gap;
 
     play(me.walk ? "walk" : goal.clip, moving ? 0.35 : 0);
+    // The mixer writes only what changed, so the glance has to be taken back first.
+    for (const n of neck) if (n.held) n.bone.quaternion.copy(n.pose);
     stage.mixer.update(moving ? delta : 0);
+    let wish = 0;
+    const guest = visitor.current;
+    if (guest && !me.walk && Math.hypot(guest.x - me.spot.x, guest.z - me.spot.z) < 3) {
+      const to = MathUtils.euclideanModulo(Math.atan2(guest.x - me.spot.x, guest.z - me.spot.z) - me.spot.rot + Math.PI, Math.PI * 2) - Math.PI;
+      if (Math.abs(to) < 2.3) wish = MathUtils.clamp(to, -1.25, 1.25);
+    }
+    glance.current = MathUtils.damp(glance.current, wish, 6, delta);
+    for (const n of neck) {
+      n.pose.copy(n.bone.quaternion);
+      n.held = true;
+      n.bone.rotateY(glance.current / 2);
+    }
     g.position.set(me.spot.x, 0, me.spot.z);
     g.rotation.y = me.spot.rot;
     const sitting = !me.walk && goal.seated;
