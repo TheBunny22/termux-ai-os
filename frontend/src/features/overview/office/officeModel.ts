@@ -206,6 +206,8 @@ export interface FeedEntry {
   id: string;
   at: string;
   agentId: string | null;
+  /** The run the entry belongs to; stored log lines have none. */
+  runId?: string;
   kind: FeedKind;
   tone: Tone;
   text: string;
@@ -219,7 +221,30 @@ export interface ToolUse {
   agentId: string | null;
 }
 
+export type CallStatus = "running" | "waiting" | "ok" | "failed" | "skipped";
+
+/** One real tool call from its start to its result. Arguments and results are left out on purpose. */
+export interface ToolCall {
+  id: string;
+  runId: string;
+  agentId: string;
+  tool: string;
+  status: CallStatus;
+  durationMs: number | null;
+}
+
+export const isOpenCall = (call: ToolCall): boolean => call.status === "running" || call.status === "waiting";
+
+export function callText(call: ToolCall): string {
+  if (call.status === "running") return "Running";
+  if (call.status === "waiting") return "Needs approval";
+  if (call.status === "skipped") return "Not run";
+  const took = call.durationMs === null ? "" : call.durationMs < 1000 ? ` in ${Math.round(call.durationMs)} ms` : ` in ${(call.durationMs / 1000).toFixed(1)} s`;
+  return `${call.status === "ok" ? "Done" : "Failed"}${took}`;
+}
+
 export interface OfficeLiveState {
+  calls: ToolCall[];
   runs: Record<string, LiveRun>;
   handoffs: Handoff[];
   feed: FeedEntry[];
@@ -228,6 +253,7 @@ export interface OfficeLiveState {
 }
 
 export const EMPTY_LIVE: OfficeLiveState = {
+  calls: [],
   runs: {},
   handoffs: [],
   feed: [],
@@ -248,7 +274,7 @@ function duration(ms: unknown): string {
 }
 
 /** Feed text uses names and statuses only. Tool arguments and results are never shown. */
-function feedFor(evt: WsEnvelope): Omit<FeedEntry, "id" | "at" | "agentId"> | null {
+function feedFor(evt: WsEnvelope): Omit<FeedEntry, "id" | "at" | "agentId" | "runId"> | null {
   const p = evt.payload;
   const tool = text(p.tool_name);
   switch (evt.type) {
@@ -303,6 +329,33 @@ function feedFor(evt: WsEnvelope): Omit<FeedEntry, "id" | "at" | "agentId"> | nu
     default:
       return null;
   }
+}
+
+const CALL_LIMIT = 30;
+
+/** Follow each tool call. A call that waits for approval is the same call once it runs. */
+function trackCalls(calls: ToolCall[], evt: WsEnvelope, runId: string, agentId: string): ToolCall[] {
+  const p = evt.payload;
+  if (TERMINAL_EVENTS.has(evt.type)) {
+    return calls.some((c) => c.runId === runId && isOpenCall(c))
+      ? calls.map((c) => (c.runId === runId && isOpenCall(c) ? { ...c, status: "skipped" as const } : c))
+      : calls;
+  }
+  const tool = text(p.tool_name);
+  if (!tool) return calls;
+  let status: CallStatus;
+  if (evt.type === "run.tool_call") status = "running";
+  else if (evt.type === "run.tool_result") status = p.status === "ok" ? "ok" : "failed";
+  else if (evt.type === "run.status" && p.stage === "waiting_approval") status = "waiting";
+  else if (evt.type === "run.status" && p.stage === "tool_skipped") status = "skipped";
+  else return calls;
+
+  const same = (c: ToolCall) => c.runId === runId && c.tool === tool;
+  // A second start while the first one runs is a second call. Everything else continues an open one.
+  const index = calls.findIndex((c) => same(c) && (status === "running" ? c.status === "waiting" : isOpenCall(c)));
+  const durationMs = typeof p.duration_ms === "number" ? p.duration_ms : null;
+  if (index >= 0) return calls.map((c, i) => (i === index ? { ...c, status, durationMs } : c));
+  return [...calls, { id: evt.id, runId, agentId, tool, status, durationMs }].slice(-CALL_LIMIT);
 }
 
 function pruneRuns(runs: Record<string, LiveRun>): Record<string, LiveRun> {
@@ -391,9 +444,9 @@ export function applyOfficeEvent(state: OfficeLiveState, evt: WsEnvelope): Offic
 
   const line = feedFor(evt);
   const feed = line
-    ? [{ id: evt.id, at: evt.timestamp, agentId, ...line }, ...state.feed].slice(0, FEED_LIMIT)
+    ? [{ id: evt.id, at: evt.timestamp, agentId, runId, ...line }, ...state.feed].slice(0, FEED_LIMIT)
     : state.feed;
-  return { runs: pruneRuns({ ...state.runs, [runId]: run }), handoffs, feed, toolUses, counter };
+  return { runs: pruneRuns({ ...state.runs, [runId]: run }), handoffs, feed, toolUses, counter, calls: trackCalls(state.calls, evt, runId, agentId) };
 }
 
 export interface StoredLog {
