@@ -5,7 +5,7 @@ import {
   ShapeGeometry, type Texture,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { OfficePlan, Zone } from "./layout";
+import { DOOR_WIDTH, type OfficePlan, type Zone } from "./layout";
 import { paintFloorName, paintGround, paintOutside, paintPlanks, paintWeave, picture } from "./screens";
 
 type Box = [w: number, h: number, d: number, x: number, y: number, z: number];
@@ -34,10 +34,12 @@ interface WallProps {
   rot: number;
   outside: Texture;
   night: boolean;
+  /** Somebody walks here: walls stay visible and the windows are real glass. */
+  walk: boolean;
 }
 
 /** One outer wall with a band of windows. It hides itself when the camera looks from behind it. */
-function Wall({ length, x, z, rot, outside, night }: WallProps) {
+function Wall({ length, x, z, rot, outside, night, walk }: WallProps) {
   const group = useRef<Group>(null);
   const [solid, frame, view] = useMemo(() => {
     const bays = Math.max(3, Math.round(length / 2.7));
@@ -56,7 +58,7 @@ function Wall({ length, x, z, rot, outside, night }: WallProps) {
   const nx = Math.sin(rot);
   const nz = Math.cos(rot);
   useFrame(({ camera }) => {
-    if (group.current) group.current.visible = (camera.position.x - x) * nx + (camera.position.z - z) * nz > 0;
+    if (group.current) group.current.visible = walk || (camera.position.x - x) * nx + (camera.position.z - z) * nz > 0;
   });
   return (
     <group ref={group} position={[x, 0, z]} rotation={[0, rot, 0]}>
@@ -67,7 +69,40 @@ function Wall({ length, x, z, rot, outside, night }: WallProps) {
         <meshStandardMaterial color={night ? "#2c3140" : "#4b5260"} roughness={0.5} metalness={0.3} />
       </mesh>
       <mesh geometry={view}>
-        <meshBasicMaterial map={outside} toneMapped={false} />
+        {walk ? (
+          <meshStandardMaterial key="glass" color="#cfe8f2" transparent opacity={0.16} roughness={0.05} depthWrite={false} side={DoubleSide} />
+        ) : (
+          <meshBasicMaterial key="picture" map={outside} toneMapped={false} />
+        )}
+      </mesh>
+    </group>
+  );
+}
+
+/** Frame and sign of the front door. */
+function Doorway({ x, z, night, walk }: { x: number; z: number; night: boolean; walk: boolean }) {
+  const group = useRef<Group>(null);
+  const [frame, name] = useMemo(() => {
+    const w = DOOR_WIDTH;
+    const p = picture(1024, 160);
+    p.draw((c, pw, ph) => paintFloorName(c, pw, ph, "AI Office HQ", "#ffffff"));
+    return [
+      boxes([[0.14, WALL, 0.3, -w / 2, WALL / 2, 0], [0.14, WALL, 0.3, w / 2, WALL / 2, 0], [w + 1.6, 0.62, 0.34, 0, WALL + 0.1, 0]]),
+      p.texture,
+    ];
+  }, []);
+  useDispose(frame, name);
+  useFrame(({ camera }) => {
+    if (group.current) group.current.visible = walk || camera.position.z < z;
+  });
+  return (
+    <group ref={group} position={[x, 0, z]}>
+      <mesh geometry={frame} castShadow>
+        <meshStandardMaterial color={night ? "#20283a" : "#2b3950"} roughness={0.45} metalness={0.2} />
+      </mesh>
+      <mesh position={[0, WALL + 0.1, 0.175]}>
+        <planeGeometry args={[3.2, 0.5]} />
+        <meshBasicMaterial map={name} transparent toneMapped={false} />
       </mesh>
     </group>
   );
@@ -157,10 +192,13 @@ interface BuildingProps {
   night: boolean;
   /** Zone that the filter points out. */
   lit: string;
+  walk: boolean;
 }
 
-export function Building({ plan, night, lit }: BuildingProps) {
-  const { width, depth } = plan;
+export function Building({ plan, night, lit, walk }: BuildingProps) {
+  const { width, depth, door } = plan;
+  const left = door.x - DOOR_WIDTH / 2 + width / 2;
+  const right = width - left - DOOR_WIDTH;
   const [planks, weave] = useMemo(() => {
     const p = picture(1024, 1024);
     p.draw(paintPlanks);
@@ -196,7 +234,7 @@ export function Building({ plan, night, lit }: BuildingProps) {
         <boxGeometry args={[width + 0.34, 0.31, depth + 0.34]} />
         <meshStandardMaterial color={night ? "#343a49" : "#cfcac1"} roughness={0.9} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.33, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.33, 0]} visible={!walk}>
         <planeGeometry args={[width * 1.45, depth * 1.45]} />
         <meshBasicMaterial map={ground} transparent opacity={night ? 0.7 : 0.42} depthWrite={false} />
       </mesh>
@@ -207,10 +245,12 @@ export function Building({ plan, night, lit }: BuildingProps) {
         <Carpet key={zone.id} zone={zone} weave={weave} night={night} lit={lit === zone.id} />
       ))}
       <GlassRoom zone={plan.meeting} />
-      <Wall length={width} x={0} z={-depth / 2 - 0.08} rot={0} outside={outside} night={night} />
-      <Wall length={width} x={0} z={depth / 2 + 0.08} rot={Math.PI} outside={outside} night={night} />
-      <Wall length={depth} x={-width / 2 - 0.08} z={0} rot={Math.PI / 2} outside={outside} night={night} />
-      <Wall length={depth} x={width / 2 + 0.08} z={0} rot={-Math.PI / 2} outside={outside} night={night} />
+      <Wall length={width} x={0} z={-depth / 2 - 0.08} rot={0} outside={outside} night={night} walk={walk} />
+      <Wall length={left} x={(left - width) / 2} z={depth / 2 + 0.08} rot={Math.PI} outside={outside} night={night} walk={walk} />
+      <Wall length={right} x={(width - right) / 2} z={depth / 2 + 0.08} rot={Math.PI} outside={outside} night={night} walk={walk} />
+      <Doorway x={door.x} z={depth / 2 + 0.08} night={night} walk={walk} />
+      <Wall length={depth} x={-width / 2 - 0.08} z={0} rot={Math.PI / 2} outside={outside} night={night} walk={walk} />
+      <Wall length={depth} x={width / 2 + 0.08} z={0} rot={-Math.PI / 2} outside={outside} night={night} walk={walk} />
     </group>
   );
 }
