@@ -3,15 +3,19 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import type { Vector3 } from "three";
 import type { WsConnectionStatus } from "../../../api/ws";
 import {
-  ClockIcon, CloseIcon, FitIcon, HistoryIcon, MaximizeIcon, SettingsIcon, ZoomInIcon, ZoomOutIcon,
+  ClockIcon, CloseIcon, FitIcon, HistoryIcon, MaximizeIcon, PlayIcon, SettingsIcon, ZoomInIcon, ZoomOutIcon,
 } from "../../../components/ui/Icons";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { ActivityFeed, AgentPanel, ApprovalsPanel, ProvidersPanel, ToolsPanel } from "./OfficePanels";
-import { ACTIVITY_META, DEPARTMENTS, isBusy, STATIONS, stationOf, type OfficeAgentView, type StationId } from "./officeModel";
+import { ACTIVITY_META, callText, DEPARTMENTS, isBusy, isOpenCall, STATIONS, stationOf, type OfficeAgentView, type StationId } from "./officeModel";
 import { DETAILS, useNight, wantsStillness, type Detail } from "./officeSettings";
+import { OfficeStick } from "./OfficeStick";
 import { displayName } from "./scene/behaviour";
+import type { StickState } from "./scene/Visitor";
 import type { CameraOrder, RackView, StationView } from "./scene/OfficeWorld";
+import { PromptBar, TaskPanel } from "./OfficePrompt";
 import type { OfficeData } from "./useOfficeLive";
+import { belongsTo, isOpenTask, outcomeOf, useOfficeTasks } from "./useOfficeTasks";
 
 const OfficeWorld = lazy(() => import("./scene/OfficeWorld"));
 
@@ -42,6 +46,7 @@ const TOOLS = "room:tools";
 const PROVIDERS = "room:providers";
 const APPROVALS = "room:approvals";
 const FEED = "feed";
+const TASK = "task:";
 const SPRING = { type: "spring", stiffness: 380, damping: 38 } as const;
 
 export function Office3D({ data, views, connection, detail, onDetail, onBroken, onNavigate }: Office3DProps) {
@@ -57,24 +62,85 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
   const [ready, setReady] = useState(false);
   const [order, setOrder] = useState<CameraOrder>({ n: 0, to: "all" });
   const [anchors] = useState(() => new Map<string, Vector3>());
+  const [played] = useState(() => new Set<string>());
+  const { tasks, parents, send, stop } = useOfficeTasks();
+  const [to, setTo] = useState("");
+  /** Agent whose task the camera follows; empty when the person looks around. */
+  const [followed, setFollowed] = useState("");
+  /** Walking through the office with a character of one's own. */
+  const [walk, setWalk] = useState(false);
+  const [firstPerson, setFirstPerson] = useState(false);
+  const [near, setNear] = useState("");
+  const [talk, setTalk] = useState("");
+  const stick = useRef<StickState>({ x: 0, y: 0 });
+  const wasFull = useRef(false);
   const tags = useRef<HTMLDivElement>(null);
 
   const go = useCallback((to: string) => setOrder((o) => ({ n: o.n + 1, to })), []);
   const choose = useCallback(
     (key: string) => {
       setMenu(false);
+      if (walk && key && !key.startsWith(TASK) && key !== FEED) {
+        // While walking, a tap on somebody or something means: go there.
+        setTalk("");
+        go(key === APPROVALS ? "approval" : key);
+        return;
+      }
       setSelected(key);
-      if (key && !key.startsWith("room:") && key !== FEED) go(key);
+      if (key.startsWith(TASK) || walk) return;
+      if (key) setFollowed("");
+      if (key && !key.startsWith("room:") && key !== FEED) {
+        setTo(key);
+        go(key);
+      }
       if (key === TOOLS || key === PROVIDERS) go("infrastructure");
       if (key === APPROVALS) go("approval");
     },
-    [go],
+    [go, walk],
   );
+  const startWalk = () => {
+    wasFull.current = fullscreen;
+    setFullscreen(true);
+    setSelected("");
+    setMenu(false);
+    setFollowed("");
+    setWalk(true);
+  };
+  const stopWalk = useCallback(() => {
+    stick.current = { x: 0, y: 0 };
+    setWalk(false);
+    setNear("");
+    setTalk("");
+    setSelected("");
+    setFullscreen(wasFull.current);
+  }, []);
+  const onNear = useCallback((key: string) => {
+    setNear(key);
+    // Walking away ends the conversation; the task itself goes on.
+    setTalk((t) => (t && t !== key ? "" : t));
+  }, []);
+  const interact = useCallback(() => {
+    if (!near) return;
+    if (near.startsWith("room:")) setSelected(near);
+    else {
+      setSelected("");
+      setTo(near);
+      setTalk(near);
+    }
+  }, [near]);
 
   useEffect(() => {
     if (!fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFullscreen(false);
+      if (e.key === "Escape") {
+        if (talk) setTalk("");
+        else if (selected) setSelected("");
+        else if (walk) stopWalk();
+        else setFullscreen(false);
+      } else if (walk && e.code === "KeyE" && !e.repeat && !(e.target instanceof HTMLElement && e.target.closest("input, textarea, select"))) {
+        e.preventDefault();
+        interact();
+      }
     };
     const before = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -83,7 +149,7 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
       document.body.style.overflow = before;
       window.removeEventListener("keydown", onKey);
     };
-  }, [fullscreen]);
+  }, [fullscreen, walk, talk, selected, stopWalk, interact]);
 
   const activeTools = useMemo(
     () => new Set(views.filter((v) => v.tool && v.activity !== "approval").map((v) => v.tool!)),
@@ -94,10 +160,11 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
       (Object.keys(STATIONS) as StationId[])
         .map((id) => {
           const names = (tools ?? []).filter((t) => t.enabled && stationOf(t.name, t.source_type) === id).map((t) => t.name);
-          return { id, tools: names, active: names.find((n) => activeTools.has(n)) ?? null };
+          const past = live.calls.filter((c) => !isOpenCall(c) && names.includes(c.tool)).at(-1);
+          return { id, tools: names, active: names.find((n) => activeTools.has(n)) ?? null, last: past ? callText(past) : null };
         })
         .filter((s) => s.tools.length > 0),
-    [tools, activeTools],
+    [tools, activeTools, live.calls],
   );
   const racks = useMemo<RackView[]>(
     () =>
@@ -128,7 +195,48 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
     { key: PROVIDERS, name: "AI models", label: `AI providers, ${racks.filter((r) => r.active).length} in use`, busy: racks.some((r) => r.active) },
   ].filter((r) => r.key === APPROVALS || (r.key === TOOLS ? stations.length : racks.length));
 
+  const recipient = views.find((v) => v.agent.agent_id === to)?.agent.agent_id ?? views[0]?.agent.agent_id ?? "";
+  const give = async (prompt: string) => {
+    await send(recipient, prompt);
+    setTo(recipient);
+    setMenu(false);
+    setSelected("");
+    if (!walk) setFollowed(recipient);
+  };
+  const stepsOf = (agentId: string) => {
+    const task = tasks[agentId];
+    return task ? live.feed.filter((f) => belongsTo(task, f.runId, parents)) : [];
+  };
+
+  // The camera goes where the followed task is really being worked on.
+  const following = followed ? tasks[followed] : undefined;
+  const callsOf = (agentId: string) => {
+    const task = tasks[agentId];
+    return task ? live.calls.filter((c) => belongsTo(task, c.runId, parents)) : [];
+  };
+  const call = following ? callsOf(followed).at(-1) : undefined;
+  let scene = followed;
+  if (following && call && isOpenTask(following)) {
+    if (call.status === "waiting") scene = "approval";
+    else if (call.tool !== "agent_delegate" || !isOpenCall(call)) scene = `${call.agentId}@${stations.find((s) => s.tools.includes(call.tool))?.id ?? stationOf(call.tool)}`;
+    const mate = live.handoffs.find((h) => h.status === "active" && belongsTo(following, h.leadRunId, parents));
+    const there = mate && views.find((v) => v.agent.slug === mate.toSlug);
+    if (there && (call.tool === "agent_delegate" || call.runId !== mate.id)) scene = there.agent.agent_id;
+  }
+  const shownScene = useRef("");
+  useEffect(() => {
+    if (scene && scene !== shownScene.current && !walk) go(scene);
+    shownScene.current = scene;
+  }, [scene, go, walk]);
+  const release = useCallback(() => setFollowed(""), []);
+
+  const nearView = views.find((v) => v.agent.agent_id === near);
+  const nearText = nearView
+    ? `Talk to ${displayName(nearView.agent.name)}`
+    : near === TOOLS ? "Look at the tools" : near === PROVIDERS ? "Look at the AI models" : "Open the approval desk";
+
   const review = () => {
+    if (walk) stopWalk();
     setFullscreen(false);
     // The banner at the top of every page is the one place where approvals are answered.
     window.setTimeout(() => {
@@ -144,6 +252,11 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
     <ProvidersPanel providers={providers ?? []} views={views} onNavigate={onNavigate} />
   ) : selected === APPROVALS ? (
     <ApprovalsPanel approvals={approvals} onReview={review} />
+  ) : selected.startsWith(TASK) && tasks[selected.slice(TASK.length)] ? (
+    <TaskPanel
+      task={tasks[selected.slice(TASK.length)]!} views={views} steps={stepsOf(selected.slice(TASK.length))}
+      calls={callsOf(selected.slice(TASK.length))} onNavigate={onNavigate}
+    />
   ) : selected === FEED ? (
     <ActivityFeed feed={live.feed} views={views} />
   ) : null;
@@ -151,14 +264,15 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
-        <div className={`hq ${fullscreen ? "hq-full" : ""}`}>
+        <div className={`hq ${fullscreen ? "hq-full" : ""} ${walk ? "hq-walking" : ""}`}>
           <Guard onBroken={onBroken}>
             <Suspense fallback={null}>
               <OfficeWorld
-                views={views} stations={stations} racks={racks} handoffs={live.handoffs} feed={live.feed}
+                views={views} stations={stations} racks={racks} handoffs={live.handoffs} feed={live.feed} calls={live.calls} played={played} onCameraTouch={release}
                 live={connection === "connected"} waiting={approvals.length} selected={selected} lit={lit} onSelect={choose}
                 moving={moving} quality={detail} night={night} showLinks={showLinks} fullscreen={fullscreen}
                 covered={panel ? 0.5 : 0} camera={order} anchors={anchors} tags={tags} onReady={() => setReady(true)}
+                walk={walk} firstPerson={firstPerson} stick={stick} talk={talk} onNear={onNear}
               />
             </Suspense>
           </Guard>
@@ -188,6 +302,17 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
                   <i aria-hidden="true" />
                   <b>{displayName(v.agent.name)}</b>
                   {v.activity === "idle" ? null : <span>{meta.label}</span>}
+                </button>
+              );
+            })}
+            {Object.values(tasks).map((task) => {
+              const step = stepsOf(task.agentId)[0];
+              const outcome = outcomeOf(task);
+              if (selected.startsWith(TASK)) return null;
+              return (
+                <button key={`say-${task.agentId}`} type="button" data-anchor={task.agentId} data-bubble="1" className="hq-say" onClick={() => choose(TASK + task.agentId)}>
+                  <span>{outcome ?? step?.text ?? "Sending the task…"}</span>
+                  {outcome ? <b>Read more</b> : null}
                 </button>
               );
             })}
@@ -223,10 +348,21 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
           </div>
 
           <div className="hq-side" role="toolbar" aria-label="Office view" aria-orientation="vertical">
+            {walk ? (
+              <>
+                <button type="button" className="hq-btn" aria-label="Stop walking" onClick={stopWalk}>
+                  <CloseIcon />
+                </button>
+                <button type="button" className="hq-btn" aria-label={firstPerson ? "See yourself from behind" : "See through your own eyes"} onClick={() => setFirstPerson((v) => !v)}>
+                  {firstPerson ? <ZoomOutIcon /> : <ZoomInIcon />}
+                </button>
+              </>
+            ) : (
+              <>
             <button type="button" className="hq-btn" aria-label={fullscreen ? "Exit fullscreen office" : "Fullscreen office"} onClick={() => setFullscreen((v) => !v)}>
               <MaximizeIcon />
             </button>
-            <button type="button" className="hq-btn" aria-label="Show whole office" onClick={() => { setSelected(""); go("all"); }}>
+            <button type="button" className="hq-btn" aria-label="Show whole office" onClick={() => { setSelected(""); setFollowed(""); go("all"); }}>
               <FitIcon />
             </button>
             <button type="button" className="hq-btn hq-zoom" aria-label="Zoom in office" onClick={() => go("in")}>
@@ -235,6 +371,8 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
             <button type="button" className="hq-btn hq-zoom" aria-label="Zoom out office" onClick={() => go("out")}>
               <ZoomOutIcon />
             </button>
+              </>
+            )}
             <button type="button" className="hq-btn" aria-label="Office options" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
               <SettingsIcon />
             </button>
@@ -289,7 +427,7 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
           </AnimatePresence>
 
           <AnimatePresence>
-            {approvals.length > 0 && !panel ? (
+            {approvals.length > 0 && !panel && !talk ? (
               <m.button key="ask" type="button" className="hq-ask" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={SPRING} onClick={() => choose(APPROVALS)}>
                 <ClockIcon />
                 {approvals[0]!.agent_name.length > 28 ? "An agent" : displayName(approvals[0]!.agent_name)} needs your approval
@@ -297,7 +435,24 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
             ) : null}
           </AnimatePresence>
 
-          {panel ? null : (
+          {walk ? (
+            <>
+              {talk || panel ? null : <OfficeStick stick={stick} />}
+              {near && !talk && !panel ? (
+                <button type="button" className="hq-act" onClick={interact}>
+                  {nearText}
+                </button>
+              ) : null}
+              <p className="hq-hint">Stick or W A S D: walk. Drag: look around. Tap someone: go to them.</p>
+            </>
+          ) : (
+            <button type="button" className="hq-walk" onClick={startWalk}>
+              <PlayIcon />
+              Walk around
+            </button>
+          )}
+
+          {panel || walk ? null : (
             <button type="button" className="hq-latest" aria-label="Open office activity" onClick={() => choose(FEED)}>
               <HistoryIcon />
               <AnimatePresence mode="wait" initial={false}>
@@ -314,6 +469,12 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
               </AnimatePresence>
             </button>
           )}
+
+          {walk && !talk ? null : (<PromptBar
+            key={talk} focus={Boolean(talk)} onClose={talk ? () => setTalk("") : undefined}
+            views={talk ? views.filter((v) => v.agent.agent_id === talk) : views} to={recipient} onTo={setTo} working={Boolean(tasks[recipient] && isOpenTask(tasks[recipient]))}
+            onSend={give} onStop={() => stop(recipient)}
+          />)}
 
           <AnimatePresence>
             {panel ? (
