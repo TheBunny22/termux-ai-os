@@ -33,6 +33,20 @@ export interface Zone extends Spot {
   d: number;
 }
 
+/** A box on the floor: centre and half sizes. */
+export interface Solid {
+  x: number;
+  z: number;
+  hw: number;
+  hd: number;
+  /** Too high to look over. */
+  tall?: boolean;
+  /** The meeting room as a whole. Staff walk around it; a visitor can go in. */
+  room?: boolean;
+}
+
+export const DOOR_WIDTH = 2;
+
 export interface OfficePlan {
   width: number;
   depth: number;
@@ -44,8 +58,10 @@ export interface OfficePlan {
   approval: Spot & { slots: Spot[] };
   board: Spot & { y: number };
   meeting: Zone;
-  /** Floor that nobody walks on: centre and half sizes. */
-  blocked: Array<{ x: number; z: number; hw: number; hd: number }>;
+  /** Floor that nobody walks on. */
+  blocked: Solid[];
+  /** Middle of the front door. */
+  door: { x: number; z: number };
 }
 
 export interface PlanInput {
@@ -69,6 +85,8 @@ const FOOTPRINT: Record<string, [number, number]> = {
   sofa: [1, 0.45], armchair: [0.5, 0.45], table_low: [0.42, 0.42], floor_lamp: [0.16, 0.16],
   display_stand: [1.2, 0.3], partition: [0.8, 0.12], table_meeting: [1.25, 0.62],
 };
+
+const TALL = new Set(["shelf", "archive", "rack", "display_stand", "whiteboard", "sticky_board", "plant_tall", "plant_big"]);
 
 interface ZoneKind {
   /** Which way the staff look. */
@@ -121,14 +139,14 @@ export function planOffice(input: PlanInput): OfficePlan {
   let board: OfficePlan["board"] = { x: 0, y: 0, z: 0, rot: 0 };
   let meeting: Zone = { id: "meeting", name: "Meeting Room", color: "#5f7f8f", x: 0, z: 0, rot: 0, w: 0, d: 0 };
 
-  const block = (spot: Spot, hw: number, hd: number) => {
+  const block = (spot: Spot, hw: number, hd: number, tall = false) => {
     const swap = Math.abs(Math.sin(spot.rot)) > 0.7;
-    blocked.push({ x: spot.x, z: spot.z, hw: swap ? hd : hw, hd: swap ? hw : hd });
+    blocked.push({ x: spot.x, z: spot.z, hw: swap ? hd : hw, hd: swap ? hw : hd, tall });
   };
   const put = (asset: string, spot: Spot, more: Partial<Placement> = {}) => {
     placements.push({ asset, ...spot, ...more });
     const foot = FOOTPRINT[asset];
-    if (foot) block(spot, foot[0], foot[1]);
+    if (foot) block(spot, foot[0], foot[1], TALL.has(asset));
   };
 
   const department = (id: DepartmentId): Block | null => {
@@ -259,7 +277,7 @@ export function planOffice(input: PlanInput): OfficePlan {
       }
       placements.push({ asset: "pendant", ...mid, y: 1.75, accent: "#d98a00" });
       placements.push({ asset: "papers", ...turned(mid, -0.55, 0.3), y: 0.765 }, { asset: "mug", ...turned(mid, 0.5, -0.25), y: 0.765, accent: "#d98a00" });
-      blocked.push({ x, z, hw: 2.4, hd: 1.95 });
+      blocked.push({ x, z, hw: 2.4, hd: 1.95, room: true });
     },
   });
 
@@ -328,7 +346,10 @@ export function planOffice(input: PlanInput): OfficePlan {
     left += w + GAP;
   });
 
-  return { width, depth, zones, seats, placements, kiosks, racks, approval, board, meeting, blocked };
+  // The first aisle between two columns leads straight in.
+  const door = { x: -width / 2 + EDGE + widths[0]! + GAP / 2, z: depth / 2 };
+
+  return { door, width, depth, zones, seats, placements, kiosks, racks, approval, board, meeting, blocked };
 }
 
 /* ── Walking ─────────────────────────────────────────────────────────────── */
@@ -400,4 +421,72 @@ export function findRoute(plan: OfficePlan, from: { x: number; z: number }, to: 
     i = j;
   }
   return route;
+}
+
+/* ── Walking by hand ─────────────────────────────────────────────────────── */
+
+/** Everything a visitor bumps into, the outer walls and the glass of the meeting room included. */
+export function solidsOf(plan: OfficePlan): Solid[] {
+  const { width, depth, door, meeting } = plan;
+  const w = width / 2 + 0.08;
+  const d = depth / 2 + 0.08;
+  const left = door.x - DOOR_WIDTH / 2;
+  const right = door.x + DOOR_WIDTH / 2;
+  const thin = 0.1;
+  const gap = 1.1;
+  const { x, z, w: mw, d: md } = meeting;
+  return [
+    ...plan.blocked.filter((b) => !b.room),
+    { x: 0, z: -d, hw: w, hd: thin, tall: true },
+    { x: -w, z: 0, hw: thin, hd: d, tall: true },
+    { x: w, z: 0, hw: thin, hd: d, tall: true },
+    { x: (left - w) / 2, z: d, hw: (left + w) / 2, hd: thin, tall: true },
+    { x: (right + w) / 2, z: d, hw: (w - right) / 2, hd: thin, tall: true },
+    { x, z: z - md / 2, hw: mw / 2, hd: 0.04 },
+    { x, z: z + md / 2, hw: mw / 2, hd: 0.04 },
+    { x: x - mw / 2, z, hw: 0.04, hd: md / 2 },
+    { x: x + mw / 2, z: z - gap / 2, hw: 0.04, hd: (md - gap) / 2 },
+  ];
+}
+
+/** How far the grounds reach beyond the building. */
+export const GROUNDS = 15;
+
+/** Move a round body out of everything it overlaps, so that it slides along walls and desks. */
+export function pushOut(solids: readonly Solid[], x: number, z: number, radius: number): { x: number; z: number } {
+  for (let round = 0; round < 3; round++) {
+    let moved = false;
+    for (const s of solids) {
+      const dx = x - s.x;
+      const dz = z - s.z;
+      const nx = Math.max(-s.hw, Math.min(s.hw, dx));
+      const nz = Math.max(-s.hd, Math.min(s.hd, dz));
+      const far = Math.hypot(dx - nx, dz - nz);
+      if (far >= radius) continue;
+      moved = true;
+      if (far > 1e-6) {
+        x = s.x + nx + ((dx - nx) / far) * radius;
+        z = s.z + nz + ((dz - nz) / far) * radius;
+      } else if (s.hw - Math.abs(dx) < s.hd - Math.abs(dz)) x = s.x + (Math.sign(dx) || 1) * (s.hw + radius);
+      else z = s.z + (Math.sign(dz) || 1) * (s.hd + radius);
+    }
+    if (!moved) break;
+  }
+  return { x, z };
+}
+
+/** A visitor's way to a place inside, through the front door when they are outside. */
+export function visitorRoute(plan: OfficePlan, from: { x: number; z: number }, to: { x: number; z: number }): Route {
+  const w = plan.width / 2;
+  const d = plan.depth / 2;
+  if (Math.abs(from.x) < w && Math.abs(from.z) < d) return findRoute(plan, from, to);
+  const inside = { x: plan.door.x, z: d - 0.6 };
+  const way: Route = [{ x: from.x, z: from.z }];
+  if (from.z < d) {
+    const side = Math.sign(from.x) || 1;
+    if (Math.abs(from.x) < w) way.push({ x: side * (w + 1.5), z: -d - 1.5 });
+    way.push({ x: side * (w + 1.5), z: d + 1.5 });
+  }
+  way.push({ x: plan.door.x, z: d + 1 });
+  return [...way, ...findRoute(plan, inside, to)];
 }
