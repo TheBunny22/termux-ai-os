@@ -3,7 +3,7 @@ import type { WorkforceAgentSnapshot } from "../api/modules/agentCore";
 import { ACTIVITY_META, DEPARTMENTS, STATIONS, type DepartmentId, type Handoff, type OfficeActivity, type OfficeAgentView, type StationId } from "../features/overview/office/officeModel";
 import { can3D, readDetail, saveDetail } from "../features/overview/office/officeSettings";
 import { behaviourOf, displayName, lookOf } from "../features/overview/office/scene/behaviour";
-import { findRoute, planOffice, type OfficePlan } from "../features/overview/office/scene/layout";
+import { DOOR_WIDTH, findRoute, planOffice, pushOut, solidsOf, visitorRoute, type OfficePlan } from "../features/overview/office/scene/layout";
 
 const ALL = Object.keys(DEPARTMENTS) as DepartmentId[];
 const STATION_IDS = Object.keys(STATIONS) as StationId[];
@@ -56,6 +56,47 @@ describe("3D office floor plan", () => {
         for (let i = 1; i < route.length; i++) {
           const [a, b] = [route[i - 1]!, route[i]!];
           for (let k = 0.1; k < 1; k += 0.1) expect(inside(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k)).toBe(false);
+        }
+      }
+    }
+  });
+});
+
+describe("walking through the office", () => {
+  it.each([false, true])("keeps a visitor out of walls and desks but lets them through the doors (narrow: %s)", (narrow) => {
+    const p = plan(9, 3, narrow);
+    const solids = solidsOf(p);
+    const step = (from: { x: number; z: number }, dx: number, dz: number, times: number) => {
+      let at = from;
+      for (let i = 0; i < times; i++) at = pushOut(solids, at.x + dx, at.z + dz, 0.26);
+      return at;
+    };
+    expect(step({ x: p.door.x, z: p.door.z + 3 }, 0, -0.1, 45).z).toBeLessThan(p.door.z - 0.8);
+    expect(step({ x: p.door.x + DOOR_WIDTH, z: p.door.z + 3 }, 0, -0.1, 45).z).toBeGreaterThan(p.door.z);
+    const west = step({ x: -p.width / 2 - 3, z: p.meeting.z }, 0.1, 0, 60);
+    expect(west.x).toBeLessThan(-p.width / 2);
+    const east = { x: p.meeting.x + p.meeting.w / 2 + 0.6, z: p.meeting.z + p.meeting.d / 2 - 0.55 };
+    expect(step(east, -0.1, 0, 12).x).toBeLessThan(p.meeting.x + p.meeting.w / 2);
+    expect(step({ ...east, z: p.meeting.z - 1 }, -0.1, 0, 12).x).toBeGreaterThan(p.meeting.x + p.meeting.w / 2);
+    for (const seat of p.seats.values()) {
+      const free = pushOut(solids, seat.x, seat.z, 0.26);
+      expect(Math.hypot(free.x - seat.x, free.z - seat.z)).toBeGreaterThan(0.4);
+    }
+  });
+
+  it("leads from outside through the front door to everybody", () => {
+    const p = plan(9);
+    for (const from of [{ x: 0, z: p.depth / 2 + 6 }, { x: 2, z: -p.depth / 2 - 6 }, { x: p.width / 2 + 5, z: 0 }]) {
+      for (const seat of p.seats.values()) {
+        const route = visitorRoute(p, from, seat.visit);
+        expect(route.at(-1)).toMatchObject({ x: seat.visit.x, z: seat.visit.z });
+        for (let i = 1; i < route.length; i++) {
+          const [a, b] = [route[i - 1]!, route[i]!];
+          for (let k = 0; k <= 1; k += 0.02) {
+            const at = { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
+            const wall = solidsOf(p).slice(-9, -4).some((s) => Math.abs(at.x - s.x) < s.hw && Math.abs(at.z - s.z) < s.hd);
+            expect(wall).toBe(false);
+          }
         }
       }
     }
