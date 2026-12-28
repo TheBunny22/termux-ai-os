@@ -2,20 +2,22 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  ACESFilmicToneMapping, type BufferGeometry, CatmullRomCurve3, Color, type DirectionalLight, type Mesh, type MeshBasicMaterial,
+  ACESFilmicToneMapping, type BufferGeometry, CatmullRomCurve3, Color, Fog, type DirectionalLight, type Mesh, type MeshBasicMaterial, type Sprite,
   PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, SRGBColorSpace, type Texture, TubeGeometry, Vector3,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
-  isBusy, stationOf, type FeedEntry, type Handoff, type OfficeAgentView, type StationId,
+  isBusy, isOpenCall, stationOf, type FeedEntry, type Handoff, type OfficeAgentView, type StationId, type ToolCall,
 } from "../officeModel";
 import { furnish, loadOfficeAssets, single, type OfficeAssets } from "./assets";
 import { behaviourOf } from "./behaviour";
 import { Building } from "./Building";
 import { planOffice, turned, type OfficePlan } from "./layout";
+import { Campus } from "./Campus";
 import { Person } from "./Person";
-import { paintBoard, paintLog, paintRack, paintStation, paintWork, picture, STATION_COLOR, type Picture } from "./screens";
+import { Visitor, type StickState } from "./Visitor";
+import { paintBoard, paintCall, paintLog, paintRack, paintStation, paintWork, picture, STATION_COLOR, type Picture } from "./screens";
 
 export type Quality = "low" | "balanced" | "high";
 
@@ -30,6 +32,8 @@ export interface StationView {
   tools: string[];
   /** The tool that runs right now. */
   active: string | null;
+  /** How the latest call at this station ended. */
+  last: string | null;
 }
 
 export interface RackView {
@@ -47,6 +51,9 @@ export interface OfficeWorldProps {
   stations: StationView[];
   racks: RackView[];
   handoffs: Handoff[];
+  calls: ToolCall[];
+  /** Calls whose card has finished its way, kept outside so that a new canvas does not repeat them. */
+  played: Set<string>;
   feed: FeedEntry[];
   live: boolean;
   waiting: number;
@@ -66,6 +73,16 @@ export interface OfficeWorldProps {
   anchors: Map<string, Vector3>;
   tags: RefObject<HTMLDivElement | null>;
   onReady: () => void;
+  /** The person moved the camera by hand. */
+  onCameraTouch: () => void;
+  /** The person walks through the office with a character of their own. */
+  walk: boolean;
+  firstPerson: boolean;
+  stick: RefObject<StickState>;
+  /** Agent the visitor talks to right now. */
+  talk: string;
+  /** Agent or room the visitor stands next to, or an empty string. */
+  onNear: (key: string) => void;
 }
 
 const tap = (act: () => void) => (e: ThreeEvent<MouseEvent>) => {
@@ -167,20 +184,26 @@ function overview(plan: OfficePlan, camera: PerspectiveCamera): { position: Vect
 interface RigProps {
   plan: OfficePlan;
   order: CameraOrder;
-  anchors: Map<string, Vector3>;
+  goals: ReadonlyMap<string, { x: number; z: number }>;
   covered: number;
   fullscreen: boolean;
   busyCamera: RefObject<number>;
   smooth: boolean;
+  onTouch: () => void;
 }
 
-function CameraRig({ plan, order, anchors, covered, fullscreen, busyCamera, smooth }: RigProps) {
+function CameraRig({ plan, order, goals, covered, fullscreen, busyCamera, smooth, onTouch }: RigProps) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const canvas = useThree((s) => s.gl.domElement);
   const size = useThree((s) => s.size);
   const controls = useRef<OrbitControls | null>(null);
   const flight = useRef<{ from: [Vector3, Vector3]; to: [Vector3, Vector3]; t: number } | null>(null);
   const touched = useRef(false);
+
+  const touch = useRef(onTouch);
+  useEffect(() => {
+    touch.current = onTouch;
+  }, [onTouch]);
 
   useEffect(() => {
     const c = new OrbitControls(camera, canvas);
@@ -198,6 +221,7 @@ function CameraRig({ plan, order, anchors, covered, fullscreen, busyCamera, smoo
     c.addEventListener("start", () => {
       flight.current = null;
       touched.current = true;
+      touch.current();
       wake();
     });
     controls.current = c;
@@ -254,8 +278,26 @@ function CameraRig({ plan, order, anchors, covered, fullscreen, busyCamera, smoo
       fly(c.target.clone().add(back), c.target.clone());
       return;
     }
+    const [who, station] = order.to.split("@");
+    if (station) {
+      // Show the desk and the tool station together. On an upright screen the desk is in front.
+      const a = goals.get(who!);
+      const b = plan.kiosks.find((k) => k.id === station);
+      if (!a || !b) return;
+      const target = new Vector3((a.x + b.x) / 2, 0.8, (a.z + b.z) / 2);
+      const span = Math.hypot(a.x - b.x, a.z - b.z);
+      const upright = size.width < size.height;
+      const dir = upright ? new Vector3((a.x - b.x) / span, 0.9, (a.z - b.z) / span + 0.25) : back.normalize();
+      if (!upright) dir.y = Math.min(0.8, Math.max(0.55, dir.y));
+      dir.normalize();
+      const far = upright ? 7 + span * 1.5 : 5 + span * 1.45;
+      if (size.width < 900) target.y -= covered * far * 0.22;
+      fly(target.clone().addScaledVector(dir, Math.min(far, c.maxDistance)), target);
+      return;
+    }
     const zone = plan.zones.find((z) => z.id === order.to);
-    const anchor = anchors.get(order.to);
+    // Where a person is going, not where they happen to be on the way.
+    const anchor = goals.get(order.to);
     if (!zone && !anchor) return;
     const target = zone ? new Vector3(zone.x, 0.5, zone.z) : new Vector3(anchor!.x, 0.95, anchor!.z);
     const far = (zone ? 5.6 + Math.max(zone.w, zone.d) * 0.85 : 5.8) * (size.width < size.height ? 1.4 : 1);
@@ -292,7 +334,7 @@ function CameraRig({ plan, order, anchors, covered, fullscreen, busyCamera, smoo
 /* ── Name tags ───────────────────────────────────────────────────────────── */
 
 /** Moves the HTML name tags along and shrinks a tag to a dot where two would overlap. */
-function Tags({ layer, anchors }: { layer: RefObject<HTMLDivElement | null>; anchors: Map<string, Vector3> }) {
+function Tags({ layer, anchors, reach }: { layer: RefObject<HTMLDivElement | null>; anchors: Map<string, Vector3>; reach: number }) {
   const point = useMemo(() => new Vector3(), []);
   const beat = useRef(0);
   useFrame(({ camera, size }) => {
@@ -305,13 +347,14 @@ function Tags({ layer, anchors }: { layer: RefObject<HTMLDivElement | null>; anc
         el.style.visibility = "hidden";
         continue;
       }
+      const near = camera.position.distanceTo(anchor) < reach;
       point.copy(anchor).project(camera);
       const x = ((point.x + 1) / 2) * size.width;
       const y = ((1 - point.y) / 2) * size.height;
-      const inside = point.z < 1 && x > -20 && x < size.width + 20 && y > 0 && y < size.height + 20;
+      const inside = near && point.z < 1 && x > -20 && x < size.width + 20 && y > 0 && y < size.height + 20;
       el.style.visibility = inside ? "visible" : "hidden";
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
-      if (inside) items.push({ el, x, y, rank: Number(el.dataset.rank ?? 0) });
+      if (inside && !el.dataset.bubble) items.push({ el, x, y, rank: Number(el.dataset.rank ?? 0) });
     }
     beat.current += 1;
     if (beat.current % 10 !== 1) return;
@@ -333,7 +376,7 @@ function Tags({ layer, anchors }: { layer: RefObject<HTMLDivElement | null>; anc
 
 /* ── Light ───────────────────────────────────────────────────────────────── */
 
-function Lights({ plan, night, quality, still }: { plan: OfficePlan; night: boolean; quality: Quality; still: unknown }) {
+function Lights({ plan, night, quality, still, walk }: { plan: OfficePlan; night: boolean; quality: Quality; still: unknown; walk: boolean }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const sun = useRef<DirectionalLight>(null);
@@ -353,8 +396,10 @@ function Lights({ plan, night, quality, still }: { plan: OfficePlan; night: bool
 
   useEffect(() => {
     scene.environmentIntensity = night ? 0.22 : 0.5;
-    scene.background = new Color(night ? "#0d121d" : "#dbe4ec");
-  }, [scene, night]);
+    const sky = walk ? (night ? "#131c36" : "#b9dcf3") : night ? "#0d121d" : "#dbe4ec";
+    scene.background = new Color(sky);
+    scene.fog = walk ? new Fog(sky, 24, 78) : null;
+  }, [scene, night, walk]);
 
   // Furniture stands still, so its shadow is drawn once. Only the high level follows the people.
   useEffect(() => {
@@ -367,7 +412,7 @@ function Lights({ plan, night, quality, still }: { plan: OfficePlan; night: bool
     box.near = 1;
     box.far = 70;
     box.updateProjectionMatrix();
-  }, [gl, quality, reach, night, still]);
+  }, [gl, quality, reach, night, still, walk]);
 
   const lead = [...plan.seats.values()].find((s) => s.department === "orchestration");
   return (
@@ -453,9 +498,9 @@ function TeamBoard({ plan, views, live }: { plan: OfficePlan; views: OfficeAgent
 
 function Kiosk({ spot, station, onSelect }: { spot: OfficePlan["kiosks"][number]; station: StationView; onSelect: () => void }) {
   const p = usePicture(512, 320);
-  const { id, active } = station;
+  const { id, active, last } = station;
   const list = station.tools.join("\n");
-  useEffect(() => p.draw((c, w, h) => paintStation(c, w, h, id, list.split("\n"), active)), [p, id, list, active]);
+  useEffect(() => p.draw((c, w, h) => paintStation(c, w, h, id, list.split("\n"), active, last)), [p, id, list, active, last]);
   return (
     <group position={[spot.x, 0, spot.z]}>
       <Screen map={p.texture} size={[0.67, 0.43]} position={[0, 1.32, -0.079]} rotation={[0, 0, 0]} />
@@ -552,6 +597,71 @@ function Link({ from: [ax, ay, az], to: [bx, by, bz], color, moving }: LinkProps
   );
 }
 
+const CARD_SPEED = 0.85;
+const CARD_REST = 1.1;
+
+interface CallCardProps {
+  call: ToolCall;
+  desk: { x: number; z: number };
+  kiosk: { x: number; z: number };
+  approval: { x: number; z: number };
+  moving: boolean;
+  played: Set<string>;
+}
+
+/**
+ * A real tool call as a card: it goes to the station, stays while the tool runs and brings the
+ * result back. A call that waits for approval goes to the approval desk first. Quick calls still
+ * travel the whole way, so the card can arrive a moment after the tool has finished.
+ */
+function CallCard({ call, desk, kiosk, approval, moving, played }: CallCardProps) {
+  const sprite = useRef<Sprite>(null);
+  const p = usePicture(640, 168);
+  useEffect(() => p.draw((c, w, h) => paintCall(c, w, h, call)), [p, call]);
+  const trip = useRef({ from: new Vector3(desk.x, 1.5, desk.z), to: new Vector3(), at: "desk", t: 1, rest: 0 });
+  const point = useMemo(() => new Vector3(), []);
+  useFrame(({ camera, size }, rawDelta) => {
+    const s = sprite.current;
+    if (!s) return;
+    if (played.has(call.id)) {
+      s.visible = false;
+      return;
+    }
+    const delta = Math.min(rawDelta, 0.1);
+    const way = trip.current;
+    const open = isOpenCall(call);
+    // Where the card belongs now. A finished call first shows its result at the station.
+    const goal = call.status === "waiting" ? "approval" : open || way.rest < CARD_REST ? (call.status === "skipped" ? way.at : "kiosk") : "home";
+    if (way.t >= 1 && goal !== way.at) {
+      if (way.at !== "desk") way.from.copy(way.to);
+      way.at = goal;
+      way.t = moving ? 0 : 1;
+      if (goal === "approval") way.to.set(approval.x, 1.95, approval.z);
+      else if (goal === "kiosk") way.to.set(kiosk.x, 2.0, kiosk.z + 0.1);
+      else way.to.set(desk.x, 1.6, desk.z);
+    }
+    if (way.t < 1) way.t = Math.min(1, way.t + delta * CARD_SPEED);
+    else if (!open) way.rest += delta;
+    const k = way.t * way.t * (3 - 2 * way.t);
+    point.lerpVectors(way.from, way.at === "desk" ? way.from : way.to, k);
+    point.y += Math.sin(k * Math.PI) * 1.1;
+    s.position.copy(point);
+    const leaving = way.at === "home" && way.t > 0.85 ? (1 - way.t) / 0.15 : 1;
+    // About as wide on the screen from near and far, so that it can always be read.
+    const pixel = (2 * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360) * camera.position.distanceTo(point)) / size.height;
+    const wide = Math.max(1.1, pixel * 176) * leaving + 0.001;
+    s.scale.set(wide, (wide * 168) / 640, 1);
+    s.visible = true;
+    if (way.at === "home" && way.t >= 1) played.add(call.id);
+    if (call.status === "skipped" && way.at === "desk" && way.rest >= CARD_REST) played.add(call.id);
+  });
+  return (
+    <sprite ref={sprite} visible={false} renderOrder={5}>
+      <spriteMaterial map={p.texture} transparent depthTest={false} depthWrite={false} toneMapped={false} />
+    </sprite>
+  );
+}
+
 /* ── Scene ───────────────────────────────────────────────────────────────── */
 
 function softShadow(): Texture {
@@ -567,7 +677,8 @@ function softShadow(): Texture {
 }
 
 function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
-  const { views, stations, racks, handoffs, assets, anchors, moving, quality, night, onSelect } = props;
+  const { views, stations, racks, handoffs, assets, anchors, moving, quality, night, onSelect, walk } = props;
+  const visitor = useRef<Vector3 | null>(null);
   // The plan changes only with the people, stations and providers, not with their activity.
   const narrow = useThree((s) => s.size.width < s.size.height * 0.95);
   const key = JSON.stringify([views.map((v) => [v.agent.agent_id, v.department]), stations.map((s) => s.id), racks.map((r) => r.id)]);
@@ -605,13 +716,25 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
     onReady();
   });
 
+  const goals = new Map(views.flatMap((v) => {
+    const spot = behaviourOf(v, views, handoffs, plan)?.spot;
+    return spot ? [[v.agent.agent_id, spot] as const] : [];
+  }));
   const cast = quality === "high";
   return (
     <>
-      <FrameLoop fps={QUALITY[quality].fps} moving={moving} busyCamera={busyCamera} />
-      <CameraRig plan={plan} order={props.camera} anchors={anchors} covered={props.covered} fullscreen={props.fullscreen} busyCamera={busyCamera} smooth={moving} />
-      <Lights plan={plan} night={night} quality={quality} still={things} />
-      <Building plan={plan} night={night} lit={props.lit} />
+      <FrameLoop fps={walk ? Math.max(30, QUALITY[quality].fps) : QUALITY[quality].fps} moving={moving || walk} busyCamera={busyCamera} />
+      {walk ? (
+        <Visitor
+          plan={plan} assets={assets} shadow={extra.shadow} anchors={anchors} goals={goals} order={props.camera} stick={props.stick}
+          talk={props.talk} firstPerson={props.firstPerson} place={visitor} onNear={props.onNear} castShadow={cast}
+        />
+      ) : (
+        <CameraRig plan={plan} order={props.camera} goals={goals} covered={props.covered} fullscreen={props.fullscreen} busyCamera={busyCamera} smooth={moving} onTouch={props.onCameraTouch} />
+      )}
+      <Lights plan={plan} night={night} quality={quality} still={things} walk={walk} />
+      <Building plan={plan} night={night} lit={props.lit} walk={walk} />
+      {walk ? <Campus plan={plan} night={night} /> : null}
       <mesh geometry={things.matte} castShadow receiveShadow>
         <meshStandardMaterial vertexColors roughness={0.74} envMapIntensity={0.8} />
       </mesh>
@@ -629,7 +752,7 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
           <group key={id}>
             <Person
               view={view} index={i} behaviour={behaviour} plan={plan} assets={assets} props={extra} shadow={extra.shadow}
-              moving={moving} castShadow={cast} selected={props.selected === id} anchor={anchor} onSelect={() => onSelect(id)}
+              moving={moving} castShadow={cast} selected={props.selected === id} anchor={anchor} onSelect={() => onSelect(id)} visitor={visitor}
             />
             <DeskScreens view={view} plan={plan} feed={props.feed} moving={moving} />
           </group>
@@ -645,8 +768,16 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
         return rack ? <Rack key={spot.id} spot={spot} rack={rack} onSelect={() => onSelect("room:providers")} /> : null;
       })}
       <Beacon plan={plan} geometry={extra.beacon} waiting={props.waiting} onSelect={() => onSelect("room:approvals")} />
+      {props.calls.filter((call) => !props.played.has(call.id)).map((call) => {
+        const seat = plan.seats.get(call.agentId);
+        const home = stations.find((s) => s.tools.includes(call.tool))?.id ?? stationOf(call.tool);
+        const kiosk = plan.kiosks.find((k) => k.id === home);
+        return seat && kiosk ? (
+          <CallCard key={call.id} call={call} desk={turned(seat, 0, 0.75)} kiosk={kiosk} approval={plan.approval} moving={moving} played={props.played} />
+        ) : null;
+      })}
       {props.showLinks ? <Links {...props} plan={plan} /> : null}
-      <Tags layer={props.tags} anchors={anchors} />
+      <Tags layer={props.tags} anchors={anchors} reach={walk ? 13 : Infinity} />
     </>
   );
 }
