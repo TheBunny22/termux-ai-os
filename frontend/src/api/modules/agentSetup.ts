@@ -66,8 +66,9 @@ export interface Approval {
 }
 
 const agentUrl = (agentId: string) => `/api/v1/agents/${encodeURIComponent(agentId)}`;
-const fileUrl = (agentId: string, path: string) =>
+export const agentFileUrl = (agentId: string, path: string) =>
   `${agentUrl(agentId)}/files/content?path=${encodeURIComponent(path)}`;
+const fileUrl = agentFileUrl;
 
 export const agentSetupApi = {
   listTemplates: () => apiGet<AgentTemplate[]>("/api/v1/agent-templates"),

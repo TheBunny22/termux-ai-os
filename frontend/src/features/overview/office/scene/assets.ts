@@ -11,6 +11,7 @@ import furnitureUrl from "../assets/furniture.glb?url";
 import peopleUrl from "../assets/people.glb?url";
 import type { Look } from "./behaviour";
 import type { Placement } from "./layout";
+import { finishOf, writeFinish } from "./surface";
 
 interface Piece {
   material: string;
@@ -32,15 +33,17 @@ export interface OfficeAssets {
 }
 
 const PAINT: Record<string, string> = {
-  wood: "#b98553", woodDark: "#6a4731", woodLight: "#dcb88d", metal: "#aab1ba", metalLight: "#d6dbe1", metalDark: "#3b414b",
-  dark: "#16181d", plastic: "#2a2e36", plasticWhite: "#eef0f3", paper: "#fbfaf6", paperShade: "#cfd5dd", accent: "#3d6fd1",
-  fabric: "#4a5a74", fabricLight: "#61738f", fabricDark: "#343b48", leaf: "#4c9a4e", leafDark: "#2f7444", pot: "#b5694a",
-  potWhite: "#efece4", soil: "#43332a", bark: "#7d5f45", board: "#fbfcfd", cork: "#c79a68", stone: "#e9e6e0", light: "#fff0cf",
-  lampShade: "#fbe9c6", beacon: "#ffb038", led: "#46e88b", ledBlue: "#4f9bff", ledTeal: "#39d8c8", ledAmber: "#ffb648",
-  folder: "#e9b44c", ink: "#8a909a", coffee: "#4a2c1c", glassSolid: "#d9ebf2", book1: "#b8493d", book2: "#35648f", book3: "#dfa93f",
-  book4: "#3f7f63", book5: "#e6e0d2", note1: "#ffdf6b", note2: "#ff9d92", note3: "#8fd6ee", note4: "#b7e58a",
+  wood: "#a5774d", woodDark: "#5d4030", woodLight: "#c4a078", metal: "#a4aab2", metalLight: "#c3c8ce", metalDark: "#333942",
+  rackBody: "#2b3038", rackFrame: "#3c424c", rackPanel: "#353b45", rackUnit: "#454c57", rackUnitLight: "#9aa1aa",
+  cableBlue: "#2f63b5", cableOrange: "#d9772e", cabinet: "#c5cad0", cabinetDoor: "#d5d9de",
+  dark: "#16181d", plastic: "#272b32", plasticWhite: "#dfe2e6", paper: "#f0efea", paperShade: "#b9c0c9", accent: "#3d6fd1",
+  fabric: "#47556c", fabricLight: "#5a6a83", fabricDark: "#2f3641", leaf: "#477d43", leafDark: "#2d6239", pot: "#a0604a",
+  potWhite: "#d9d5cc", soil: "#3d2f27", bark: "#6f5642", board: "#eceff1", cork: "#b08a5e", stone: "#cbc7bf", light: "#ffe9c4",
+  lampShade: "#f3dcb4", beacon: "#ffb038", led: "#46e88b", ledBlue: "#4f9bff", ledTeal: "#2fb8ab", ledAmber: "#ffb648",
+  folder: "#d6a448", ink: "#8a909a", coffee: "#4a2c1c", glassSolid: "#c9dbe2", book1: "#96463d", book2: "#365878", book3: "#bb9145",
+  book4: "#3f6d58", book5: "#cfc8b8", note1: "#f0d374", note2: "#e79a90", note3: "#93c6d8", note4: "#adcd8b",
 };
-const GLOSS = new Set(["metal", "metalLight", "metalDark", "dark", "plastic", "plasticWhite", "stone", "glassSolid", "potWhite"]);
+const MUTED = new Color("#6b7078");
 const GLOW = new Set(["light", "lampShade", "led", "ledBlue", "ledTeal", "ledAmber", "beacon"]);
 
 function pieceOf(mesh: Mesh): Piece {
@@ -129,7 +132,7 @@ export function loadOfficeAssets(): Promise<OfficeAssets> {
 interface Item {
   piece: Piece;
   matrix: Matrix4 | null;
-  color: string;
+  color: string | Color;
 }
 
 function merge(items: readonly Item[], skinned: boolean): BufferGeometry {
@@ -138,6 +141,8 @@ function merge(items: readonly Item[], skinned: boolean): BufferGeometry {
   const position = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
   const color = new Float32Array(count * 3);
+  const surf = new Uint8Array(count * 4);
+  const local = skinned ? null : new Float32Array(count * 3);
   const index = new Uint32Array(size);
   const joints = skinned ? new Uint16Array(count * 4) : null;
   const weights = skinned ? new Float32Array(count * 4) : null;
@@ -149,6 +154,8 @@ function merge(items: readonly Item[], skinned: boolean): BufferGeometry {
   for (const { piece, matrix, color: name } of items) {
     const n = piece.shade.length;
     paint.set(name);
+    writeFinish(surf, at, n, finishOf(piece.material));
+    local?.set(piece.position, at * 3);
     if (matrix) {
       turn.getNormalMatrix(matrix);
       for (let i = 0; i < n; i++) {
@@ -177,6 +184,8 @@ function merge(items: readonly Item[], skinned: boolean): BufferGeometry {
   g.setAttribute("position", new BufferAttribute(position, 3));
   g.setAttribute("normal", new BufferAttribute(normal, 3));
   g.setAttribute("color", new BufferAttribute(color, 3));
+  g.setAttribute("surf", new BufferAttribute(surf, 4, true));
+  if (local) g.setAttribute("local", new BufferAttribute(local, 3));
   if (joints && weights) {
     g.setAttribute("skinIndex", new Uint16BufferAttribute(joints, 4));
     g.setAttribute("skinWeight", new BufferAttribute(weights, 4));
@@ -185,11 +194,15 @@ function merge(items: readonly Item[], skinned: boolean): BufferGeometry {
   return g;
 }
 
-export type Finish = "matte" | "gloss" | "glow";
+export interface Furniture {
+  solid: BufferGeometry;
+  /** Lamps and lights, which shine by themselves. */
+  glow: BufferGeometry;
+}
 
-/** All furniture as one mesh per finish. */
-export function furnish(assets: OfficeAssets, placements: readonly Placement[]): Record<Finish, BufferGeometry> {
-  const sorted: Record<Finish, Item[]> = { matte: [], gloss: [], glow: [] };
+/** All furniture as two meshes. */
+export function furnish(assets: OfficeAssets, placements: readonly Placement[]): Furniture {
+  const sorted: Record<keyof Furniture, Item[]> = { solid: [], glow: [] };
   const up = new Vector3(0, 1, 0);
   for (const p of placements) {
     const scale = p.scale ?? 1;
@@ -199,12 +212,13 @@ export function furnish(assets: OfficeAssets, placements: readonly Placement[]):
       new Vector3(scale, scale, scale),
     );
     for (const piece of assets.furniture.get(p.asset) ?? []) {
-      const finish = GLOW.has(piece.material) ? "glow" : GLOSS.has(piece.material) ? "gloss" : "matte";
-      const color = (piece.material === "accent" && p.accent) || PAINT[piece.material] || "#ff00ff";
-      sorted[finish].push({ piece, matrix, color });
+      const color = new Color((piece.material === "accent" && p.accent) || PAINT[piece.material] || "#ff00ff");
+      // Department colours stay recognisable, but as paint and cloth, not as pure screen colours.
+      if (piece.material === "accent") color.lerp(MUTED, 0.38);
+      sorted[GLOW.has(piece.material) ? "glow" : "solid"].push({ piece, matrix, color });
     }
   }
-  return { matte: merge(sorted.matte, false), gloss: merge(sorted.gloss, false), glow: merge(sorted.glow, false) };
+  return { solid: merge(sorted.solid, false), glow: merge(sorted.glow, false) };
 }
 
 /** One thing as a mesh of its own, for objects that move. */

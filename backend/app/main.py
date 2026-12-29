@@ -82,11 +82,13 @@ from app.services.system_agent_service import SystemAgentService
 from app.services.system_service import SystemService
 from app.services.system_targets import SystemTargets
 from app.tools.builtins.delegation import get_delegation_tools
+from app.tools.builtins.media import get_media_tools
 from app.tools.builtins.memory import get_memory_tools
 from app.tools.builtins.research import get_research_tools
 from app.tools.builtins.skills import get_skill_tools
 from app.tools.builtins.system import get_system_tools
 from app.tools.builtins.system_changes import get_system_change_tools
+from app.tools.builtins.video_studio import get_video_studio_tools
 from app.tools.builtins.workspace import get_builtin_tools
 from app.tools.executor import ToolExecutor
 from app.tools.registry import ToolRegistry
@@ -176,6 +178,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     tool_registry = ToolRegistry(db)
     for definition, handler in get_builtin_tools():
+        tool_registry.register(definition, handler)
+    for definition, handler in get_media_tools():
+        tool_registry.register(definition, handler)
+    for definition, handler in get_video_studio_tools():
         tool_registry.register(definition, handler)
     tool_executor = ToolExecutor(
         resolved_settings,

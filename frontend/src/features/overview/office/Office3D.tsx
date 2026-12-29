@@ -5,6 +5,8 @@ import type { WsConnectionStatus } from "../../../api/ws";
 import {
   ClockIcon, CloseIcon, FitIcon, HistoryIcon, MaximizeIcon, PlayIcon, SettingsIcon, ZoomInIcon, ZoomOutIcon,
 } from "../../../components/ui/Icons";
+import { agentFileUrl, agentSetupApi } from "../../../api/modules/agentSetup";
+import { VideoWidget, isVideoFilename } from "../../../components/ui/VideoWidget";
 import { StatusBadge } from "../../../components/ui/StatusBadge";
 import { ActivityFeed, AgentPanel, ApprovalsPanel, ProvidersPanel, ToolsPanel } from "./OfficePanels";
 import { ACTIVITY_META, callText, DEPARTMENTS, isBusy, isOpenCall, STATIONS, stationOf, type OfficeAgentView, type StationId } from "./officeModel";
@@ -261,6 +263,43 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
     <ActivityFeed feed={live.feed} views={views} />
   ) : null;
 
+  const [showVideos, setShowVideos] = useState(false);
+  const [videoItems, setVideoItems] = useState<Array<{ key: string; name: string; src: string; dl: string }>>([]);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [activeVideoKey, setActiveVideoKey] = useState<string>("");
+
+  const openVideos = useCallback(async () => {
+    setShowVideos(true);
+    setVideosLoading(true);
+    try {
+      const found: Array<{ key: string; name: string; src: string; dl: string }> = [];
+      for (const v of views) {
+        try {
+          const files = await agentSetupApi.listFiles(v.agent.agent_id);
+          for (const f of files) {
+            if (isVideoFilename(f.path)) {
+              const dl = agentFileUrl(v.agent.agent_id, f.path);
+              found.push({
+                key: `${v.agent.agent_id}:${f.path}`,
+                name: `${displayName(v.agent.name)} · ${f.path}`,
+                src: `${dl}&inline=1`,
+                dl,
+              });
+            }
+          }
+        } catch {
+          // Ignore agents whose file listing fails.
+        }
+      }
+      setVideoItems(found);
+      if (found[0]) setActiveVideoKey((prev) => prev || found[0]!.key);
+    } finally {
+      setVideosLoading(false);
+    }
+  }, [views]);
+
+  const activeVideo = videoItems.find((item) => item.key === activeVideoKey) ?? videoItems[0] ?? null;
+
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
@@ -446,11 +485,67 @@ export function Office3D({ data, views, connection, detail, onDetail, onBroken, 
               <p className="hq-hint">Stick or W A S D: walk. Drag: look around. Tap someone: go to them.</p>
             </>
           ) : (
-            <button type="button" className="hq-walk" onClick={startWalk}>
-              <PlayIcon />
-              Walk around
-            </button>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="hq-walk" onClick={startWalk}>
+                <PlayIcon />
+                Walk around
+              </button>
+              <button type="button" className="hq-walk" onClick={() => void openVideos()}>
+                <PlayIcon />
+                Videos
+              </button>
+            </div>
           )}
+
+          {showVideos ? (
+            <div
+              className="hq-panel"
+              role="dialog"
+              aria-label="Workspace videos"
+              style={{ maxWidth: 460, zIndex: 40 }}
+            >
+              <button
+                type="button"
+                className="hq-btn hq-close"
+                aria-label="Close videos"
+                onClick={() => setShowVideos(false)}
+              >
+                <CloseIcon />
+              </button>
+              <h3 style={{ margin: "0 0 8px" }}>Workspace Videos</h3>
+              {videosLoading ? (
+                <p className="text-muted-sm">Loading videos…</p>
+              ) : !activeVideo ? (
+                <p className="text-muted-sm">No .mp4 / .webm / .mov files found in agent workspaces.</p>
+              ) : (
+                <>
+                  {videoItems.length > 1 ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                      {videoItems.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          className={
+                            item.key === activeVideo.key
+                              ? "btn btn-primary btn-compact"
+                              : "btn btn-secondary btn-compact"
+                          }
+                          onClick={() => setActiveVideoKey(item.key)}
+                        >
+                          {item.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <VideoWidget
+                    src={activeVideo.src}
+                    downloadUrl={activeVideo.dl}
+                    title={activeVideo.name}
+                  />
+                </>
+              )}
+            </div>
+          ) : null}
 
           {panel || walk ? null : (
             <button type="button" className="hq-latest" aria-label="Open office activity" onClick={() => choose(FEED)}>

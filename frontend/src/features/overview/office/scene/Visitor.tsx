@@ -1,6 +1,6 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { AnimationMixer, type Group, MathUtils, type PerspectiveCamera, type Texture, Vector3 } from "three";
+import { AnimationMixer, type Group, type Material, MathUtils, type PerspectiveCamera, type Texture, Vector3 } from "three";
 import { person, type OfficeAssets } from "./assets";
 import type { Look } from "./behaviour";
 import { GROUNDS, pushOut, solidsOf, turned, visitorRoute, type OfficePlan, type Route, type Spot } from "./layout";
@@ -51,9 +51,10 @@ interface VisitorProps {
   place: RefObject<Vector3 | null>;
   onNear: (key: string) => void;
   castShadow: boolean;
+  surface: Material;
 }
 
-export function Visitor({ plan, assets, shadow, anchors, goals, order, stick, talk, firstPerson, place, onNear, castShadow }: VisitorProps) {
+export function Visitor({ plan, assets, shadow, anchors, goals, order, stick, talk, firstPerson, place, onNear, castShadow, surface }: VisitorProps) {
   const group = useRef<Group>(null);
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const canvas = useThree((s) => s.gl.domElement);
@@ -286,9 +287,7 @@ export function Visitor({ plan, assets, shadow, anchors, goals, order, stick, ta
   return (
     <group ref={group}>
       <primitive object={body.root} />
-      <primitive object={body.mesh} castShadow={castShadow}>
-        <meshStandardMaterial vertexColors roughness={0.72} envMapIntensity={0.7} />
-      </primitive>
+      <primitive object={body.mesh} castShadow={castShadow} material={surface} />
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0.03]}>
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial map={shadow} transparent opacity={0.5} depthWrite={false} />

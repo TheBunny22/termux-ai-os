@@ -15,9 +15,12 @@ import { behaviourOf } from "./behaviour";
 import { Building } from "./Building";
 import { planOffice, turned, type OfficePlan } from "./layout";
 import { Campus } from "./Campus";
+import { Contact } from "./Contact";
+import { DepthRender } from "./Depth";
 import { Person } from "./Person";
 import { Visitor, type StickState } from "./Visitor";
 import { paintBoard, paintCall, paintLog, paintRack, paintStation, paintWork, picture, STATION_COLOR, type Picture } from "./screens";
+import { makeSurface } from "./surface";
 
 export type Quality = "low" | "balanced" | "high";
 
@@ -145,8 +148,8 @@ function FrameLoop({ fps, moving, busyCamera }: { fps: number; moving: boolean; 
 
 function overview(plan: OfficePlan, camera: PerspectiveCamera): { position: Vector3; target: Vector3 } {
   const upright = camera.aspect < 1;
-  const AZIMUTH = upright ? 0.3 : 0.56;
-  const HEIGHT_ANGLE = upright ? 0.76 : 0.66;
+  const AZIMUTH = upright ? 0.3 : 0.6;
+  const HEIGHT_ANGLE = upright ? 0.76 : 0.57;
   const target = new Vector3(0, 0.4, 0);
   const dir = new Vector3(Math.sin(AZIMUTH) * Math.cos(HEIGHT_ANGLE), Math.sin(HEIGHT_ANGLE), Math.cos(AZIMUTH) * Math.cos(HEIGHT_ANGLE));
   const probe = camera.clone();
@@ -160,6 +163,7 @@ function overview(plan: OfficePlan, camera: PerspectiveCamera): { position: Vect
     const ys = seen.map((p) => p.y);
     return { left: Math.min(...xs), right: Math.max(...xs), bottom: Math.min(...ys), top: Math.max(...ys) };
   };
+  // The task bar covers the lower edge, so the office stays above it.
   let high = 160;
   const reach = Math.tan((camera.fov * Math.PI) / 360);
   for (let round = 0; round < 5; round++) {
@@ -168,13 +172,13 @@ function overview(plan: OfficePlan, camera: PerspectiveCamera): { position: Vect
     for (let i = 0; i < 20; i++) {
       const mid = (low + high) / 2;
       const { left, right, bottom, top } = look(mid);
-      if (right - left < (upright ? 2.04 : 1.94) && top - bottom < 1.66) high = mid;
+      if (right - left < (upright ? 2.04 : 1.94) && top - bottom < 1.56) high = mid;
       else low = mid;
     }
     // Centre what is visible: a building seen at an angle is not centred on its middle.
     const { left, right, bottom, top } = look(high);
     const side = ((left + right) / 2) * reach * camera.aspect * high;
-    const rise = (((bottom + top) / 2 + 0.03) * reach * high) / Math.sin(HEIGHT_ANGLE);
+    const rise = (((bottom + top) / 2 + (upright ? 0.06 : -0.07)) * reach * high) / Math.sin(HEIGHT_ANGLE);
     target.x += Math.cos(AZIMUTH) * side - Math.sin(AZIMUTH) * rise;
     target.z += -Math.sin(AZIMUTH) * side - Math.cos(AZIMUTH) * rise;
   }
@@ -395,10 +399,10 @@ function Lights({ plan, night, quality, still, walk }: { plan: OfficePlan; night
   }, [gl, scene]);
 
   useEffect(() => {
-    scene.environmentIntensity = night ? 0.22 : 0.5;
-    const sky = walk ? (night ? "#131c36" : "#b9dcf3") : night ? "#0d121d" : "#dbe4ec";
+    scene.environmentIntensity = night ? 0.3 : 0.42;
+    const sky = walk ? (night ? "#131c36" : "#c3dcec") : night ? "#0d121d" : "#dbe4ec";
     scene.background = new Color(sky);
-    scene.fog = walk ? new Fog(sky, 24, 78) : null;
+    scene.fog = walk ? new Fog(sky, 28, 92) : null;
   }, [scene, night, walk]);
 
   // Furniture stands still, so its shadow is drawn once. Only the high level follows the people.
@@ -417,17 +421,17 @@ function Lights({ plan, night, quality, still, walk }: { plan: OfficePlan; night
   const lead = [...plan.seats.values()].find((s) => s.department === "orchestration");
   return (
     <>
-      <hemisphereLight args={night ? ["#7d8fc9", "#3a3040", 0.75] : ["#eaf3ff", "#c9b195", 0.85]} />
+      <hemisphereLight args={night ? ["#8492bd", "#3a3640", 0.85] : ["#dcecff", "#77716a", 0.8]} />
       <directionalLight
         ref={sun}
-        position={[-13, 24, 11]}
-        color={night ? "#8fa6e6" : "#fff1da"}
-        intensity={night ? 0.7 : 2.5}
+        position={[-17, 19, 10]}
+        color={night ? "#8fa6e6" : "#fff1dc"}
+        intensity={night ? 0.55 : 2.3}
         castShadow
         shadow-mapSize={[shadow, shadow]}
         shadow-bias={-0.0004}
         shadow-normalBias={0.03}
-        shadow-radius={3}
+        shadow-radius={2.6}
       />
       {night && lamps ? (
         <>
@@ -529,8 +533,8 @@ function Rack({ spot, rack, onSelect }: { spot: OfficePlan["racks"][number]; rac
   return (
     <group position={[spot.x, 0, spot.z]}>
       <Screen map={p.texture} size={[0.86, 0.3225]} position={[0, 2.24, 0.3]} rotation={[-0.12, 0, 0]} />
-      <mesh position={[0, 1.04, 0.462]}>
-        <planeGeometry args={[0.024, 1.8]} />
+      <mesh position={[-0.345, 1.05, 0.4475]}>
+        <planeGeometry args={[0.016, 1.8]} />
         <meshBasicMaterial ref={glow} color={color} transparent toneMapped={false} />
       </mesh>
       <mesh position={[0, 1.2, 0]} onClick={tap(onSelect)}>
@@ -601,6 +605,8 @@ const CARD_SPEED = 0.85;
 const CARD_REST = 1.1;
 
 interface CallCardProps {
+  /** Cards of calls that run side by side hang above each other. */
+  row: number;
   call: ToolCall;
   desk: { x: number; z: number };
   kiosk: { x: number; z: number };
@@ -614,7 +620,7 @@ interface CallCardProps {
  * result back. A call that waits for approval goes to the approval desk first. Quick calls still
  * travel the whole way, so the card can arrive a moment after the tool has finished.
  */
-function CallCard({ call, desk, kiosk, approval, moving, played }: CallCardProps) {
+function CallCard({ row, call, desk, kiosk, approval, moving, played }: CallCardProps) {
   const sprite = useRef<Sprite>(null);
   const p = usePicture(640, 168);
   useEffect(() => p.draw((c, w, h) => paintCall(c, w, h, call)), [p, call]);
@@ -649,7 +655,9 @@ function CallCard({ call, desk, kiosk, approval, moving, played }: CallCardProps
     const leaving = way.at === "home" && way.t > 0.85 ? (1 - way.t) / 0.15 : 1;
     // About as wide on the screen from near and far, so that it can always be read.
     const pixel = (2 * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360) * camera.position.distanceTo(point)) / size.height;
-    const wide = Math.max(1.1, pixel * 176) * leaving + 0.001;
+    const wide = Math.max(1.1, pixel * (size.width < 900 ? 150 : 164)) * leaving + 0.001;
+    // Waiting cards hang above the name tags of the people who queue there.
+    s.position.y += row * wide * 0.3 + (call.status === "waiting" ? pixel * 64 : 0);
     s.scale.set(wide, (wide * 168) / 640, 1);
     s.visible = true;
     if (way.at === "home" && way.t >= 1) played.add(call.id);
@@ -691,6 +699,11 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
     () => ({ document: single(assets, "prop_tablet"), folder: single(assets, "folder"), beacon: single(assets, "lamp_beacon"), shadow: softShadow() }),
     [assets],
   );
+  const skin = useMemo(() => {
+    const detail = quality !== "low";
+    return { still: makeSurface({ local: true, detail }), body: makeSurface({ local: false, detail }) };
+  }, [quality]);
+  useEffect(() => () => Object.values(skin).forEach((m) => m.dispose()), [skin]);
   useEffect(() => () => Object.values(things).forEach((g) => g.dispose()), [things]);
   useEffect(() => () => Object.values(extra).forEach((g) => g.dispose()), [extra]);
   const busyCamera = useRef(0);
@@ -701,9 +714,10 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
     for (const [id, seat] of plan.seats) if (!anchors.has(id)) anchors.set(id, new Vector3(seat.x, 0, seat.z));
     const middle = (list: ReadonlyArray<{ x: number; z: number }>, y: number) =>
       list.length ? new Vector3(list.reduce((n, i) => n + i.x, 0) / list.length, y, list.reduce((n, i) => n + i.z, 0) / list.length) : null;
-    anchors.set("room:approvals", new Vector3(plan.approval.x, 1.3, plan.approval.z + 0.3));
-    const tools = middle(plan.kiosks, 1.85);
-    const models = middle(plan.racks, 2.75);
+    anchors.set("room:approvals", new Vector3(plan.approval.x, 0.35, plan.approval.z + 0.5));
+    const tools = middle(plan.kiosks, 0.2);
+    if (tools) tools.z = Math.max(...plan.kiosks.map((k) => k.z)) + 0.9;
+    const models = middle(plan.racks, 2.9);
     if (tools) anchors.set("room:tools", tools);
     if (models) anchors.set("room:providers", models);
   }, [anchors, plan, views]);
@@ -727,20 +741,17 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
       {walk ? (
         <Visitor
           plan={plan} assets={assets} shadow={extra.shadow} anchors={anchors} goals={goals} order={props.camera} stick={props.stick}
-          talk={props.talk} firstPerson={props.firstPerson} place={visitor} onNear={props.onNear} castShadow={cast}
+          talk={props.talk} firstPerson={props.firstPerson} place={visitor} onNear={props.onNear} castShadow={cast} surface={skin.body}
         />
       ) : (
         <CameraRig plan={plan} order={props.camera} goals={goals} covered={props.covered} fullscreen={props.fullscreen} busyCamera={busyCamera} smooth={moving} onTouch={props.onCameraTouch} />
       )}
       <Lights plan={plan} night={night} quality={quality} still={things} walk={walk} />
-      <Building plan={plan} night={night} lit={props.lit} walk={walk} />
+      <Building plan={plan} night={night} lit={props.lit} surface={skin.still} walk={walk} />
       {walk ? <Campus plan={plan} night={night} /> : null}
-      <mesh geometry={things.matte} castShadow receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.74} envMapIntensity={0.8} />
-      </mesh>
-      <mesh geometry={things.gloss} castShadow receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.32} metalness={0.25} />
-      </mesh>
+      <mesh geometry={things.solid} material={skin.still} castShadow receiveShadow />
+      <Contact plan={plan} night={night} />
+      {quality === "high" ? <DepthRender /> : null}
       <mesh geometry={things.glow}>
         <meshBasicMaterial vertexColors toneMapped={false} />
       </mesh>
@@ -752,7 +763,7 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
           <group key={id}>
             <Person
               view={view} index={i} behaviour={behaviour} plan={plan} assets={assets} props={extra} shadow={extra.shadow}
-              moving={moving} castShadow={cast} selected={props.selected === id} anchor={anchor} onSelect={() => onSelect(id)} visitor={visitor}
+              moving={moving} castShadow={cast} selected={props.selected === id} anchor={anchor} onSelect={() => onSelect(id)} visitor={visitor} surface={skin.body}
             />
             <DeskScreens view={view} plan={plan} feed={props.feed} moving={moving} />
           </group>
@@ -768,12 +779,12 @@ function Scene(props: OfficeWorldProps & { assets: OfficeAssets }) {
         return rack ? <Rack key={spot.id} spot={spot} rack={rack} onSelect={() => onSelect("room:providers")} /> : null;
       })}
       <Beacon plan={plan} geometry={extra.beacon} waiting={props.waiting} onSelect={() => onSelect("room:approvals")} />
-      {props.calls.filter((call) => !props.played.has(call.id)).map((call) => {
+      {props.calls.filter((call) => !props.played.has(call.id)).map((call, i, list) => {
         const seat = plan.seats.get(call.agentId);
         const home = stations.find((s) => s.tools.includes(call.tool))?.id ?? stationOf(call.tool);
         const kiosk = plan.kiosks.find((k) => k.id === home);
         return seat && kiosk ? (
-          <CallCard key={call.id} call={call} desk={turned(seat, 0, 0.75)} kiosk={kiosk} approval={plan.approval} moving={moving} played={props.played} />
+          <CallCard key={call.id} row={call.status === "waiting" ? 0 : list.slice(0, i).filter((c) => c.status !== "waiting").length % 3} call={call} desk={turned(seat, 0, 0.75)} kiosk={kiosk} approval={plan.approval} moving={moving} played={props.played} />
         ) : null;
       })}
       {props.showLinks ? <Links {...props} plan={plan} /> : null}
@@ -835,7 +846,7 @@ export default function OfficeWorld(props: OfficeWorldProps) {
       gl={{ antialias: q.antialias, powerPreference: "default" }}
       onCreated={({ gl }) => {
         gl.toneMapping = ACESFilmicToneMapping;
-        gl.toneMappingExposure = 1.05;
+        gl.toneMappingExposure = 0.92;
         gl.outputColorSpace = SRGBColorSpace;
       }}
       onPointerMissed={() => props.onSelect("")}

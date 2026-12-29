@@ -12,6 +12,11 @@ interface ChatComposerProps {
   placeholder: string;
   error: string;
   focusRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
+  modeToggle?: {
+    mode: "auto" | "approval";
+    busy: boolean;
+    onChange: (next: "auto" | "approval") => void;
+  };
 }
 
 export function ChatComposer({
@@ -25,6 +30,7 @@ export function ChatComposer({
   placeholder,
   error,
   focusRef,
+  modeToggle,
 }: ChatComposerProps) {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const [isNarrowViewport, setIsNarrowViewport] = useState(false);
@@ -119,19 +125,60 @@ export function ChatComposer({
         )}
       </form>
 
-      {error || value.length > 1000 || !isNarrowViewport ? (
+      {modeToggle || error || value.length > 1000 || !isNarrowViewport ? (
         <div className="chat-composer-status">
-          {error ? (
-            <p className="field-error" role="alert">
-              {error}
-            </p>
-          ) : !isNarrowViewport ? (
-            <span className="chat-turn-time" style={{ opacity: 0.78 }}>
-              Enter to send · Shift+Enter for new line
-            </span>
-          ) : (
-            <span />
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {modeToggle ? (
+              <div
+                role="group"
+                aria-label="Tool execution mode"
+                style={{
+                  display: "inline-flex",
+                  borderRadius: 999,
+                  border: "1px solid var(--border-subtle, rgba(148,163,184,.25))",
+                  overflow: "hidden",
+                  flexShrink: 0,
+                }}
+              >
+                {(["auto", "approval"] as const).map((opt) => {
+                  const active = modeToggle.mode === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      disabled={modeToggle.busy}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!active) modeToggle.onChange(opt);
+                      }}
+                      style={{
+                        border: 0,
+                        padding: "3px 9px",
+                        fontSize: 11,
+                        fontWeight: active ? 600 : 500,
+                        cursor: modeToggle.busy ? "wait" : "pointer",
+                        background: active
+                          ? "var(--accent, #2563eb)"
+                          : "transparent",
+                        color: active ? "#fff" : "var(--text-muted, #94a3b8)",
+                      }}
+                    >
+                      {opt === "auto" ? "Auto" : "Approval"}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {error ? (
+              <p className="field-error" role="alert">
+                {error}
+              </p>
+            ) : !isNarrowViewport ? (
+              <span className="chat-turn-time" style={{ opacity: 0.78 }}>
+                Enter to send · Shift+Enter for new line
+              </span>
+            ) : null}
+          </div>
           {value.length > 1000 ? (
             <span className="chat-turn-time mono">{value.length} / 16000</span>
           ) : null}

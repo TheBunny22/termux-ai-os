@@ -78,11 +78,11 @@ const STYLES = ["short", "bob", "curly", "side", "bun", "fade", "long"] as const
 
 const OUTFIT: Record<OfficeAgentView["department"], { top: string; extras: string[]; cloth: string; dark: string; light: string; bottom: string; accent: string }> = {
   orchestration: { top: "suit", extras: ["acc_headset"], cloth: "#27396b", dark: "#1b2950", light: "#4a62a5", bottom: "#222f59", accent: "#e09a2b" },
-  research: { top: "turtleneck", extras: ["acc_glasses"], cloth: "#7a57b8", dark: "#5a3e91", light: "#a98ad8", bottom: "#33303f", accent: "#d9b25f" },
-  engineering: { top: "hoodie", extras: ["acc_headphones"], cloth: "#d9822b", dark: "#a85f18", light: "#fbe6cc", bottom: "#2f4364", accent: "#35c2ad" },
-  architecture: { top: "blazer", extras: ["acc_glasses"], cloth: "#3e6f94", dark: "#2b5272", light: "#7fa9c6", bottom: "#2a2d35", accent: "#e8683f" },
-  quality: { top: "coat", extras: ["acc_glasses", "acc_lanyard"], cloth: "#3f7fd0", dark: "#2b5fa3", light: "#9cc0ee", bottom: "#3a4152", accent: "#35a56b" },
-  business: { top: "blazer", extras: ["acc_lanyard"], cloth: "#8a4a55", dark: "#68333d", light: "#c08a93", bottom: "#4a4038", accent: "#d9a936" },
+  research: { top: "turtleneck", extras: ["acc_glasses"], cloth: "#6b5596", dark: "#4d3c72", light: "#9582b8", bottom: "#33303f", accent: "#d9b25f" },
+  engineering: { top: "hoodie", extras: ["acc_headphones"], cloth: "#b9743a", dark: "#8a5427", light: "#fbe6cc", bottom: "#2f4364", accent: "#35c2ad" },
+  architecture: { top: "blazer", extras: ["acc_glasses"], cloth: "#46677f", dark: "#2b5272", light: "#7fa9c6", bottom: "#2a2d35", accent: "#e8683f" },
+  quality: { top: "coat", extras: ["acc_glasses", "acc_lanyard"], cloth: "#4a76ab", dark: "#2b5fa3", light: "#9cc0ee", bottom: "#3a4152", accent: "#35a56b" },
+  business: { top: "blazer", extras: ["acc_lanyard"], cloth: "#7d4a52", dark: "#68333d", light: "#c08a93", bottom: "#4a4038", accent: "#d9a936" },
   general: { top: "shirt", extras: ["acc_lanyard"], cloth: "#5c8aa8", dark: "#416a85", light: "#d5e3ec", bottom: "#4b5262", accent: "#3f8f5b" },
 };
 
@@ -109,8 +109,8 @@ export function lookOf(view: OfficeAgentView, index: number): Look {
     colors: {
       skin: SKIN[((h >>> 3) + index) % SKIN.length]!, hair: shade, brow: shade,
       top: outfit.cloth, topDark: outfit.dark, topLight: outfit.light, bottom: outfit.bottom, accent: outfit.accent,
-      shoe: "#2a2321", sole: "#d8d5cf", eyewhite: "#ffffff", eye: "#241a16", mouth: "#9a4f48", shirtWhite: "#f3f4f7",
-      coat: "#eef1f5", coatShade: "#ccd4de", dark: "#17191e",
+      shoe: "#2a2321", sole: "#d8d5cf", eyewhite: "#eeeeee", eye: "#241a16", mouth: "#9a4f48", shirtWhite: "#e2e4e8",
+      coat: "#dde1e6", coatShade: "#b9c1cb", dark: "#17191e",
     },
   };
 }

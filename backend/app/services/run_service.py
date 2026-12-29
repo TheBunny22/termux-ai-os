@@ -563,12 +563,16 @@ class RunService:
         return _run_from_row(row)
 
     def _teammates(self, agent_id: str) -> list[sqlite3.Row]:
-        """Other started agents that were also granted the delegation tool."""
+        """Other started agents granted delegation, isolated per team prefix (vs-/qh-)."""
+        caller = self._agents.get_agent(agent_id)
+        caller_slug = str(caller["slug"]) if caller else ""
+        team_prefix = next((p for p in ("vs-", "qh-") if caller_slug.startswith(p)), None)
         return [
             row
             for row in self._agents.list_agents_with_tool(DELEGATE_TOOL_NAME)
             if str(row["id"]) != agent_id
             and str(row["desired_state"]) == AgentDesiredState.RUNNING.value
+            and (team_prefix is None or str(row["slug"]).startswith(team_prefix))
         ]
 
     async def delegate(

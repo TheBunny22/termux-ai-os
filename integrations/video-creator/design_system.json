@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "palettes": {
+    "obsidian-cyan": {
+      "bg_top": "#070b14",
+      "bg_bottom": "#0e1b2f",
+      "card": "#0f172a@0.78",
+      "accent": "#22d3ee",
+      "accent_alt": "#3b82f6",
+      "text": "#f8fafc",
+      "muted": "#94a3b8"
+    },
+    "indigo-violet": {
+      "bg_top": "#09071a",
+      "bg_bottom": "#1c1240",
+      "card": "#14102b@0.80",
+      "accent": "#a78bfa",
+      "accent_alt": "#ec4899",
+      "text": "#f8fafc",
+      "muted": "#c4b5fd"
+    },
+    "ember-slate": {
+      "bg_top": "#0d0a0c",
+      "bg_bottom": "#2a1418",
+      "card": "#1a1114@0.80",
+      "accent": "#fb923c",
+      "accent_alt": "#f43f5e",
+      "text": "#fff7ed",
+      "muted": "#cbd5e1"
+    },
+    "emerald-carbon": {
+      "bg_top": "#060d0b",
+      "bg_bottom": "#0d2620",
+      "card": "#0a1a16@0.80",
+      "accent": "#34d399",
+      "accent_alt": "#0ea5e9",
+      "text": "#f0fdf4",
+      "muted": "#94a3b8"
+    }
+  },
+  "typography": {
+    "headline_font": "/system/fonts/DroidSans-Bold.ttf",
+    "body_font": "/system/fonts/Inter-Regular.ttf",
+    "mono_font": "/system/fonts/GeistMono-Regular.ttf",
+    "scale": {
+      "9:16": { "kicker": 32, "headline": 78, "subline": 40, "meta": 26, "safe_x": 96 },
+      "16:9": { "kicker": 24, "headline": 68, "subline": 32, "meta": 22, "safe_x": 140 },
+      "1:1":  { "kicker": 28, "headline": 68, "subline": 34, "meta": 24, "safe_x": 96 }
+    }
+  },
+  "motion_tokens": {
+    "duration": { "fast": 0.25, "normal": 0.5, "slow": 0.9, "cinematic": 1.4 },
+    "easing": {
+      "smooth": "cubic-bezier(0.22, 1, 0.36, 1)",
+      "entrance": "cubic-bezier(0.16, 1, 0.3, 1)",
+      "exit": "cubic-bezier(0.7, 0, 0.84, 0)"
+    },
+    "transitions": ["fade", "smoothleft", "smoothup", "dissolve", "wipeleft"]
+  },
+  "resolutions": {
+    "9:16": [1080, 1920],
+    "16:9": [1920, 1080],
+    "1:1": [1080, 1080]
+  },
+  "templates": [
+    { "id": "product-intro", "palette": "obsidian-cyan", "aspect": "9:16", "scenes": 5, "fps": 24, "transition": "smoothleft" },
+    { "id": "tech-explainer", "palette": "emerald-carbon", "aspect": "16:9", "scenes": 6, "fps": 24, "transition": "fade" },
+    { "id": "saas-promo", "palette": "indigo-violet", "aspect": "9:16", "scenes": 5, "fps": 24, "transition": "dissolve" },
+    { "id": "feature-announcement", "palette": "obsidian-cyan", "aspect": "16:9", "scenes": 4, "fps": 24, "transition": "smoothup" },
+    { "id": "startup-pitch", "palette": "indigo-violet", "aspect": "16:9", "scenes": 6, "fps": 24, "transition": "fade" },
+    { "id": "social-reel", "palette": "ember-slate", "aspect": "9:16", "scenes": 5, "fps": 24, "transition": "wipeleft" },
+    { "id": "educational-explainer", "palette": "emerald-carbon", "aspect": "9:16", "scenes": 5, "fps": 24, "transition": "smoothleft" },
+    { "id": "motion-typography", "palette": "obsidian-cyan", "aspect": "9:16", "scenes": 5, "fps": 24, "transition": "dissolve" },
+    { "id": "product-demo", "palette": "obsidian-cyan", "aspect": "16:9", "scenes": 5, "fps": 24, "transition": "smoothleft" },
+    { "id": "corporate-brand", "palette": "ember-slate", "aspect": "16:9", "scenes": 5, "fps": 24, "transition": "fade" }
+  ],
+  "qa_thresholds": {
+    "excellent": 90,
+    "min_release": 85,
+    "acceptable_with_minor": 80,
+    "needs_revision": 70
+  }
+}

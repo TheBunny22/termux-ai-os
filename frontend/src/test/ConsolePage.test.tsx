@@ -602,6 +602,9 @@ describe("ConsolePage states, composer, and controls", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname.endsWith("/agents")) return Promise.resolve(jsonResponse([sampleAgent]));
+      if (url.pathname.endsWith("/intelligence")) {
+        return Promise.resolve(jsonResponse({ config: { loop: { ask_before: "medium" } } }));
+      }
       if (url.pathname.endsWith("/conversations")) return Promise.resolve(jsonResponse(chats));
       if (url.pathname.endsWith("/conversations/c1")) {
         if (init?.method === "PATCH") {

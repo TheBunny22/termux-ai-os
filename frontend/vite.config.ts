@@ -34,6 +34,12 @@ export default defineConfig(({ mode }) => {
             ) {
               return "react-vendor";
             }
+            if (
+              id.includes("/node_modules/three/") ||
+              id.includes("/node_modules/@react-three/")
+            ) {
+              return "three-vendor";
+            }
           },
         },
       },

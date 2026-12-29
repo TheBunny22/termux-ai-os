@@ -62,7 +62,7 @@ export function Campus({ plan, night }: { plan: OfficePlan; night: boolean }) {
     ]);
     return {
       trunk: new CylinderGeometry(0.09, 0.15, 1, 7).translate(0, 0.5, 0),
-      crown: new IcosahedronGeometry(1, 2),
+      crown: new IcosahedronGeometry(1, 1),
       block: new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
       seat,
       pole: new CylinderGeometry(0.035, 0.05, 1, 8).translate(0, 0.5, 0),
@@ -77,7 +77,7 @@ export function Campus({ plan, night }: { plan: OfficePlan; night: boolean }) {
     const d = depth / 2;
     const trunks: Item[] = [];
     const crowns: Item[] = [];
-    const greens = night ? ["#24513a", "#1d4431", "#2c5c3b"] : ["#5fa653", "#4a9150", "#7bb85a", "#3f8549"];
+    const greens = night ? ["#24513a", "#1d4431", "#2c5c3b"] : ["#557f45", "#456f42", "#6c9150", "#3b6540"];
     const plant = (x: number, z: number) => {
       const size = 0.85 + next() * 0.5;
       const tall = 1.5 * size;
@@ -96,16 +96,16 @@ export function Campus({ plan, night }: { plan: OfficePlan; night: boolean }) {
       if (clear && !(z > d && Math.abs(x - door.x) < 3.4) && Math.hypot(x - door.x - 9, z - d - 8.5) > 4.6) plant(x, z);
     }
     const hedges: Item[] = [];
-    const hedge = night ? "#1f4733" : "#4b8a4a";
+    const hedge = night ? "#1f4733" : "#466f41";
     for (const s of [-1, 1]) {
       hedges.push({ at: [0, 0, s * (d + GROUNDS)], scale: [2 * (w + GROUNDS), 1.05, 0.8], turn: 0, color: hedge });
       hedges.push({ at: [s * (w + GROUNDS), 0, 0], scale: [0.8, 1.05, 2 * (d + GROUNDS)], turn: 0, color: hedge });
       for (const z of [d + 3.4, d + 9]) hedges.push({ at: [door.x + s * 1.75, 0, z + 1.2], scale: [0.45, 0.5, 3.2], turn: 0, color: hedge });
     }
     const benches: Item[] = [
-      { at: [door.x + 9, 0, d + 4.4], scale: [1, 1, 1], turn: 0, color: "#a8764a" },
-      { at: [door.x + 5.4, 0, d + 9], scale: [1, 1, 1], turn: Math.PI / 2, color: "#a8764a" },
-      { at: [door.x - 4.2, 0, d + 6], scale: [1, 1, 1], turn: -Math.PI / 2, color: "#a8764a" },
+      { at: [door.x + 9, 0, d + 4.4], scale: [1, 1, 1], turn: 0, color: "#8f6844" },
+      { at: [door.x + 5.4, 0, d + 9], scale: [1, 1, 1], turn: Math.PI / 2, color: "#8f6844" },
+      { at: [door.x - 4.2, 0, d + 6], scale: [1, 1, 1], turn: -Math.PI / 2, color: "#8f6844" },
     ];
     const poles: Item[] = [];
     const lights: Item[] = [];
@@ -145,11 +145,11 @@ export function Campus({ plan, night }: { plan: OfficePlan; night: boolean }) {
       </mesh>
       <mesh rotation={flat} position={[pond[0], -0.004, pond[2]]}>
         <circleGeometry args={[3.3, 40]} />
-        <meshStandardMaterial color={night ? "#6b7285" : "#d9d3c6"} roughness={0.9} />
+        <meshStandardMaterial color={night ? "#6b7285" : "#a9a398"} roughness={0.9} />
       </mesh>
       <mesh rotation={flat} position={pond}>
         <circleGeometry args={[2.8, 40]} />
-        <meshStandardMaterial color={night ? "#1d3d66" : "#58a9cf"} roughness={0.08} metalness={0.25} envMapIntensity={1.6} />
+        <meshStandardMaterial color={night ? "#1d3d66" : "#4b8299"} roughness={0.08} metalness={0.25} envMapIntensity={1.6} />
       </mesh>
       <Copies shape={shapes.trunk} items={things.trunks} />
       <Copies shape={shapes.crown} items={things.crowns} />

@@ -143,6 +143,64 @@ export function ConsolePage({
   const [searchQuery, setSearchQuery] = useState("");
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [execMode, setExecMode] = useState<"auto" | "approval">("approval");
+  const [modeBusy, setModeBusy] = useState(false);
+
+  useEffect(() => {
+    if (!selectedAgentId) return;
+    let active = true;
+    agentCoreApi
+      .getIntelligence(selectedAgentId)
+      .then((res) => {
+        if (active) {
+          setExecMode(res.config.loop.ask_before === "never" ? "auto" : "approval");
+        }
+      })
+      .catch(() => {
+        // Keep current toggle state if intelligence endpoint is unreachable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedAgentId]);
+
+  const handleExecModeChange = async (next: "auto" | "approval") => {
+    const targetAsk = next === "auto" ? "never" : "medium";
+    const allAgents =
+      agentsRes.state.status === "success" ? agentsRes.state.data : [];
+    const targetIds = allAgents.length
+      ? allAgents.map((a) => a.id)
+      : selectedAgentId
+        ? [selectedAgentId]
+        : [];
+    if (!targetIds.length) return;
+    setModeBusy(true);
+    try {
+      const results = await Promise.allSettled(
+        targetIds.map(async (aid) => {
+          const current = await agentCoreApi.getIntelligence(aid);
+          return agentCoreApi.updateIntelligence(aid, {
+            config: {
+              ...current.config,
+              loop: { ...current.config.loop, ask_before: targetAsk },
+            },
+          });
+        }),
+      );
+      const ok = results.filter((r) => r.status === "fulfilled").length;
+      if (ok === 0) throw new Error("Failed to switch execution mode.");
+      setExecMode(next);
+      notify(
+        next === "auto"
+          ? `Auto mode enabled for ${ok}/${targetIds.length} agents.`
+          : `Approval mode enabled for ${ok}/${targetIds.length} agents.`,
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Failed to switch mode.", "error");
+    } finally {
+      setModeBusy(false);
+    }
+  };
   const ttsSupported = useMemo(() => isTtsSupported(), []);
   const [autoRead, setAutoRead] = useState<boolean>(() => {
     try {
@@ -1229,6 +1287,15 @@ export function ConsolePage({
             }
             error={promptError}
             focusRef={composerRef}
+            modeToggle={
+              activeAgent
+                ? {
+                    mode: execMode,
+                    busy: modeBusy,
+                    onChange: (next) => void handleExecModeChange(next),
+                  }
+                : undefined
+            }
           />
         </div>
 

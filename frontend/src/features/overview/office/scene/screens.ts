@@ -328,54 +328,110 @@ function seeded(seed: number) {
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
-export function paintPlanks(c: Ctx, w: number, h: number) {
+const PLANK_ROWS = 14;
+
+/** Call `each` for every plank with its box and three steady random numbers. */
+function planks(w: number, h: number, each: (x: number, y: number, pw: number, ph: number, next: () => number) => void) {
   const next = seeded(11);
-  const rows = 8;
-  const deep = h / rows;
-  for (let r = 0; r < rows; r++) {
-    for (let k = -1; k < 3; k++) {
-      const x = k * (w / 2) + ((r * 0.37) % 1) * (w / 2);
-      c.fillStyle = `hsl(${30 + next() * 5} ${32 + next() * 8}% ${66 + next() * 8}%)`;
-      c.fillRect(x, r * deep, w / 2 + 1, deep);
-      c.globalAlpha = 0.07;
-      c.fillStyle = "#5b3a1c";
-      for (let g = 0; g < 7; g++) c.fillRect(x, r * deep + next() * deep, w / 2, 0.6 + next() * 1.6);
-      c.globalAlpha = 0.3;
-      c.fillRect(x, r * deep, 1.4, deep);
-      c.fillRect(x, r * deep, w / 2, 1.4);
-      c.globalAlpha = 1;
+  const ph = h / PLANK_ROWS;
+  const pw = w / 2;
+  for (let r = 0; r < PLANK_ROWS; r++) {
+    const shift = (r * 0.37) % 1;
+    for (let k = 0; k < 2; k++) {
+      // The same plank on both sides of the edge keeps the pattern seamless.
+      const seed = Math.floor(next() * 1e6) + 1;
+      for (const wrap of [-w, 0, w]) each((k + shift) * pw + wrap, r * ph, pw, ph, seeded(seed));
     }
   }
 }
 
+/** Oiled oak. */
+export function paintPlanks(c: Ctx, w: number, h: number) {
+  planks(w, h, (x, y, pw, ph, next) => {
+    c.fillStyle = `hsl(${29 + next() * 4} ${17 + next() * 6}% ${49 + next() * 8}%)`;
+    c.fillRect(x, y, pw, ph);
+    for (let g = 0; g < 26; g++) {
+      c.globalAlpha = 0.05 + next() * 0.09;
+      c.fillStyle = next() > 0.35 ? "#4d3520" : "#c9a87e";
+      const gx = x + next() * pw * 0.6;
+      c.fillRect(gx, y + next() * ph, Math.min(pw * (0.25 + next() * 0.7), x + pw - gx), 0.6 + next() * 1.3);
+    }
+    c.globalAlpha = 0.55;
+    c.fillStyle = "#3c2a1b";
+    c.fillRect(x, y, 1.6, ph);
+    c.fillRect(x, y, pw, 1.4);
+    c.globalAlpha = 1;
+  });
+}
+
+/** Height and roughness of the same planks: lower joints, some boards duller than others. */
+export function paintPlankRelief(c: Ctx, w: number, h: number) {
+  planks(w, h, (x, y, pw, ph, next) => {
+    const v = Math.round(205 + next() * 45);
+    c.fillStyle = `rgb(${v} ${v} ${v})`;
+    c.fillRect(x, y, pw, ph);
+    for (let g = 0; g < 14; g++) {
+      c.fillStyle = `rgb(0 0 0 / ${0.03 + next() * 0.07})`;
+      c.fillRect(x + next() * pw * 0.4, y + next() * ph, pw * 0.55, 1);
+    }
+    c.fillStyle = "#4a4a4a";
+    c.fillRect(x, y, 2, ph);
+    c.fillRect(x, y, pw, 2);
+  });
+}
+
+/** Loop pile carpet in tiles of half a metre. */
 export function paintWeave(c: Ctx, w: number, h: number) {
   const next = seeded(5);
-  c.fillStyle = "#e9e9e9";
-  c.fillRect(0, 0, w, h);
-  for (let i = 0; i < 5200; i++) {
-    const v = 205 + Math.floor(next() * 50);
-    c.fillStyle = `rgb(${v} ${v} ${v})`;
-    c.fillRect(next() * w, next() * h, 2.4, 1.2);
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const v = (tx + ty) % 2 ? 222 : 230;
+      c.fillStyle = `rgb(${v} ${v} ${v})`;
+      c.fillRect((tx * w) / 2, (ty * h) / 2, w / 2, h / 2);
+    }
   }
+  for (let i = 0; i < 9000; i++) {
+    c.fillStyle = next() > 0.5 ? `rgb(255 255 255 / ${next() * 0.24})` : `rgb(0 0 0 / ${next() * 0.17})`;
+    c.fillRect(next() * w, next() * h, 1.6, 1.6);
+  }
+  c.fillStyle = "rgb(0 0 0 / 0.13)";
+  for (const at of [0, w / 2]) {
+    c.fillRect(at, 0, 1, h);
+    c.fillRect(0, at, w, 1);
+  }
+}
+
+/** Raised floor of a server room: steel tiles of 60 cm with speckled covering. */
+export function paintTiles(c: Ctx, w: number, h: number) {
+  const next = seeded(15);
+  c.fillStyle = "#c9c9c9";
+  c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2600; i++) {
+    c.fillStyle = next() > 0.5 ? "rgb(255 255 255 / 0.28)" : "rgb(0 0 0 / 0.16)";
+    c.fillRect(next() * w, next() * h, 1.5, 1.5);
+  }
+  c.fillStyle = "#5e5e5e";
+  c.fillRect(0, 0, w, 3);
+  c.fillRect(0, 0, 3, h);
 }
 
 export function paintGrass(c: Ctx, w: number, h: number) {
   const next = seeded(9);
-  c.fillStyle = "#86b765";
+  c.fillStyle = "#6f9152";
   c.fillRect(0, 0, w, h);
   for (let i = 0; i < 2600; i++) {
-    c.fillStyle = `hsl(${88 + next() * 18} ${36 + next() * 12}% ${46 + next() * 14}%)`;
+    c.fillStyle = `hsl(${84 + next() * 16} ${26 + next() * 10}% ${35 + next() * 13}%)`;
     c.fillRect(next() * w, next() * h, 1.6, 3 + next() * 5);
   }
 }
 
 export function paintPaving(c: Ctx, w: number, h: number) {
   const next = seeded(21);
-  c.fillStyle = "#b9b3a7";
+  c.fillStyle = "#7f7b73";
   c.fillRect(0, 0, w, h);
   for (let r = 0; r < 4; r++) {
     for (let k = -1; k < 3; k++) {
-      c.fillStyle = `hsl(38 ${9 + next() * 7}% ${76 + next() * 8}%)`;
+      c.fillStyle = `hsl(38 ${6 + next() * 5}% ${60 + next() * 8}%)`;
       c.fillRect(k * (w / 2) + (r % 2) * (w / 4) + 2, r * (h / 4) + 2, w / 2 - 4, h / 4 - 4);
     }
   }
@@ -383,11 +439,11 @@ export function paintPaving(c: Ctx, w: number, h: number) {
 
 export function paintFacade(c: Ctx, w: number, h: number, night: boolean) {
   const next = seeded(47);
-  c.fillStyle = night ? "#1b2747" : "#b5cbda";
+  c.fillStyle = night ? "#1b2747" : "#8fa6b5";
   c.fillRect(0, 0, w, h);
   for (let r = 0; r < 12; r++) {
     for (let k = 0; k < 7; k++) {
-      c.fillStyle = night ? (next() > 0.6 ? "#ffd98a" : "#26345c") : next() > 0.5 ? "#dcebf4" : "#96b4c8";
+      c.fillStyle = night ? (next() > 0.6 ? "#ffd98a" : "#26345c") : next() > 0.5 ? "#b9cdd9" : "#6f8a9c";
       c.fillRect(8 + k * 35, 6 + r * 21, 24, 13);
     }
   }
@@ -409,13 +465,13 @@ export function paintOutside(c: Ctx, w: number, h: number, night: boolean) {
     g.addColorStop(0.7, "#2a3a6b");
     g.addColorStop(1, "#6a5b8f");
   } else {
-    g.addColorStop(0, "#8ec5f2");
-    g.addColorStop(0.7, "#d3eafa");
-    g.addColorStop(1, "#f7f3e8");
+    g.addColorStop(0, "#7fa9c9");
+    g.addColorStop(0.7, "#b4cddb");
+    g.addColorStop(1, "#cfd3cc");
   }
   c.fillStyle = g;
   c.fillRect(0, 0, w, h);
-  for (const [layer, tint] of (night ? ["#26345c", "#17213f"] : ["#b9d2e4", "#97b7cd"]).entries()) {
+  for (const [layer, tint] of (night ? ["#26345c", "#17213f"] : ["#9db6c6", "#7f9bae"]).entries()) {
     const next = seeded(31 + layer * 17);
     for (let x = 0; x < w; ) {
       const bw = 26 + next() * 46;

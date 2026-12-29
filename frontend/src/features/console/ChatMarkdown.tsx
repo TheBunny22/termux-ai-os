@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon } from "../../components/ui/Icons";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { highlightCode } from "./codeHighlight";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { VideoWidget, isSafeVideoUrl } from "../../components/ui/VideoWidget";
 
 interface ChatMarkdownProps {
   content: string;
@@ -428,6 +429,27 @@ function renderList(list: ListNode, keyPrefix: string): ReactNode {
   );
 }
 
+const _HTML_VIDEO_BLOCK_RE =
+  /<div[^>]*class=["'][^"']*video-block[^"']*["'][^>]*data-video-src=["']([^"']+)["'][^>]*>/i;
+const _BARE_VIDEO_FILE_RE = /^[\w.-]+\.(mp4|webm|mov)$/i;
+
+function parseHtmlVideoBlock(
+  text: string,
+): { src: string; downloadUrl?: string; title?: string } | null {
+  const m = text.match(_HTML_VIDEO_BLOCK_RE);
+  if (!m?.[1]) return null;
+  const rawSrc = m[1].trim();
+  const titleMatch = text.match(/data-title=["']([^"']+)["']/i);
+  if (isSafeVideoUrl(rawSrc)) {
+    return { src: rawSrc, title: titleMatch?.[1] || undefined };
+  }
+  if (_BARE_VIDEO_FILE_RE.test(rawSrc)) {
+    const base = `/api/v1/agents/videos/stream?path=${encodeURIComponent(rawSrc)}`;
+    return { src: base, downloadUrl: `${base}&download=1`, title: titleMatch?.[1] || rawSrc };
+  }
+  return null;
+}
+
 export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdownProps) {
   const blocks = useMemo(() => parseBlocks(content), [content]);
   if (blocks.length === 0) return null;
@@ -436,8 +458,53 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdown
     <div className="chat-markdown">
       {blocks.map((block, idx) => {
         if (block.kind === "code") {
-          if (block.language.toLowerCase() === "mermaid" && !block.streaming && block.code.trim()) {
+          const langLower = block.language.toLowerCase();
+          if (langLower === "mermaid" && !block.streaming && block.code.trim()) {
             return <MermaidDiagram key={`b-${idx}`} code={block.code} />;
+          }
+          if (langLower === "video" && !block.streaming && block.code.trim()) {
+            const raw = block.code.trim();
+            let src = raw;
+            let title: string | undefined;
+            let downloadUrl: string | undefined;
+            if (raw.startsWith("{")) {
+              try {
+                const parsed = JSON.parse(raw) as {
+                  src?: string;
+                  url?: string;
+                  title?: string;
+                  downloadUrl?: string;
+                };
+                src = parsed.src || parsed.url || "";
+                title = parsed.title;
+                downloadUrl = parsed.downloadUrl;
+              } catch {
+                src = "";
+              }
+            }
+            if (isSafeVideoUrl(src)) {
+              return (
+                <VideoWidget
+                  key={`b-${idx}`}
+                  src={src}
+                  title={title}
+                  downloadUrl={downloadUrl}
+                />
+              );
+            }
+          }
+          if (langLower === "html" && !block.streaming) {
+            const hv = parseHtmlVideoBlock(block.code);
+            if (hv) {
+              return (
+                <VideoWidget
+                  key={`b-${idx}`}
+                  src={hv.src}
+                  downloadUrl={hv.downloadUrl}
+                  title={hv.title}
+                />
+              );
+            }
           }
           return (
             <CodeBlock
@@ -502,6 +569,18 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdown
         }
         if (block.kind === "list") {
           return renderList(block, `l-${idx}`);
+        }
+        const paraText = block.lines.join("\n");
+        const htmlVid = parseHtmlVideoBlock(paraText);
+        if (htmlVid) {
+          return (
+            <VideoWidget
+              key={`b-${idx}`}
+              src={htmlVid.src}
+              downloadUrl={htmlVid.downloadUrl}
+              title={htmlVid.title}
+            />
+          );
         }
         return (
           <p key={`b-${idx}`} className="chat-md-p">

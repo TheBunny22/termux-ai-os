@@ -1,10 +1,16 @@
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { AnimationMixer, Quaternion, type AnimationAction, type Object3D, type BufferGeometry, type Group, MathUtils, type Mesh, type Texture, type Vector3 } from "three";
+import { AnimationMixer, Quaternion, type AnimationAction, type Object3D, type BufferGeometry, type Group, type Material, MathUtils, type Mesh, type Texture, type Vector3 } from "three";
 import { DEPARTMENTS, isBusy, type OfficeActivity, type OfficeAgentView } from "../officeModel";
 import { person, type OfficeAssets } from "./assets";
 import { lookOf, type Behaviour, type Clip } from "./behaviour";
 import { findRoute, type OfficePlan, type Route, type Spot } from "./layout";
+
+/** State ring on the floor. Resting states have none. */
+const RING: Partial<Record<OfficeActivity, string>> = {
+  ...Object.fromEntries((["preparing", "thinking", "planning", "searching", "reading", "coding", "testing", "remembering", "delegating", "tool", "processing"] as const).map((a) => [a, "#3f86f0"])),
+  queued: "#8a94a3", approval: "#f0a020", failed: "#d9484e",
+};
 
 const SPEED = 1.35;
 const TURN = 9;
@@ -26,6 +32,7 @@ interface PersonProps {
   onSelect: () => void;
   /** The visitor who walks through the office, if there is one. */
   visitor: RefObject<Vector3 | null>;
+  surface: Material;
 }
 
 interface Walk {
@@ -34,7 +41,7 @@ interface Walk {
   leg: number;
 }
 
-export function Person({ view, index, behaviour, plan, assets, props, shadow, moving, castShadow, selected, anchor, onSelect, visitor }: PersonProps) {
+export function Person({ view, index, behaviour, plan, assets, props, shadow, moving, castShadow, selected, anchor, onSelect, visitor, surface }: PersonProps) {
   const group = useRef<Group>(null);
   const paper = useRef<Mesh>(null);
   const folder = useRef<Mesh>(null);
@@ -181,9 +188,7 @@ export function Person({ view, index, behaviour, plan, assets, props, shadow, mo
     <group ref={group}>
       <group scale={look.height}>
         <primitive object={body.root} />
-        <primitive object={body.mesh} castShadow={castShadow}>
-          <meshStandardMaterial vertexColors roughness={0.72} envMapIntensity={0.7} />
-        </primitive>
+        <primitive object={body.mesh} castShadow={castShadow} receiveShadow material={surface} />
         <mesh ref={paper} geometry={props.document} position={[0, 0.965, 0.36]} rotation={[-0.75, Math.PI, 0, "YXZ"]} visible={false}>
           <meshStandardMaterial vertexColors roughness={0.6} />
         </mesh>
@@ -195,6 +200,12 @@ export function Person({ view, index, behaviour, plan, assets, props, shadow, mo
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial map={shadow} transparent opacity={0.5} depthWrite={false} />
       </mesh>
+      {!selected && RING[view.activity] ? (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.024, 0]}>
+          <ringGeometry args={[0.5, 0.54, 48]} />
+          <meshBasicMaterial color={RING[view.activity]} toneMapped={false} transparent opacity={0.85} />
+        </mesh>
+      ) : null}
       {selected ? (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.026, 0]}>
           <ringGeometry args={[0.52, 0.6, 48]} />
