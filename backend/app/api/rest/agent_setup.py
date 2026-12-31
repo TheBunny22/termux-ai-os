@@ -77,6 +77,40 @@ async def export_agent(
 
 
 # ── Files ───────────────────────────────────────────────────────────────────
+@router.get("/videos/stream")
+async def stream_studio_video(
+    request: Request,
+    path: str = Query(min_length=1, max_length=240),
+    download: bool = Query(default=False),
+    principal: Principal = Depends(require_principal),
+    _: None = Depends(require_scope("agents:read")),
+) -> FileResponse:
+    """Resolve a bare video filename across video studio agent workspaces and stream/download it."""
+    from fastapi import HTTPException
+
+    file_svc = get_agent_file_service(request)
+    suffix = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    video_mime = _INLINE_VIDEO_TYPES.get(f".{suffix}")
+    if video_mime is None or ".." in path or path.startswith("/"):
+        raise HTTPException(status_code=400, detail="Invalid video filename.")
+    rows = request.app.state.db.fetch_all(
+        "SELECT id FROM agents WHERE slug LIKE 'vs-%' OR slug = 'video-creator' "
+        "ORDER BY updated_at DESC;"
+    )
+    for row in rows:
+        try:
+            target = file_svc.path_for_download(principal, str(row["id"]), path)
+        except Exception:
+            continue
+        disp = "attachment" if download else "inline"
+        return FileResponse(
+            target,
+            media_type="application/octet-stream" if download else video_mime,
+            headers={"Content-Disposition": f'{disp}; filename="{target.name}"'},
+        )
+    raise HTTPException(status_code=404, detail="Video file not found in studio workspaces.")
+
+
 @router.get("/{agent_id}/files", response_model=list[AgentFileResponse])
 async def list_files(
     request: Request,
@@ -87,15 +121,30 @@ async def list_files(
     return get_agent_file_service(request).list_files(principal, agent_id)
 
 
+_INLINE_VIDEO_TYPES: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
+
+
 @router.get("/{agent_id}/files/content")
 async def download_file(
     request: Request,
     agent_id: str,
     path: str = Query(min_length=1, max_length=400),
+    inline: bool = Query(default=False),
     principal: Principal = Depends(require_principal),
     _: None = Depends(require_scope("agents:read")),
 ) -> FileResponse:
     target = get_agent_file_service(request).path_for_download(principal, agent_id, path)
+    video_mime = _INLINE_VIDEO_TYPES.get(target.suffix.lower())
+    if inline and video_mime is not None:
+        return FileResponse(
+            target,
+            media_type=video_mime,
+            headers={"Content-Disposition": f'inline; filename="{target.name}"'},
+        )
     # Always a download: a page written by an agent must never open inside the dashboard.
     return FileResponse(target, media_type="application/octet-stream", filename=target.name)
 

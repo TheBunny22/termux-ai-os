@@ -26,7 +26,7 @@ ToolHandler = Callable[[Request, Principal, dict[str, Any]], Any]
 
 @dataclass(frozen=True)
 class McpToolSpec:
-    """Versioned read-only tool contract exposed over the inbound MCP adapter."""
+    """Versioned tool contract exposed over the inbound MCP adapter."""
 
     name: str
     description: str
@@ -35,6 +35,8 @@ class McpToolSpec:
     input_schema: dict[str, Any]
     handler: ToolHandler
     read_only: bool = True
+    destructive_hint: bool = False
+    tier: int = 1
 
 
 def _to_jsonable(value: Any) -> Any:
@@ -86,6 +88,17 @@ def validate_tool_arguments(schema: dict[str, Any], arguments: Any) -> dict[str,
                 raise validation_error(f"Argument '{key}' must be <= {spec['maximum']}.")
         elif expected_type == "boolean" and not isinstance(val, bool):
             raise validation_error(f"Argument '{key}' must be a boolean.")
+        elif expected_type == "array":
+            if not isinstance(val, list):
+                raise validation_error(f"Argument '{key}' must be an array.")
+            max_items = spec.get("maxItems")
+            if max_items is not None and len(val) > int(max_items):
+                raise validation_error(f"Argument '{key}' exceeds max items ({max_items}).")
+            item_spec = spec.get("items")
+            if isinstance(item_spec, dict) and item_spec.get("type") == "string":
+                for item in val:
+                    if not isinstance(item, str):
+                        raise validation_error(f"All items in '{key}' must be strings.")
 
         allowed_enum = spec.get("enum")
         if isinstance(allowed_enum, list) and val not in allowed_enum:

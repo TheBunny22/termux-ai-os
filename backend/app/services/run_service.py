@@ -55,6 +55,8 @@ _CANCEL_POLL_INTERVAL_SEC = 0.25
 _CANCEL_WAIT_SEC = 5.0
 _INTERNAL_ERROR_MESSAGE = "Run failed due to an unexpected internal error."
 DELEGATE_TOOL_NAME = "agent_delegate"
+MAX_DELEGATION_DEPTH = 2
+_MIN_RETRY_TOKENS = 4096
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 
 
@@ -135,7 +137,9 @@ class RunService:
         self._planner = PlanningEngine()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._run_sequences: dict[str, int] = {}
-        self._delegated_runs: set[str] = set()
+        # Delegated runs mapped to depth (1 = child of user run, max MAX_DELEGATION_DEPTH).
+        self._delegated_runs: dict[str, int] = {}
+        self._delegation_chain: dict[str, frozenset[str]] = {}
         self._run_conversations: dict[str, str] = {}
         self._run_principals: dict[str, Principal] = {}
         # Tokens of unfinished runs: run id -> (agent id, tokens so far).
@@ -547,19 +551,28 @@ class RunService:
         )
 
         if parent_run_id:
-            self._delegated_runs.add(run_id)
+            parent_depth = self._delegated_runs.get(parent_run_id, 0)
+            self._delegated_runs[run_id] = parent_depth + 1
+            parent_chain = self._delegation_chain.get(parent_run_id, frozenset())
+            self._delegation_chain[run_id] = (
+                parent_chain | ({actor_id} if actor_id else set()) | {agent_id}
+            )
         task = asyncio.create_task(self._execute_run(run_id, agent_id, input_text))
         self._active_tasks[run_id] = task
         task.add_done_callback(lambda t: self._on_run_task_done(t, run_id, agent_id))
         return _run_from_row(row)
 
     def _teammates(self, agent_id: str) -> list[sqlite3.Row]:
-        """Other started agents that were also granted the delegation tool."""
+        """Other started agents granted delegation, isolated per team prefix (vs-/qh-)."""
+        caller = self._agents.get_agent(agent_id)
+        caller_slug = str(caller["slug"]) if caller else ""
+        team_prefix = next((p for p in ("vs-", "qh-") if caller_slug.startswith(p)), None)
         return [
             row
             for row in self._agents.list_agents_with_tool(DELEGATE_TOOL_NAME)
             if str(row["id"]) != agent_id
             and str(row["desired_state"]) == AgentDesiredState.RUNNING.value
+            and (team_prefix is None or str(row["slug"]).startswith(team_prefix))
         ]
 
     async def delegate(
@@ -567,11 +580,19 @@ class RunService:
     ) -> dict[str, Any]:
         """Run ``task`` on a teammate and return its answer. Delegation is one level deep."""
         parent = self._runs.get_run(parent_run_id) if parent_run_id else None
-        if parent is None or parent_run_id in self._delegated_runs:
-            raise policy_denied("Delegation is only available to a run started by a user.")
+        parent_depth = self._delegated_runs.get(parent_run_id, 0) if parent_run_id else 0
+        if parent is None or parent_run_id is None or parent_depth >= MAX_DELEGATION_DEPTH:
+            raise policy_denied(
+                f"Delegation depth limit ({MAX_DELEGATION_DEPTH}) reached for this run."
+            )
         payload = RunCreateRequest(input_text=task)
         caller = self._agents.get_agent(agent_id)
-        teammates = {str(row["slug"]): row for row in self._teammates(agent_id)}
+        chain = self._delegation_chain.get(parent_run_id, frozenset({agent_id})) | {agent_id}
+        teammates = {
+            str(row["slug"]): row
+            for row in self._teammates(agent_id)
+            if str(row["id"]) not in chain
+        }
         if target_slug not in teammates:
             raise policy_denied(f"Unknown teammate. Available: {', '.join(teammates) or 'none'}.")
         run = self._start_run(
@@ -584,17 +605,66 @@ class RunService:
             delegated_by=str(caller["name"]) if caller else "another agent",
         )
         child = self._active_tasks[run.id]
+        started = time.monotonic()
+        self._emit_run_event(
+            "subagent.started",
+            run_id=parent_run_id,
+            agent_id=agent_id,
+            payload={
+                "subagent_slug": target_slug,
+                "subagent_run_id": run.id,
+                "task": task[:200],
+            },
+            persist_message=f"Delegated task to sub-agent '{target_slug}'.",
+        )
         try:
             # Awaiting the task directly would lose our own cancellation: runs absorb theirs.
             await asyncio.wait({child})
         except asyncio.CancelledError:
             child.cancel()
+            self._emit_run_event(
+                "subagent.cancelled",
+                run_id=parent_run_id,
+                agent_id=agent_id,
+                payload={
+                    "subagent_slug": target_slug,
+                    "subagent_run_id": run.id,
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
+                persist_message=f"Sub-agent '{target_slug}' cancelled.",
+                persist_level="warning",
+            )
             raise
+        duration_ms = int((time.monotonic() - started) * 1000)
         row = self._runs.get_run(run.id)
         status = str(row["status"]) if row else "failed"
         if row is None or status != "completed":
             reason = (row["error_message"] if row else None) or "no details"
+            self._emit_run_event(
+                "subagent.failed",
+                run_id=parent_run_id,
+                agent_id=agent_id,
+                payload={
+                    "subagent_slug": target_slug,
+                    "subagent_run_id": run.id,
+                    "duration_ms": duration_ms,
+                    "reason": str(reason)[:200],
+                },
+                persist_message=f"Sub-agent '{target_slug}' failed: {reason}",
+                persist_level="error",
+            )
             raise AppError("DELEGATION_FAILED", f"{target_slug} run {status}: {reason}")
+        self._emit_run_event(
+            "subagent.completed",
+            run_id=parent_run_id,
+            agent_id=agent_id,
+            payload={
+                "subagent_slug": target_slug,
+                "subagent_run_id": run.id,
+                "duration_ms": duration_ms,
+            },
+            persist_message=f"Sub-agent '{target_slug}' completed.",
+        )
         return {"agent": target_slug, "run_id": run.id, "answer": str(row["output_text"] or "")}
 
     def _on_run_task_done(self, task: asyncio.Task[None], run_id: str, agent_id: str) -> None:
@@ -602,7 +672,8 @@ class RunService:
         self._active_tasks.pop(run_id, None)
         self._live_tokens.pop(run_id, None)
         self._run_principals.pop(run_id, None)
-        self._delegated_runs.discard(run_id)
+        self._delegated_runs.pop(run_id, None)
+        self._delegation_chain.pop(run_id, None)
         cancelled = task.cancelled()
         exc = None if cancelled else task.exception()
         if exc is not None:
@@ -822,10 +893,16 @@ class RunService:
             tool_specs = [t for t in tool_specs if t.name not in MEMORY_TOOL_NAMES]
         teammates: list[sqlite3.Row] = []
         if any(t.name == DELEGATE_TOOL_NAME for t in tool_specs):
-            teammates = [] if run_id in self._delegated_runs else self._teammates(agent_id)
+            depth = self._delegated_runs.get(run_id, 0)
+            chain = self._delegation_chain.get(run_id, frozenset())
+            teammates = (
+                []
+                if depth >= MAX_DELEGATION_DEPTH
+                else [t for t in self._teammates(agent_id) if str(t["id"]) not in chain]
+            )
             if not teammates:
                 tool_specs = [t for t in tool_specs if t.name != DELEGATE_TOOL_NAME]
-        loop_ctrl = AgenticLoopController(limits)
+        loop_ctrl = AgenticLoopController(limits, (t.name for t in tool_specs))
 
         # ── Agent Core: Chat History ────────────────────────────────────
         try:
@@ -1034,12 +1111,17 @@ class RunService:
             nonlocal prompt_tokens, completion_tokens, total_tokens, first_token_seen
             nonlocal tool_calls_made, tool_step_limit_hit, plan, completion_reason
             nonlocal last_cancel_check, run_tokens
-            for _step in range(max_rounds + 1):
+            output_tokens = int(params.get("max_tokens", 1024))
+            empty_retry_used = False
+            final_notice_sent = False
+            # One round more than the limit, reached only by the retry of an empty answer.
+            for _step in range(max_rounds + 2):
                 self._check_token_limits(agent_id, limits, run_tokens)
                 loop_ctrl.iteration_count = _step + 1
                 force_final, force_reason = loop_ctrl.should_force_finalize()
                 is_final_pass = _step >= max_rounds or force_final
-                if is_final_pass and tool_specs:
+                if is_final_pass and tool_specs and not final_notice_sent:
+                    final_notice_sent = True
                     tool_step_limit_hit = True
                     completion_reason = force_reason or "tool_budget_reached"
                     why = (
@@ -1074,7 +1156,7 @@ class RunService:
                     model=model,
                     messages=messages,
                     temperature=float(params.get("temperature", 0.2)),
-                    max_tokens=int(params.get("max_tokens", 1024)),
+                    max_tokens=output_tokens,
                     timeout_sec=timeout_sec,
                     tools=None if is_final_pass else (tool_specs or None),
                     max_retries=limits.max_retries,
@@ -1156,7 +1238,49 @@ class RunService:
                 self._live_tokens[run_id] = (agent_id, run_tokens)
 
                 if not step_tool_calls or self._tool_executor is None or is_final_pass:
-                    if is_final_pass and not "".join(step_text_parts).strip():
+                    step_empty = not "".join(step_text_parts).strip()
+                    no_answer = step_empty and (is_final_pass or not "".join(parts).strip())
+                    if no_answer and not empty_retry_used:
+                        # Reasoning models can spend the whole output limit before the first
+                        # visible word. Ask once more, with the room that the window allows.
+                        empty_retry_used = True
+                        room = (
+                            context_cfg.context_window
+                            - context_cfg.safety_margin
+                            - int(context_metrics_dict["tool_tokens"])
+                            - sum(estimate_message_tokens(m) for m in messages)
+                        )
+                        output_tokens = max(
+                            output_tokens, min(max(output_tokens * 4, _MIN_RETRY_TOKENS), room)
+                        )
+                        messages.append(
+                            ChatMessage(
+                                role="system",
+                                content=(
+                                    "Your last reply had no visible text. Think briefly, then "
+                                    "write the answer to the user's latest message."
+                                ),
+                            )
+                        )
+                        self._emit_stage(
+                            run_id=run_id,
+                            agent_id=agent_id,
+                            stage="processing_results",
+                            message=(
+                                "The model returned no visible answer. Trying once more with "
+                                f"up to {output_tokens} output tokens…"
+                            ),
+                        )
+                        continue
+                    if no_answer and not is_final_pass:
+                        raise AppError(
+                            "EMPTY_RESPONSE",
+                            "The model returned no visible answer, also after a retry with up to "
+                            f"{output_tokens} output tokens. Raise the agent's max tokens or "
+                            "choose another model.",
+                            status_code=502,
+                        )
+                    if no_answer:
                         raise AppError(
                             "TOOL_STEP_LIMIT",
                             f"The agent reached its tool limit ({tool_calls_made} calls in "

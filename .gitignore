@@ -46,6 +46,7 @@ data/
 logs/
 backups/
 workspaces/
+backend/skills/
 # App source may use these folder names too (features/logs/).
 !frontend/src/**/
 
@@ -57,3 +58,6 @@ Thumbs.db
 Desktop.ini
 *.swp
 *.swo
+
+# Local Tools
+termux-ngrok/

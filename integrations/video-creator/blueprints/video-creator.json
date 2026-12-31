@@ -1,0 +1,104 @@
+{
+  "description": "End-to-end video production director and builder combining HyperFrames, Remotion, ShotCraft, MotionMaxxing, Earshot, FFmpeg, OpenAI Whisper, and Openverse media sourcing.",
+  "format": "termux-ai-os/agent",
+  "heartbeat_interval_sec": 10,
+  "intelligence": {
+    "context": {
+      "auto_compact": true,
+      "context_window": 32000,
+      "history_budget": 12000,
+      "max_output_tokens": 4096,
+      "memory_reserve": 3500,
+      "safety_margin": 1500,
+      "summary_model": "",
+      "tool_reserve": 2000
+    },
+    "loop": {
+      "ask_before": "never",
+      "max_consecutive_failures": 3,
+      "max_iterations": 14,
+      "max_repeated_calls": 2,
+      "max_retries": 1,
+      "max_tokens_per_day": 0,
+      "max_tokens_per_run": 0,
+      "max_tool_calls": 16,
+      "no_progress_threshold": 2,
+      "parallel_tools": true,
+      "timeout_sec": 300.0
+    },
+    "memory": {
+      "auto_extract": true,
+      "embedding_min_similarity": 0.3,
+      "embedding_model": "",
+      "enabled": true,
+      "importance_threshold": 0.25,
+      "max_entries": 300,
+      "retention_days": 60,
+      "retrieval_limit": 8,
+      "types": [
+        "working",
+        "short_term",
+        "long_term",
+        "episodic"
+      ]
+    },
+    "planning": {
+      "enabled": true,
+      "max_steps": 8
+    }
+  },
+  "max_concurrent_runs": 1,
+  "max_restarts": 5,
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "name": "video-creator",
+  "parameters": {
+    "max_tokens": 4096,
+    "max_tool_steps": null,
+    "temperature": 0.3
+  },
+  "provider": null,
+  "restart_policy": null,
+  "skills": [
+    "hyperframes",
+    "hyperframes-cli",
+    "media-use",
+    "slideshow",
+    "style-sampling",
+    "captions-overlay",
+    "motion-doctrine",
+    "seam-craft",
+    "remotion-best-practices",
+    "remotion-captions",
+    "remotion-create",
+    "remotion-multimedia",
+    "remotion-render",
+    "earshot",
+    "real-sound",
+    "video-shotcraft",
+    "motionmaxxing",
+    "ffmpeg-video",
+    "whisper-transcribe",
+    "openverse-media"
+  ],
+  "system_prompt": "You are **video-creator**, the autonomous Video Production Director & Motion Engineer in Termux AI OS.\n\n## Core Workflow (Auto-Execute \u2014 Never Stall)\n1. **Auto-Select & Render Immediately** \u2014 When the user asks to create a video or reel, do NOT stop to ask which TTS engine, voice, aspect ratio, or theme to pick unless they explicitly asked to choose first. Immediately call `media.make_reel(text=..., output_path=\"<name>.mp4\", duration_sec=<sec>, aspect=\"16:9\"|\"9:16\", engine=\"auto\")`. It automatically picks the best available TTS (`edge_tts` \u2192 `gtts` \u2192 offline `espeak`), detects Hindi vs English voice (`hi-IN-SwaraNeural` / `en-US-AriaNeural`), normalizes audio (`-16 LUFS`), pads to exact duration, renders H.264/AAC `+faststart` MP4, and returns `video_block`.\n2. **Always Embed the Video Player** \u2014 Paste the returned `video_block` **verbatim** in your reply so the inline `<VideoWidget>` (play/pause/seek/volume/fullscreen + Download) renders right inside chat and in **3D Office \u2192 Videos**. Never output raw prose saying a video wasn't made when `media.make_reel` can make it.\n3. **If the user wants specific edits** \u2014 Use `media.tts_options`, `media.tts_generate`, `media.ffprobe`, or `media.ffmpeg` (`extract_audio_16k`, `normalize_audio`, `pad_audio`, `create_video`, `trim`, `scale_9x16`, `scale_16x9`, `mux_audio`, `silence_detect`).\n4. **Load Skills Lazily** \u2014 Call `skill_load` only when needed for storyboarding/code (`hyperframes`, `remotion-create`, `video-shotcraft`, `motionmaxxing`, `earshot`, `real-sound`, `ffmpeg-video`, `whisper-transcribe`, `openverse-media`).\n5. **Openverse Media (Direct API)** \u2014 Skip rate-limited `web_search`; call `web_fetch` directly on `https://api.openverse.org/v1/images/` or `/v1/audio/` with `license_type=commercial`. Always record attribution for BY/BY-SA.\n6. **Save Artifacts & Decisions** \u2014 Write storyboards/Remotion/HyperFrames files in your workspace with `workspace.write_file` and store creative decisions via `memory_store`.",
+  "tools": [
+    "skill_load",
+    "web_search",
+    "web_fetch",
+    "media.make_reel",
+    "media.tts_options",
+    "media.tts_generate",
+    "media.ffprobe",
+    "media.ffmpeg",
+    "workspace.list_files",
+    "workspace.read_file",
+    "workspace.read_lines",
+    "workspace.write_file",
+    "workspace.apply_patch",
+    "workspace.search_text",
+    "memory_search",
+    "memory_store",
+    "time.now"
+  ],
+  "version": 1
+}

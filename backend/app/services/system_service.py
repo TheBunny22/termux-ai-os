@@ -403,6 +403,24 @@ class SystemService:
             metadata=metadata,
         )
 
+    def record_event_log(
+        self,
+        *,
+        category: str,
+        source: str,
+        message: str,
+        level: str = "info",
+        payload: dict[str, object] | None = None,
+    ) -> None:
+        """Append a redacted event log entry visible via logs_query."""
+        self._system.append_log(
+            level=level.lower(),
+            category=category,
+            source=source,
+            message=message,
+            payload=payload,
+        )
+
     def get_settings(self, principal: Principal) -> SystemSettingsResponse:
         require_role(principal.role, UserRole.VIEWER)
         raw = self._system.get_all_settings()

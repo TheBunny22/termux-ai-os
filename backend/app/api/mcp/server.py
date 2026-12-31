@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import time
 from collections import defaultdict, deque
@@ -12,7 +13,10 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.dependencies import get_system_service, require_principal
-from app.api.mcp.tools import TOOL_MAP, invoke_spec, validate_tool_arguments
+from app.api.mcp.dev_guard import DevModeState
+from app.api.mcp.dev_tools import DEV_TOOL_MAP
+from app.api.mcp.tools import TOOL_MAP, McpToolSpec, invoke_spec, validate_tool_arguments
+from app.domain.enums import UserRole
 from app.domain.errors import AppError
 from app.security.rbac import has_role, has_scope
 from app.security.redaction import redact_mapping, redact_text
@@ -23,10 +27,25 @@ router = APIRouter(tags=["mcp-server"])
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2026-07-28", "2025-11-25")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 _SERVER_INFO = {"name": "termux-ai-os", "version": "0.5.0"}
-_SERVER_INSTRUCTIONS = (
+_READ_ONLY_INSTRUCTIONS = (
     "Read-only Termux AI OS MCP server (Tier 1). Exposes only scoped inspection tools; "
     "no shell execution, mutations, or secret access."
 )
+_DEV_MODE_INSTRUCTIONS = (
+    "Termux AI OS MCP server (Tier 1 + Tier 2 Developer Mode). Exposes inspection tools "
+    "plus scoped file/git/test/lint/agent/command tools on branch ai-dev with checkpoints "
+    "and audit logging. Secrets, DB files, and auth/dev-guard code remain blocked."
+)
+
+
+def _server_instructions(principal: Principal, *, request: Request) -> str:
+    if (
+        _dev_active(request)
+        and has_role(principal.role, UserRole.ADMIN)
+        and has_scope(principal.scopes, "dev:write")
+    ):
+        return _DEV_MODE_INSTRUCTIONS
+    return _READ_ONLY_INSTRUCTIONS
 _MAX_OUTPUT_BYTES = 65_536
 _RATE_WINDOW_SEC = 60.0
 _UNSUPPORTED_VERSION_CODE = -32022
@@ -115,8 +134,54 @@ def _unsupported_version_response(req_id: Any, requested: str) -> JSONResponse:
     )
 
 
-def _tool_permitted(principal: Principal, tool_name: str) -> bool:
-    spec = TOOL_MAP.get(tool_name)
+def _authenticate_static_token(request: Request) -> Principal | None:
+    """Optional env-configured static Bearer token for restart-proof MCP clients."""
+    expected: str | None = request.app.state.settings.mcp_static_token
+    if not expected:
+        return None
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        return None
+    provided = auth_header[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        return None
+    return Principal(
+        user_id="env-mcp-client",
+        username="mcp-env-token",
+        role=UserRole.ADMIN,
+        auth_type="api_token",
+        token_id="env-static",
+        scopes=[
+            "settings:read",
+            "agents:read",
+            "agents:control",
+            "providers:read",
+            "tools:read",
+            "logs:read",
+            "runs:execute",
+            "dev:read",
+            "dev:write",
+        ],
+        ip_address=request.client.host if request.client else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+
+def _all_tools() -> dict[str, McpToolSpec]:
+    return {**TOOL_MAP, **DEV_TOOL_MAP}
+
+
+def _dev_active(request: Request | None) -> bool:
+    if request is None:
+        return False
+    state: DevModeState | None = getattr(request.app.state, "dev_mode_state", None)
+    return state is not None and state.is_active()
+
+
+def _tool_permitted(
+    principal: Principal, tool_name: str, *, request: Request | None = None
+) -> bool:
+    spec = _all_tools().get(tool_name)
     if spec is None:
         return False
     return has_role(principal.role, spec.min_role) and has_scope(principal, spec.required_scope)
@@ -189,10 +254,20 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
         )
 
     try:
-        principal = require_principal(request)
+        principal = _authenticate_static_token(request) or require_principal(request)
     except AppError as exc:
+        base = (
+            (request.app.state.settings.oauth_issuer or str(request.base_url)).rstrip("/")
+        )
         headers = (
-            {"WWW-Authenticate": 'Bearer realm="termux-ai-os-mcp"'}
+            {
+                "WWW-Authenticate": (
+                    'Bearer realm="termux-ai-os-mcp", '
+                    f'resource_metadata="{base}/.well-known/oauth-protected-resource", '
+                    'scope="settings:read agents:read providers:read tools:read logs:read '
+                    'agents:control runs:execute dev:read dev:write"'
+                )
+            }
             if exc.status_code == 401
             else None
         )
@@ -263,7 +338,7 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
                     "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
                     "capabilities": {"tools": {"listChanged": False}},
                     "_meta": {"io.modelcontextprotocol/serverInfo": _SERVER_INFO},
-                    "instructions": _SERVER_INSTRUCTIONS,
+                    "instructions": _server_instructions(principal, request=request),
                     "ttlMs": 60_000,
                     "cacheScope": "private",
                 },
@@ -280,7 +355,7 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
                     "protocolVersion": negotiated,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": _SERVER_INFO,
-                    "instructions": _SERVER_INSTRUCTIONS,
+                    "instructions": _server_instructions(principal, request=request),
                 },
             ),
         )
@@ -294,11 +369,31 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
                 "name": spec.name,
                 "description": spec.description,
                 "inputSchema": spec.input_schema,
-                "annotations": {"readOnlyHint": spec.read_only},
+                "annotations": {
+                    "readOnlyHint": spec.read_only,
+                    "destructiveHint": spec.destructive_hint,
+                },
             }
-            for spec in TOOL_MAP.values()
-            if _tool_permitted(principal, spec.name)
+            for spec in _all_tools().values()
+            if _tool_permitted(principal, spec.name, request=request)
         ]
+        dev_on = _dev_active(request)
+        get_system_service(request).record_event_log(
+            category="mcp",
+            source="mcp.tools_list",
+            message=(
+                f"MCP tools/list served {len(visible)} tools "
+                f"(auth={principal.auth_type}, dev_mode={dev_on})"
+            ),
+            payload={
+                "event": "mcp.tools_list",
+                "auth_type": principal.auth_type,
+                "client_name": principal.username,
+                "scopes": list(principal.scopes) if principal.scopes is not None else ["*"],
+                "dev_mode": dev_on,
+                "tool_count": len(visible),
+            },
+        )
         return JSONResponse(status_code=200, content=_rpc_result(req_id, {"tools": visible}))
 
     if method == "tools/call":
@@ -309,7 +404,7 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
                 content=_rpc_error(req_id, -32602, "Parameter 'name' must be a non-empty string."),
             )
         tool_name = tool_name.strip()
-        spec = TOOL_MAP.get(tool_name)
+        spec = _all_tools().get(tool_name)
         if spec is None:
             _audit(
                 request,
@@ -324,7 +419,7 @@ async def mcp_streamable_http_endpoint(request: Request) -> Response:
                 content=_rpc_error(req_id, -32601, f"Tool '{tool_name}' is not available."),
             )
 
-        if not _tool_permitted(principal, tool_name):
+        if not _tool_permitted(principal, tool_name, request=request):
             _audit(
                 request,
                 principal,

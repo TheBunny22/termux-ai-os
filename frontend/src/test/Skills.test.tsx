@@ -114,4 +114,31 @@ describe("Skills", () => {
   it("routes /skills to the Skills page", () => {
     expect(parseRoute("/skills")).toEqual({ page: "skills" });
   });
+
+  it("shows bulk approve with confirmation when more than 5 skills exist", async () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...poet, id: `skill-${i}` }));
+    const routes: Record<string, (body: unknown) => unknown> = {
+      "GET /api/v1/skills": () => many,
+    };
+    const enableSpy = vi.fn<(body: unknown) => unknown>();
+    for (const s of many) {
+      routes[`POST /api/v1/skills/${s.id}/enable`] = (body) => {
+        enableSpy(body);
+        return { ...s, enabled: true };
+      };
+    }
+    mockApi(routes);
+    render(
+      <ToastProvider>
+        <SkillsPage />
+      </ToastProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve All Pending (6)" }));
+    expect(enableSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Approve All" }));
+
+    await waitFor(() => expect(enableSpy).toHaveBeenCalledTimes(6));
+    expect(enableSpy).toHaveBeenCalledWith({ content_hash: HASH });
+  });
 });

@@ -49,4 +49,9 @@ describe("Stepper", () => {
     fireEvent.click(step2);
     expect(onStepClick).not.toHaveBeenCalled();
   });
+
+  it("shows a compact progress summary with step count and label", () => {
+    render(<Stepper steps={steps} currentStep={4} />);
+    expect(screen.getByText("Step 4 of 7: Memory")).toBeInTheDocument();
+  });
 });

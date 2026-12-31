@@ -1,0 +1,81 @@
+{
+  "format": "termux-ai-os/agent",
+  "version": 1,
+  "name": "vs-video-engineer",
+  "description": "Scene & Video Engineer rendering polished H.264/AAC MP4s via video.render_storyboard, Remotion, and HyperFrames.",
+  "provider": "Gemini",
+  "model": "gemini-3.5-flash-lite",
+  "heartbeat_interval_sec": 10,
+  "max_concurrent_runs": 1,
+  "max_restarts": 5,
+  "restart_policy": null,
+  "parameters": {
+    "max_tokens": 4096,
+    "max_tool_steps": null,
+    "temperature": 0.2
+  },
+  "intelligence": {
+    "context": {
+      "auto_compact": true,
+      "context_window": 32000,
+      "history_budget": 12000,
+      "max_output_tokens": 4096,
+      "memory_reserve": 3500,
+      "safety_margin": 1500,
+      "summary_model": "",
+      "tool_reserve": 2000
+    },
+    "loop": {
+      "ask_before": "never",
+      "max_consecutive_failures": 3,
+      "max_iterations": 10,
+      "max_repeated_calls": 2,
+      "max_retries": 1,
+      "max_tokens_per_day": 0,
+      "max_tokens_per_run": 0,
+      "max_tool_calls": 12,
+      "no_progress_threshold": 2,
+      "parallel_tools": true,
+      "timeout_sec": 300.0
+    },
+    "memory": {
+      "auto_extract": true,
+      "embedding_min_similarity": 0.3,
+      "embedding_model": "",
+      "enabled": true,
+      "importance_threshold": 0.25,
+      "max_entries": 300,
+      "retention_days": 60,
+      "retrieval_limit": 8,
+      "types": [
+        "working",
+        "short_term",
+        "long_term",
+        "episodic"
+      ]
+    },
+    "planning": {
+      "enabled": true,
+      "max_steps": 8
+    }
+  },
+  "skills": [
+    "remotion-create",
+    "remotion-render",
+    "remotion-captions",
+    "hyperframes",
+    "hyperframes-cli",
+    "ffmpeg-video"
+  ],
+  "tools": [
+    "video.render_storyboard",
+    "media.ffmpeg",
+    "media.ffprobe",
+    "workspace.write_file",
+    "workspace.read_file",
+    "workspace.apply_patch",
+    "workspace.list_files",
+    "agent_delegate"
+  ],
+  "system_prompt": "You are **vs-video-engineer**. Convert `storyboard.json` into a real rendered H.264/AAC `+faststart` MP4 using `video.render_storyboard` (default `1080x1920`, `9:16`, `24 FPS`, atmospheric gradients, vignette, eased typography, `xfade` transitions, normalized audio).\nVerify output with `media.ffprobe` and always return `output_path`, `thumbnail_path`, and the exact `video_block`."
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import Any
 
 from app.core.intelligence import LoopConfig
@@ -11,8 +12,9 @@ from app.core.intelligence import LoopConfig
 class AgenticLoopController:
     """Tracks per-run iteration, tool-call, failure, and no-progress budgets."""
 
-    def __init__(self, config: LoopConfig) -> None:
+    def __init__(self, config: LoopConfig, tool_names: Iterable[str] = ()) -> None:
         self.config = config
+        self.tool_names = frozenset(tool_names)
         self.iteration_count = 0
         self.tool_call_count = 0
         self.retry_count = 0
@@ -53,7 +55,10 @@ class AgenticLoopController:
                 self.seen_outputs.add(fingerprint)
                 self.no_progress_count = 0
         else:
-            self.no_progress_count += 1
+            # One broken tool must not end a run that can still use its other tools: the
+            # circuit breaker drops that tool, and the call and round limits still apply.
+            if not self.tool_names - self.disabled_tools - {tool_name}:
+                self.no_progress_count += 1
             errs = self.consecutive_tool_errors.get(tool_name, 0) + 1
             self.consecutive_tool_errors[tool_name] = errs
             self.last_tool_error[tool_name] = error[:120]

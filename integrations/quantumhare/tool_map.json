@@ -1,5 +1,6 @@
 {
   "always": [
+    "agent_delegate",
     "time.now",
     "memory_search",
     "memory_store"

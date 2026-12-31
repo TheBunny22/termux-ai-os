@@ -44,6 +44,22 @@ def _parse_gemini_usage(raw: Any) -> TokenUsage:
     )
 
 
+_GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset({"additionalProperties", "$schema", "$defs"})
+
+
+def _clean_gemini_schema(schema: Any) -> Any:
+    """Recursively strip JSON Schema keys Gemini's functionDeclarations API rejects."""
+    if isinstance(schema, dict):
+        return {
+            k: _clean_gemini_schema(v)
+            for k, v in schema.items()
+            if k not in _GEMINI_UNSUPPORTED_SCHEMA_KEYS
+        }
+    if isinstance(schema, list):
+        return [_clean_gemini_schema(item) for item in schema]
+    return schema
+
+
 def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
     system_parts: list[dict[str, str]] = []
     contents: list[dict[str, Any]] = []
@@ -101,7 +117,7 @@ def _to_gemini_payload(request: CompletionRequest) -> dict[str, Any]:
                     {
                         "name": tool.name,
                         "description": tool.description,
-                        "parameters": tool.input_schema,
+                        "parameters": _clean_gemini_schema(tool.input_schema),
                     }
                     for tool in request.tools
                 ]

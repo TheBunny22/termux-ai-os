@@ -23,6 +23,8 @@ DOCUMENTED_TOKEN_SCOPES = {
     "settings:control",
     "tools:read",
     "tools:control",
+    "dev:read",
+    "dev:write",
 }
 
 

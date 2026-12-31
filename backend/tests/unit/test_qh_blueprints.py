@@ -60,6 +60,14 @@ def test_quality_lead_cannot_write_files() -> None:
     assert "workspace.write_file" not in blueprint.tools
 
 
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)
+def test_every_member_is_reachable_and_has_room_to_answer(path: Path) -> None:
+    # The app only reaches teammates that hold agent_delegate themselves.
+    blueprint = _load(path)
+    assert "agent_delegate" in blueprint.tools
+    assert blueprint.parameters.max_tokens >= 4096
+
+
 def test_orchestrator_delegates_to_every_specialist() -> None:
     blueprint = _load(BLUEPRINT_DIR / "qh-orchestrator.json")
     assert "agent_delegate" in blueprint.tools

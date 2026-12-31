@@ -1,6 +1,7 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { agentCoreApi } from "../../api/modules/agentCore";
 import { systemApi } from "../../api/modules/controlPlane";
+import type { WsEnvelope } from "../../api/ws";
 import { EmptyState } from "../../components/states/EmptyState";
 import { ErrorState } from "../../components/states/ErrorState";
 import { LoadingState } from "../../components/states/LoadingState";
@@ -8,13 +9,23 @@ import { PlusIcon, RefreshIcon } from "../../components/ui/Icons";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { useHealthStatus } from "../../hooks/useHealthStatus";
-import { useWebSocketEvents } from "../../hooks/useWebSocket";
+import { useWebSocketEvents, useWebSocketReconnect } from "../../hooks/useWebSocket";
 import { formatRelativeTime } from "../../utils/format";
 import { WorkforceOffice } from "./WorkforceOffice";
 
 interface OverviewPageProps {
   onNavigate?: (path: string) => void;
 }
+
+const CHANNELS = ["*"];
+const REFRESH_ON = new Set([
+  "run.queued",
+  "run.started",
+  "run.completed",
+  "run.failed",
+  "run.cancelled",
+]);
+const REFRESH_DELAY_MS = 400;
 
 export function OverviewPage({ onNavigate }: OverviewPageProps) {
   const { state, retry } = useHealthStatus();
@@ -26,12 +37,29 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
   );
   const workforce = useAsyncResource(workforceLoader);
 
-  useWebSocketEvents(["*"], (evt) => {
-    if (evt.type.startsWith("run.")) {
-      workforce.reload();
-      overview.reload();
-    }
-  });
+  // Replace the numbers in place: a loading state would close the office on every event.
+  const setOverview = overview.setData;
+  const setWorkforce = workforce.setData;
+  const timer = useRef<number | undefined>(undefined);
+  const refresh = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      overviewLoader().then(setOverview, () => undefined);
+      workforceLoader().then((stats) => {
+        if (stats) setWorkforce(stats);
+      }, () => undefined);
+    }, REFRESH_DELAY_MS);
+  }, [overviewLoader, workforceLoader, setOverview, setWorkforce]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const handleEvent = useCallback(
+    (evt: WsEnvelope) => {
+      if (REFRESH_ON.has(evt.type)) refresh();
+    },
+    [refresh],
+  );
+  useWebSocketEvents(CHANNELS, handleEvent);
+  useWebSocketReconnect(refresh);
 
   return (
     <div className="overview-stack">

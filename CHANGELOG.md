@@ -9,6 +9,27 @@
 ### Fixed
 - Outbound requests check the address at connect time, so a name that changes its address after the check cannot reach a private one.
 
+## Unreleased — AI Office HQ (2026-12-28)
+
+### Changed
+- The **AI Workforce Office** on the Overview page is now the **AI Office HQ**: every agent works in a room of its own, with a tool room, an AI provider room, and an approval desk. It shows live run events, tool calls, model requests, hand-offs, and waiting approvals. Approvals are still answered in the banner only.
+- The Overview page refreshes its numbers when a run starts or ends, no longer on every streamed token, and without a loading flash.
+
+### Known limits
+- Departments follow from an agent's name and description, because the registry does not store one.
+- The backend reports no provider fallback, no tokens or latency per provider, and no messages between agents besides delegation, so the office does not show them.
+
+## Unreleased — Agent Answers and Teamwork (2026-12-28)
+
+### Fixed
+- A blank model answer is asked for once more with more output room. If it stays blank, the run fails with `EMPTY_RESPONSE` instead of showing "completed" with no text.
+- One broken tool no longer ends a run that can still use its other tools.
+- A request that ended without an answer is marked as closed in the chat history, so the agent does not carry it out during a later request.
+- The QuantumHare specialists hold `agent_delegate`, so the orchestrator can reach them, and every team member may use 4096 output tokens.
+
+### Added
+- `scripts/quantumhare/import_team.py --update` brings existing team agents up to date without deleting them.
+
 ## Unreleased — Mobile Networks (2026-12-24)
 
 ### Fixed

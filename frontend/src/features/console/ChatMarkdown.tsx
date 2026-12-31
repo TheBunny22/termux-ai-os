@@ -1,7 +1,9 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { CheckIcon, CopyIcon } from "../../components/ui/Icons";
+import { ArtifactViewer } from "./ArtifactViewer";
 import { highlightCode } from "./codeHighlight";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { VideoWidget, isSafeVideoUrl } from "../../components/ui/VideoWidget";
 
 interface ChatMarkdownProps {
   content: string;
@@ -43,7 +45,12 @@ function CodeBlock({
   streaming: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [artifactOpen, setArtifactOpen] = useState(false);
   const highlighted = useMemo(() => highlightCode(code, language), [code, language]);
+  const isArtifact =
+    !streaming &&
+    (["html", "htm", "svg", "markdown", "md"].includes(language.toLowerCase()) ||
+      code.split("\n").length >= 10);
 
   const handleCopy = async () => {
     try {
@@ -62,19 +69,39 @@ function CodeBlock({
           {language || "code"}
           {streaming ? " · streaming…" : ""}
         </span>
-        <button
-          type="button"
-          className="chat-micro-btn"
-          onClick={handleCopy}
-          aria-label={copied ? "Code copied" : "Copy code"}
-        >
-          {copied ? <CheckIcon /> : <CopyIcon />}
-          <span>{copied ? "Copied" : "Copy"}</span>
-        </button>
+        <div className="action-group">
+          {isArtifact ? (
+            <button
+              type="button"
+              className="chat-micro-btn"
+              onClick={() => setArtifactOpen(true)}
+              aria-label="Open artifact viewer"
+            >
+              <span>Artifact</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="chat-micro-btn"
+            onClick={handleCopy}
+            aria-label={copied ? "Code copied" : "Copy code"}
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
       </div>
       <pre className="chat-codeblock-pre">
         <code className="mono">{highlighted}</code>
       </pre>
+      {isArtifact ? (
+        <ArtifactViewer
+          open={artifactOpen}
+          language={language}
+          code={code}
+          onClose={() => setArtifactOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -82,7 +109,7 @@ function CodeBlock({
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   const tokenRegex =
-    /(\\[\\`*_{}[\]()#+\-.!~>|]|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)\)|https?:\/\/[^\s<>)]+)/g;
+    /(\\[\\`*_{}[\]()#+\-.!~>|]|`[^`\n]+`|!\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|\$([^\s$][^$\n]*?)\$|\[([^\]\n]+)\]\(([^)\s]+)\)|https?:\/\/[^\s<>)]+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let seq = 0;
@@ -112,9 +139,31 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       token.length > 2
     ) {
       nodes.push(<em key={key}>{renderInline(token.slice(1, -1), key)}</em>);
-    } else if (match[2] && match[3]) {
-      const label = match[2];
-      const href = match[3];
+    } else if (match[2] !== undefined && match[3]) {
+      const alt = match[2];
+      const src = match[3];
+      if (SAFE_URL_PATTERN.test(src) || src.startsWith("/")) {
+        nodes.push(
+          <img
+            key={key}
+            src={src}
+            alt={alt}
+            loading="lazy"
+            className="chat-md-img"
+          />,
+        );
+      } else {
+        nodes.push(`${alt || "image"} (${src})`);
+      }
+    } else if (match[4]) {
+      nodes.push(
+        <code key={key} className="chat-math-inline mono" aria-label={`Math: ${match[4]}`}>
+          {match[4]}
+        </code>,
+      );
+    } else if (match[5] && match[6]) {
+      const label = match[5];
+      const href = match[6];
       if (SAFE_URL_PATTERN.test(href)) {
         nodes.push(
           <a
@@ -358,22 +407,47 @@ function renderList(list: ListNode, keyPrefix: string): ReactNode {
       className={`chat-md-list ${isTaskList ? "chat-md-tasklist" : ""}`}
     >
       {list.items.map((item, idx) => (
-        <li key={`${keyPrefix}-${idx}`} className={item.checked !== undefined ? "chat-md-task-item" : undefined}>
+        <li key={`${keyPrefix}-${idx}`} className={item.checked !== undefined ? "chat-md-task-li" : undefined}>
           {item.checked !== undefined ? (
-            <input
-              type="checkbox"
-              className="chat-md-checkbox"
-              checked={item.checked}
-              readOnly
-              aria-label={item.checked ? "Completed task" : "Incomplete task"}
-            />
-          ) : null}
-          <span>{renderInline(item.text, `${keyPrefix}-${idx}`)}</span>
+            <div className="chat-md-task-item">
+              <input
+                type="checkbox"
+                className="chat-md-checkbox"
+                checked={item.checked}
+                readOnly
+                aria-label={item.checked ? "Completed task" : "Incomplete task"}
+              />
+              <span>{renderInline(item.text, `${keyPrefix}-${idx}`)}</span>
+            </div>
+          ) : (
+            <span>{renderInline(item.text, `${keyPrefix}-${idx}`)}</span>
+          )}
           {item.children.map((child, ci) => renderList(child, `${keyPrefix}-${idx}-c${ci}`))}
         </li>
       ))}
     </Tag>
   );
+}
+
+const _HTML_VIDEO_BLOCK_RE =
+  /<div[^>]*class=["'][^"']*video-block[^"']*["'][^>]*data-video-src=["']([^"']+)["'][^>]*>/i;
+const _BARE_VIDEO_FILE_RE = /^[\w.-]+\.(mp4|webm|mov)$/i;
+
+function parseHtmlVideoBlock(
+  text: string,
+): { src: string; downloadUrl?: string; title?: string } | null {
+  const m = text.match(_HTML_VIDEO_BLOCK_RE);
+  if (!m?.[1]) return null;
+  const rawSrc = m[1].trim();
+  const titleMatch = text.match(/data-title=["']([^"']+)["']/i);
+  if (isSafeVideoUrl(rawSrc)) {
+    return { src: rawSrc, title: titleMatch?.[1] || undefined };
+  }
+  if (_BARE_VIDEO_FILE_RE.test(rawSrc)) {
+    const base = `/api/v1/agents/videos/stream?path=${encodeURIComponent(rawSrc)}`;
+    return { src: base, downloadUrl: `${base}&download=1`, title: titleMatch?.[1] || rawSrc };
+  }
+  return null;
 }
 
 export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdownProps) {
@@ -384,8 +458,53 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdown
     <div className="chat-markdown">
       {blocks.map((block, idx) => {
         if (block.kind === "code") {
-          if (block.language.toLowerCase() === "mermaid" && !block.streaming && block.code.trim()) {
+          const langLower = block.language.toLowerCase();
+          if (langLower === "mermaid" && !block.streaming && block.code.trim()) {
             return <MermaidDiagram key={`b-${idx}`} code={block.code} />;
+          }
+          if (langLower === "video" && !block.streaming && block.code.trim()) {
+            const raw = block.code.trim();
+            let src = raw;
+            let title: string | undefined;
+            let downloadUrl: string | undefined;
+            if (raw.startsWith("{")) {
+              try {
+                const parsed = JSON.parse(raw) as {
+                  src?: string;
+                  url?: string;
+                  title?: string;
+                  downloadUrl?: string;
+                };
+                src = parsed.src || parsed.url || "";
+                title = parsed.title;
+                downloadUrl = parsed.downloadUrl;
+              } catch {
+                src = "";
+              }
+            }
+            if (isSafeVideoUrl(src)) {
+              return (
+                <VideoWidget
+                  key={`b-${idx}`}
+                  src={src}
+                  title={title}
+                  downloadUrl={downloadUrl}
+                />
+              );
+            }
+          }
+          if (langLower === "html" && !block.streaming) {
+            const hv = parseHtmlVideoBlock(block.code);
+            if (hv) {
+              return (
+                <VideoWidget
+                  key={`b-${idx}`}
+                  src={hv.src}
+                  downloadUrl={hv.downloadUrl}
+                  title={hv.title}
+                />
+              );
+            }
           }
           return (
             <CodeBlock
@@ -444,14 +563,24 @@ export const ChatMarkdown = memo(function ChatMarkdown({ content }: ChatMarkdown
         if (block.kind === "blockquote") {
           return (
             <blockquote key={`b-${idx}`} className="chat-md-quote">
-              {block.lines.map((line, li) => (
-                <p key={`q-${idx}-${li}`}>{renderInline(line, `q-${idx}-${li}`)}</p>
-              ))}
+              <ChatMarkdown content={block.lines.join("\n")} />
             </blockquote>
           );
         }
         if (block.kind === "list") {
           return renderList(block, `l-${idx}`);
+        }
+        const paraText = block.lines.join("\n");
+        const htmlVid = parseHtmlVideoBlock(paraText);
+        if (htmlVid) {
+          return (
+            <VideoWidget
+              key={`b-${idx}`}
+              src={htmlVid.src}
+              downloadUrl={htmlVid.downloadUrl}
+              title={htmlVid.title}
+            />
+          );
         }
         return (
           <p key={`b-${idx}`} className="chat-md-p">

@@ -15,11 +15,11 @@ from tests.integration.test_run_reliability import _console, _run, _wait
 GRANT = [{"scope_type": "tool", "resource_id": "agent_delegate", "action": "invoke"}]
 
 
-async def _teammate(c: Any, lead_id: str, *, granted: bool = True) -> str:
+async def _teammate(c: Any, lead_id: str, *, granted: bool = True, slug: str = "helper") -> str:
     lead = (await c.get(f"/api/v1/agents/{lead_id}")).json()
     body = {
-        "slug": "helper",
-        "name": "Helper",
+        "slug": slug,
+        "name": f"Agent {slug}",
         "description": "Checks facts",
         "provider_id": lead["provider_id"],
         "model": lead["model"],
@@ -172,3 +172,22 @@ async def test_prune_logs_removes_only_expired_entries(tmp_path: Path) -> None:
         )
         repo.prune_logs(1)
         assert [r["message"] for r in db.fetch_all("SELECT message FROM event_logs;")] == ["new"]
+
+
+async def test_teammates_are_isolated_by_team_prefix(tmp_path: Path) -> None:
+    async with _console(tmp_path) as (app, c, admin_id):
+        vs_lead = await _teammate(c, admin_id, slug="vs-orchestrator")
+        await _teammate(c, admin_id, slug="vs-video-engineer")
+        qh_lead = await _teammate(c, admin_id, slug="qh-orchestrator")
+        await _teammate(c, admin_id, slug="qh-engineering-lead")
+
+        run_svc = app.state.run_service
+        vs_seen = {str(r["slug"]) for r in run_svc._teammates(vs_lead)}
+        qh_seen = {str(r["slug"]) for r in run_svc._teammates(qh_lead)}
+        admin_seen = {str(r["slug"]) for r in run_svc._teammates(admin_id)}
+
+        assert vs_seen == {"vs-video-engineer"}
+        assert qh_seen == {"qh-engineering-lead"}
+        assert {
+            "vs-orchestrator", "vs-video-engineer", "qh-orchestrator", "qh-engineering-lead",
+        } <= admin_seen

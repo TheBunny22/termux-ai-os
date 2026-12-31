@@ -12,6 +12,11 @@ import sqlite3
 
 from app.providers.base import ChatMessage, ToolCallRequest
 
+UNANSWERED_NOTE = (
+    "(This request ended without an answer. It is closed: do not work on it unless the user "
+    "asks for it again.)"
+)
+
 
 def _stored_arguments(row: sqlite3.Row) -> dict[str, object]:
     try:
@@ -24,20 +29,38 @@ def _stored_arguments(row: sqlite3.Row) -> dict[str, object]:
 def history_from_rows(
     rows: list[sqlite3.Row], *, exclude_run_id: str, include_tools: bool
 ) -> list[ChatMessage]:
-    """Convert chronological rows to messages, pairing tool results with their calls."""
+    """Convert chronological rows to messages, pairing tool results with their calls.
+
+    A run that failed or returned nothing leaves a question without an answer. Models tend
+    to carry out such a question in the next run, so it is closed with a short note.
+    """
     history: list[ChatMessage] = []
     open_calls: list[ToolCallRequest] | None = None
     open_run_id: str | None = None
-    for row in rows:
+    answered = {
+        str(row["run_id"] or "")
+        for row in rows
+        if str(row["role"]) == "assistant" and str(row["content"]).strip()
+    }
+    last_index = {str(row["run_id"] or ""): index for index, row in enumerate(rows)}
+
+    def close_if_unanswered(index: int, run_id: str) -> None:
+        if run_id and run_id not in answered and last_index[run_id] == index:
+            history.append(ChatMessage(role="assistant", content=UNANSWERED_NOTE))
+
+    for index, row in enumerate(rows):
         run_id = str(row["run_id"] or "")
         role = str(row["role"])
         if run_id == exclude_run_id or role not in ("user", "assistant", "tool"):
             continue
         if role != "tool":
             open_calls = None
-            history.append(ChatMessage(role=role, content=str(row["content"])))
+            if role == "user" or str(row["content"]).strip():
+                history.append(ChatMessage(role=role, content=str(row["content"])))
+            close_if_unanswered(index, run_id)
             continue
         if not include_tools:
+            close_if_unanswered(index, run_id)
             continue
         if open_calls is None or open_run_id != run_id:
             open_calls = []
@@ -60,6 +83,7 @@ def history_from_rows(
                 tool_call_id=call_id,
             )
         )
+        close_if_unanswered(index, run_id)
     return history
 
 

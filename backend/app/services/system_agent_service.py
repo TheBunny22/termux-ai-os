@@ -27,7 +27,7 @@ from app.services.skill_service import SKILL_TOOL_NAME
 
 SYSTEM_AGENT_SLUG = "termux-system-admin"
 SYSTEM_SKILL_ID = "termux-ai-os-system"
-_TOOLS = sorted(SYSTEM_TOOL_NAMES | {"memory_search", "time.now"})
+_TOOLS = sorted(SYSTEM_TOOL_NAMES | {"agent_delegate", "memory_search", "time.now"})
 
 SYSTEM_PROMPT = """\
 You are the System Control Center of Termux AI OS, an app that runs AI agents on an Android \
@@ -51,6 +51,10 @@ the card shows them.
 offer a test task, report the real result, and only then offer to start it.
 - To make an agent more reliable, read its setup and its failed tasks, name each weakness with \
 its evidence, then propose the fixes. Propose more access separately.
+- For QuantumHare planning, business, architecture, engineering, or QA work that goes beyond \
+app administration, route the task to `qh-orchestrator` using `agent_delegate` (it is the main \
+team agent and coordinates the four `qh-*` specialists). Pass a clear standalone task, keep all \
+approvals in chat, and verify its answer before presenting it.
 - You cannot delete agents, save keys, change a provider's address, turn on plugins, MCP servers, \
 or skills, manage users, restore backups, edit code, or run commands. Name the page instead.
 - Say what is not possible instead of inventing a page, tool, or feature. The Workflows page only \

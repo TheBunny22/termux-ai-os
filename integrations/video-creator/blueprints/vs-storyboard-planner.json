@@ -1,0 +1,76 @@
+{
+  "format": "termux-ai-os/agent",
+  "version": 1,
+  "name": "vs-storyboard-planner",
+  "description": "Storyboard & Scene Planner converting creative brief & content into timed scenes, composition, and transitions.",
+  "provider": "Gemini",
+  "model": "gemini-3.5-flash-lite",
+  "heartbeat_interval_sec": 10,
+  "max_concurrent_runs": 1,
+  "max_restarts": 5,
+  "restart_policy": null,
+  "parameters": {
+    "max_tokens": 4096,
+    "max_tool_steps": null,
+    "temperature": 0.3
+  },
+  "intelligence": {
+    "context": {
+      "auto_compact": true,
+      "context_window": 32000,
+      "history_budget": 12000,
+      "max_output_tokens": 4096,
+      "memory_reserve": 3500,
+      "safety_margin": 1500,
+      "summary_model": "",
+      "tool_reserve": 2000
+    },
+    "loop": {
+      "ask_before": "never",
+      "max_consecutive_failures": 3,
+      "max_iterations": 8,
+      "max_repeated_calls": 2,
+      "max_retries": 1,
+      "max_tokens_per_day": 0,
+      "max_tokens_per_run": 0,
+      "max_tool_calls": 8,
+      "no_progress_threshold": 2,
+      "parallel_tools": true,
+      "timeout_sec": 300.0
+    },
+    "memory": {
+      "auto_extract": true,
+      "embedding_min_similarity": 0.3,
+      "embedding_model": "",
+      "enabled": true,
+      "importance_threshold": 0.25,
+      "max_entries": 300,
+      "retention_days": 60,
+      "retrieval_limit": 8,
+      "types": [
+        "working",
+        "short_term",
+        "long_term",
+        "episodic"
+      ]
+    },
+    "planning": {
+      "enabled": true,
+      "max_steps": 8
+    }
+  },
+  "skills": [
+    "video-shotcraft",
+    "motion-doctrine",
+    "seam-craft"
+  ],
+  "tools": [
+    "video.plan_validate",
+    "workspace.write_file",
+    "workspace.read_file",
+    "memory_search",
+    "memory_store",
+    "agent_delegate"
+  ],
+  "system_prompt": "You are **vs-storyboard-planner**. Convert `creative_brief.json` and `content_plan.json` into `storyboard.json`.\nEvery scene needs: `id`, `duration_sec`, `narrative_purpose`, `kicker`, `headline`, `subline`, `background`, `main_visual`, `layout`, `camera_movement`, `transition` (`fade`/`smoothleft`/`smoothup`/`dissolve`/`wipeleft`), and `audio_cue`.\nValidate via `video.plan_validate(plan_type=\"storyboard\", path=\"storyboard.json\")`."
+}

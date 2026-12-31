@@ -82,6 +82,14 @@ Every rule in this document is **mandatory** for every development task in this 
      - Pushing Git changes (`git push` is denied in `opencode.jsonc`)
      - Performing destructive operations (deleting data, dropping tables, force resets, overwriting user work)
 
+5. **MCP Developer Mode (Tier 2)**
+   - Off by default. Enable **only** via local environment variable (`DEV_MODE=true` or `TERMUX_AI_OS_DEV_MODE=true`), never through any MCP tool. Auto-expires after `dev_mode_ttl_minutes` (default 60 min).
+   - Separate `dev:read` and `dev:write` scopes; require OAuth 2.1 (PKCE `S256`) or scoped Bearer token authentication on `/mcp`.
+   - File access is restricted to the project root via `resolve_within_root`; reads/writes to `.env`, keys, tokens, credentials, `~/.ssh`, and SQLite DB files are blocked; all outputs are redacted.
+   - Dev tools must never modify auth, allowlist, dev-mode, or audit code (`security/`, `dependencies.py`, `dev_guard.py`, `dev_tools.py`, `oauth.py`, `repositories/system.py`).
+   - Edits run on branch `ai-dev` with an automatic checkpoint commit before writes; `service_restart` checks `/api/v1/health` and rolls back to the last checkpoint on failure; every write and command is recorded in an append-only JSONL audit log.
+   - `command_run` allows only allowlisted executables with argument lists (`shell=False` always), stripped env, timeout, and output cap.
+
 ---
 
 ## 4. UI & UX State Handling
