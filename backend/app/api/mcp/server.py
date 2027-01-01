@@ -184,6 +184,8 @@ def _tool_permitted(
     spec = _all_tools().get(tool_name)
     if spec is None:
         return False
+    if tool_name in DEV_TOOL_MAP and not _dev_active(request):
+        return False
     return has_role(principal.role, spec.min_role) and has_scope(principal, spec.required_scope)
 
 
