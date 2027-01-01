@@ -42,7 +42,7 @@ def _server_instructions(principal: Principal, *, request: Request) -> str:
     if (
         _dev_active(request)
         and has_role(principal.role, UserRole.ADMIN)
-        and has_scope(principal.scopes, "dev:write")
+        and has_scope(principal, "dev:write")
     ):
         return _DEV_MODE_INSTRUCTIONS
     return _READ_ONLY_INSTRUCTIONS

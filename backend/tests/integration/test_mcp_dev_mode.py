@@ -492,3 +492,43 @@ async def test_oauth_scopes_consent_and_tool_annotations(tmp_path: Path) -> None
             assert rw_tools["run_lint"]["readOnlyHint"] is False
     finally:
         await c.aclose()
+
+
+async def test_mcp_discover_and_initialize_instructions_with_dev_mode(tmp_path: Path) -> None:
+    """Regression: _server_instructions must pass Principal to has_scope."""
+    from types import SimpleNamespace
+
+    from app.api.mcp.server import _READ_ONLY_INSTRUCTIONS, _server_instructions
+    from app.domain.enums import UserRole
+    from app.services.principal import Principal
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _make_git_repo(repo)
+    app, c, _csrf = await _setup_admin(tmp_path, dev_mode=True, repo=repo)
+    try:
+        for method in ("server/discover", "initialize"):
+            res = await c.post("/mcp", json=_mcp_rpc(method))
+            assert res.status_code == 200
+            instructions = res.json()["result"]["instructions"]
+            assert "Tier 2 Developer Mode" in instructions
+
+        # API token without dev:write receives read-only instructions.
+        fake_req = SimpleNamespace(app=app)
+        ro_principal = Principal(
+            user_id="tok-user",
+            username="ro-mcp",
+            role=UserRole.ADMIN,
+            auth_type="api_token",
+            token_id="tok-1",
+            scopes=["dev:read", "agents:read"],
+        )
+        assert _server_instructions(ro_principal, request=fake_req) == _READ_ONLY_INSTRUCTIONS  # type: ignore[arg-type]
+
+        # When dev mode expires, session admin also gets read-only instructions.
+        app.state.dev_mode_state.started_at -= 4000.0
+        res = await c.post("/mcp", json=_mcp_rpc("initialize"))
+        assert res.status_code == 200
+        assert "Read-only Termux AI OS MCP server" in res.json()["result"]["instructions"]
+    finally:
+        await c.aclose()
